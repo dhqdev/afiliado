@@ -10,6 +10,8 @@ Servidor de conexões WhatsApp baseado no [Baileys](https://github.com/WhiskeySo
 - **stack para Docker Swarm + Traefik** no mesmo padrão da stack do n8n.
 
 > Como o Baileys funciona e as decisões deste projeto: [docs/como-funciona.md](docs/como-funciona.md).
+>
+> Guias por assunto (conexão, sessão/banco, envio, webhooks, anti-ban, diagnóstico, deploy/CI, painel) ficam em [`.claude/skills/`](.claude/skills); comece pelo [mapa](.claude/skills/ballys-mapa/SKILL.md).
 
 ---
 
