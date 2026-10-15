@@ -54,3 +54,52 @@ export function toDate(ts) {
 }
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+const MEDIA_TYPES = {
+  imageMessage: 'image',
+  videoMessage: 'video',
+  ptvMessage: 'video',
+  audioMessage: 'audio',
+  documentMessage: 'document',
+  documentWithCaptionMessage: 'document',
+  stickerMessage: 'sticker'
+}
+
+/** "5511999990000@s.whatsapp.net" -> "5511999990000"; LIDs e grupos -> null */
+const phoneOf = jid => (jid && jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : null)
+
+/**
+ * Resumo "achatado" de uma mensagem, pronto para automações (n8n, Typebot, Chatwoot...):
+ * quem mandou, para onde responder, texto e se tem mídia, sem precisar entender o formato do Baileys.
+ * O Baileys 7 pode trocar o número por um LID (…@lid); quando o WhatsApp manda o número junto
+ * (remoteJidAlt/participantAlt), ele é usado.
+ */
+export function summarizeMessage(msg) {
+  const key = msg?.key || {}
+  const chat = key.remoteJid || null
+  const isGroup = !!chat && chat.endsWith('@g.us')
+  // em conversa 1:1, o número de verdade pode vir no "Alt" quando o chat é um LID
+  const chatPn = !isGroup && chat?.endsWith('@lid') && key.remoteJidAlt ? key.remoteJidAlt : chat
+  const sender = isGroup ? key.participantAlt || key.participant || null : chatPn
+  const type = messageType(msg)
+  const mediaType = MEDIA_TYPES[type] || null
+  const ts = toDate(msg?.messageTimestamp)
+  const context = normalizeMessageContent(msg?.message)?.[type]?.contextInfo
+  return {
+    id: key.id || null,
+    chat,
+    // passe este valor em "number" para responder (o grupo, em grupos; o número, em conversas)
+    replyTo: isGroup ? chat : chatPn,
+    isGroup,
+    fromMe: !!key.fromMe,
+    sender,
+    phone: phoneOf(sender),
+    pushName: msg?.pushName || null,
+    text: messageText(msg),
+    messageType: type,
+    mediaType,
+    hasMedia: !!mediaType,
+    quotedId: context?.stanzaId || null,
+    timestamp: ts ? ts.toISOString() : null
+  }
+}

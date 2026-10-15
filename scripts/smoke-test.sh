@@ -38,4 +38,9 @@ check 200 "API com chave (apikey)"      -H "apikey: $API_KEY" "$BASE_URL/api/ins
 check 200 "API com chave (Bearer)"      -H "Authorization: Bearer $API_KEY" "$BASE_URL/api/instances"
 check 404 "conexão inexistente"         -H "apikey: $API_KEY" "$BASE_URL/api/instances/nao-existe"
 
+# conexão de teste (sem abrir socket): rota de mídia responde 404 para mensagem inexistente
+check 201 "cria conexão sem conectar"   -X POST -H "apikey: $API_KEY" -H "content-type: application/json" -d '{"name":"smoke","connect":false}' "$BASE_URL/api/instances"
+check 404 "mídia de mensagem inexistente" -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke/messages/NAO-EXISTE/media"
+check 204 "apaga a conexão de teste"    -X DELETE -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke"
+
 echo "Smoke test passou."

@@ -19,6 +19,8 @@ export const config = {
   browserName: env.BROWSER_NAME || 'Chrome',
   // grava as mensagens recebidas/enviadas no Postgres (necessário para reenvio/retry e para a listagem)
   storeMessages: bool(env.STORE_MESSAGES, true),
+  // apaga mensagens gravadas há mais de N dias (0 = guarda para sempre). Evita o banco crescer sem fim
+  messagesRetentionDays: int(env.MESSAGES_RETENTION_DAYS, 0),
   // pede ao WhatsApp o histórico completo ao conectar (pode ser pesado)
   syncFullHistory: bool(env.SYNC_FULL_HISTORY, false),
   // webhook global: recebe eventos de todas as conexões (além do webhook de cada conexão)

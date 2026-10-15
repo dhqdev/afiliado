@@ -86,3 +86,10 @@ export async function waitForDb(retries = 30) {
     }
   }
 }
+
+/** Apaga mensagens mais antigas que "days" dias. Devolve quantas saíram. */
+export async function pruneMessages(days) {
+  if (!(days > 0)) return 0
+  const { rowCount } = await query("DELETE FROM messages WHERE created_at < now() - make_interval(days => $1::int)", [days])
+  return rowCount
+}

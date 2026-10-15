@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { config } from './config.js'
 import { logger } from './logger.js'
 import { sleep } from './utils.js'
@@ -17,9 +18,21 @@ export function dispatchWebhook(instance, event, data) {
   for (const url of targets) send(url, body, event, instance.name)
 }
 
+/**
+ * Cabeçalhos de cada entrega. Com WEBHOOK_TOKEN, vão o token (conferência simples, ex.: Header Auth do n8n)
+ * e a assinatura HMAC-SHA256 do corpo (prova que o corpo não foi alterado no caminho).
+ */
+export function webhookHeaders(body, event) {
+  const headers = { 'content-type': 'application/json', 'user-agent': 'Ballys-Webhook', 'x-ballys-event': event }
+  if (config.webhookToken) {
+    headers['x-webhook-token'] = config.webhookToken
+    headers['x-ballys-signature'] = `sha256=${createHmac('sha256', config.webhookToken).update(body).digest('hex')}`
+  }
+  return headers
+}
+
 async function send(url, body, event, instanceName) {
-  const headers = { 'content-type': 'application/json' }
-  if (config.webhookToken) headers['x-webhook-token'] = config.webhookToken
+  const headers = webhookHeaders(body, event)
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) })
@@ -37,9 +50,8 @@ async function send(url, body, event, instanceName) {
 
 /** Envia um evento "webhook.test" uma única vez e devolve o resultado (usado pelo botão "Testar" do painel). */
 export async function testWebhook(url, instanceName) {
-  const headers = { 'content-type': 'application/json' }
-  if (config.webhookToken) headers['x-webhook-token'] = config.webhookToken
   const body = JSON.stringify({ event: 'webhook.test', instance: instanceName, data: { message: 'teste enviado pelo painel Ballys' }, date_time: new Date().toISOString() })
+  const headers = webhookHeaders(body, 'webhook.test')
   const started = Date.now()
   try {
     const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) })

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { config } from './config.js'
-import { migrate, pool, query, waitForDb } from './db.js'
+import { migrate, pool, pruneMessages, query, waitForDb } from './db.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
 import { apiRouter } from './routes/api.js'
@@ -23,6 +23,22 @@ await migrate()
 
 const manager = new InstanceManager()
 await manager.init()
+
+// limpeza das mensagens antigas (MESSAGES_RETENTION_DAYS): no boot e a cada 6 horas
+async function prune() {
+  try {
+    const removed = await pruneMessages(config.messagesRetentionDays)
+    if (removed) logger.info({ removed, days: config.messagesRetentionDays }, 'mensagens antigas apagadas')
+  } catch (err) {
+    logger.warn({ err: err.message }, 'falha ao apagar mensagens antigas')
+  }
+}
+let pruneTimer = null
+if (config.messagesRetentionDays > 0) {
+  prune()
+  pruneTimer = setInterval(prune, 6 * 3600_000)
+  pruneTimer.unref()
+}
 
 const app = express()
 app.disable('x-powered-by')
@@ -56,6 +72,7 @@ async function shutdown(signal) {
   shuttingDown = true
   logger.info({ signal }, 'desligando: fechando conexões sem deslogar')
   server.close()
+  clearInterval(pruneTimer)
   await manager.shutdown()
   await pool.end().catch(() => {})
   process.exit(0)

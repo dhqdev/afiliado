@@ -2,9 +2,11 @@ import NodeCache from '@cacheable/node-cache'
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
+  normalizeMessageContent,
   proto
 } from 'baileys'
 import QRCode from 'qrcode'
@@ -13,7 +15,7 @@ import { config } from './config.js'
 import { query } from './db.js'
 import { DailyCounter, RateLimiter, SerialQueue, rand, typingDuration } from './humanizer.js'
 import { baileysLogger, logger } from './logger.js'
-import { fromPlain, messageText, messageType, sleep, toDate, toJid, toPlain } from './utils.js'
+import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, toJid, toPlain } from './utils.js'
 import { dispatchWebhook } from './webhook.js'
 
 // guarda contadores de retry fora do socket, para não entrar em loop de reenvio entre reconexões
@@ -246,7 +248,13 @@ export class Instance {
       if (config.storeMessages) await this.storeMessage(msg)
       if (type === 'notify') this.trackIncoming(msg)
       if (type === 'notify' || type === 'append') {
-        dispatchWebhook(this, 'messages.upsert', { type, text: messageText(msg), messageType: messageType(msg), message: toPlain(msg) })
+        const summary = summarizeMessage(msg)
+        // mídia recebida: o webhook leva o link para baixar o arquivo pela API (precisa de STORE_MESSAGES)
+        const mediaUrl =
+          summary.hasMedia && config.storeMessages
+            ? `${config.publicUrl.replace(/\/$/, '')}/api/instances/${encodeURIComponent(this.name)}/messages/${encodeURIComponent(summary.id)}/media`
+            : null
+        dispatchWebhook(this, 'messages.upsert', { type, ...summary, mediaUrl, message: toPlain(msg) })
       }
     }
   }
@@ -292,6 +300,29 @@ export class Instance {
     const { rows } = await query('SELECT payload FROM messages WHERE instance_name = $1 AND id = $2 LIMIT 1', [this.name, key.id])
     if (!rows[0]?.payload?.message) return undefined
     return proto.Message.fromObject(fromPlain(rows[0].payload.message))
+  }
+
+  /** Baixa (e descriptografa) a mídia de uma mensagem gravada. Devolve { buffer, mimetype, fileName }. */
+  async downloadMedia(id) {
+    if (!config.storeMessages) throw httpError(400, 'baixar mídia precisa de STORE_MESSAGES=true')
+    const { rows } = await query('SELECT payload FROM messages WHERE instance_name = $1 AND id = $2 LIMIT 1', [this.name, id])
+    if (!rows[0]) throw httpError(404, `mensagem ${id} não encontrada`)
+    const msg = fromPlain(rows[0].payload)
+    const summary = summarizeMessage(msg)
+    if (!summary.hasMedia) throw httpError(400, 'essa mensagem não tem mídia')
+    const inner = normalizeMessageContent(msg.message)?.[summary.messageType] || {}
+    try {
+      const buffer = await downloadMediaMessage(
+        msg,
+        'buffer',
+        {},
+        // se o link da mídia expirou, o Baileys pede ao celular para reenviar (precisa estar conectado)
+        { logger: baileysLogger, reuploadRequest: this.sock ? m => this.sock.updateMediaMessage(m) : undefined }
+      )
+      return { buffer, mimetype: inner.mimetype || 'application/octet-stream', fileName: inner.fileName || null, mediaType: summary.mediaType }
+    } catch (err) {
+      throw httpError(410, `não consegui baixar a mídia (o WhatsApp guarda por pouco tempo): ${err.message}`)
+    }
   }
 
   // --- comportamento humano ---

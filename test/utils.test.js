@@ -26,3 +26,45 @@ test('toPlain/fromPlain preservam Buffers', () => {
   assert.ok(Buffer.isBuffer(fromPlain(plain).a))
   assert.equal(toDate(1700000000).toISOString(), '2023-11-14T22:13:20.000Z')
 })
+
+test('summarizeMessage: conversa com LID usa o número do Alt', async () => {
+  const { summarizeMessage } = await import('../src/utils.js')
+  const s = summarizeMessage({
+    key: { remoteJid: '123456789@lid', remoteJidAlt: '5511999990000@s.whatsapp.net', id: 'ABC', fromMe: false },
+    pushName: 'Ana',
+    messageTimestamp: 1700000000,
+    message: { conversation: 'oi' }
+  })
+  assert.equal(s.replyTo, '5511999990000@s.whatsapp.net')
+  assert.equal(s.phone, '5511999990000')
+  assert.equal(s.text, 'oi')
+  assert.equal(s.isGroup, false)
+  assert.equal(s.hasMedia, false)
+  assert.equal(s.timestamp, '2023-11-14T22:13:20.000Z')
+})
+
+test('summarizeMessage: grupo responde no grupo e identifica o autor', async () => {
+  const { summarizeMessage } = await import('../src/utils.js')
+  const s = summarizeMessage({
+    key: { remoteJid: '120363000000000000@g.us', participant: '999@lid', participantAlt: '5511888880000@s.whatsapp.net', id: 'X' },
+    message: { imageMessage: { caption: 'foto', contextInfo: { stanzaId: 'Q1' } } }
+  })
+  assert.equal(s.replyTo, '120363000000000000@g.us')
+  assert.equal(s.phone, '5511888880000')
+  assert.equal(s.mediaType, 'image')
+  assert.equal(s.quotedId, 'Q1')
+})
+
+test('webhook assina o corpo com HMAC quando há WEBHOOK_TOKEN', async () => {
+  const { createHmac } = await import('node:crypto')
+  const { config } = await import('../src/config.js')
+  const { webhookHeaders } = await import('../src/webhook.js')
+  const body = '{"event":"x"}'
+  config.webhookToken = ''
+  assert.equal(webhookHeaders(body, 'x')['x-ballys-signature'], undefined)
+  config.webhookToken = 'segredo'
+  const h = webhookHeaders(body, 'x')
+  assert.equal(h['x-webhook-token'], 'segredo')
+  assert.equal(h['x-ballys-signature'], `sha256=${createHmac('sha256', 'segredo').update(body).digest('hex')}`)
+  config.webhookToken = ''
+})
