@@ -9,12 +9,13 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 
 ## Como funciona
 
-- `index.html` — duas seções: `#login` e `#panel` (formulário "Nova conexão" + lista `#instances`), um `<dialog id="modal">` genérico e o `#toast`.
-- `app.js` — helper `$`, função `api(path, opts)` que chama `/api` com o cabeçalho `apikey` e volta para o login em 401. A chave fica em `localStorage` (`ballys.apikey`).
-- Atualiza a lista a cada 5 s (`pollTimer`); o modal de QR consulta `/qr` enquanto aberto (`modalTimer`).
-- `card(i)` desenha cada conexão com botões `data-act` (conectar, QR, reiniciar, pausar, deslogar, excluir, enviar teste, mensagens, webhook); um único listener em `#instances` trata todos.
-- `STATUS_LABEL` traduz os status da API (ver `ballys-conexao`).
-- `style.css` — CSS puro com cor da marca `#128c7e`.
+- `index.html` — `#login`, três abas (`#view-connections`, `#view-guide`, `#view-settings`) na `nav#tabs` (no celular vira barra inferior), um `<dialog id="modal">` genérico (no celular, folha que sobe de baixo) e o `#toast`. Um script inline aplica tema/cor/densidade antes de pintar.
+- `app.js` — helper `$`, função `api(path, opts)` que chama `/api` com o cabeçalho `apikey` e volta para o login em 401. A chave fica em `localStorage` (`ballys.apikey`); preferências em `ballys.prefs` (tema, cor, densidade, dicas, intervalo, nome).
+- Tabelas de texto: `STATUS` (rótulo + explicação), `ACTIONS` (ícone, rótulo, para que serve), `EVENTS` (eventos de webhook). Guia, cards e folha de ações saem delas: mude o texto num lugar só.
+- `card(i)` mostra status e uma ação principal; o resto fica em `openActions()`. Um único listener em `#instances` trata tudo via `runAction()`.
+- `hint(texto)` gera as explicações cinza; somem com `data-hints="off"` (Ajustes).
+- `GET /api/info` alimenta Ajustes › Este servidor (webhook global, anti-ban, limites) e o aviso do modal de webhook. Nunca devolva segredos ali.
+- `style.css` — tokens em `:root`, tema escuro por `prefers-color-scheme` e `data-theme`, `--accent` personalizável. `[hidden]` tem `display:none !important` porque várias seções usam `display:flex`.
 
 ## Regras
 
@@ -24,8 +25,9 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 - Ação destrutiva (deslogar, excluir) pede `confirm()`.
 - Funcionalidade nova na API → reflita aqui e explique para que serve na própria tela (texto curto de ajuda), especialmente webhooks e eventos.
 
-## PWA (quando for feito)
+## PWA
 
-- `manifest.webmanifest` + ícones em `public/`, `<link rel="manifest">` e `theme-color` no `index.html`.
-- Service worker só para casca estática (HTML/CSS/JS/ícones). **Nunca** coloque respostas de `/api` em cache: status e QR precisam ser sempre frescos, e cache guardaria dados autenticados.
-- Pensar primeiro no celular: cards em coluna, botões grandes, QR legível, `env(safe-area-inset-*)`.
+- `manifest.webmanifest`, ícones em `public/icons/` (192, 512, maskable, apple-touch, SVG) e `sw.js` registrado no fim do `app.js`.
+- `sw.js`: rede primeiro, cache só como reserva offline. **Nunca** coloque `/api` ou `/health` em cache: status e QR precisam ser frescos, e cache guardaria dados autenticados. Ao mudar a lista `SHELL`, suba a versão em `CACHE`.
+- No celular, o cabeçalho não pode ter `backdrop-filter`: ele vira o bloco de contenção da barra de abas `position: fixed` e ela some do rodapé.
+- Pensar primeiro no celular: botões grandes, inputs com 16px (sem zoom no iOS), `env(safe-area-inset-*)`.

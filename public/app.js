@@ -548,8 +548,10 @@ function renderGuide() {
         <tr><td><code>GET /health</code></td><td>saúde do servidor (sem API key), para monitoramento</td></tr>
       </table>`],
     ['Cuidados para o número não cair', `
+      <p>O Ballys já envia como uma pessoa: fila de uma mensagem por vez, tempo de reação, marca como lido, mostra "digitando..." ou "gravando áudio..." e só fica online enquanto envia. Os valores ativos estão em <b>Ajustes › Este servidor</b>; detalhes em <code>docs/anti-banimento.md</code>.</p>
       <ul>
-        <li>Prefira números com histórico de uso normal; número novo mandando muito volume é o que mais leva bloqueio.</li>
+        <li>Contato novo é o maior risco: há um teto diário (<code>NEW_CONTACTS_PER_DAY</code>). Em número novo, comece com 10 a 20.</li>
+        <li>Áudio de voz: mande OGG/Opus com <code>"ptt": true</code> e <code>"seconds"</code> com a duração.</li>
         <li>Evite disparo em massa para quem não tem você salvo ou nunca conversou com você.</li>
         <li>Espace os envios e varie o texto; mensagens idênticas em sequência chamam atenção.</li>
         <li>Use <b>Reiniciar</b> antes de <b>Deslogar</b>: deslogar obriga a parear de novo.</li>
@@ -563,6 +565,28 @@ function renderGuide() {
       <p class="hint">O app abre em tela cheia, como um aplicativo. A API key fica salva só no aparelho.</p>`]
   ]
   $('#guide').innerHTML = sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')
+}
+
+// proteção contra banimento: valores vêm das variáveis de ambiente (docs/anti-banimento.md)
+const sec = ms => `${(ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}s`
+const yn = v => (v ? 'sim' : 'não')
+function antiBanTable({ humanize: h, rateLimit: r }) {
+  const row = (label, value, env, desc) => `<tr><td class="muted">${label}</td><td>${value} <span class="hint">(<code>${env}</code>: ${desc})</span></td></tr>`
+  return `<p style="margin-top:12px"><b>Proteção contra banimento</b></p>
+    ${hint('Cada envio imita uma pessoa: abre a conversa, lê, mostra "digitando..." e respeita um ritmo. Um envio leva de 3 a 15 segundos de propósito.')}
+    <table class="guide" style="font-size:13px"><tbody>
+      ${row('Comportamento humano', yn(h.enabled), 'HUMANIZE', 'digitando/gravando e tempo de reação')}
+      ${row('Tempo de reação', `${sec(h.reactionMinMs)} a ${sec(h.reactionMaxMs)}`, 'REACTION_MIN_MS / MAX', 'espera antes de começar a digitar')}
+      ${row('"digitando..."', `${h.typingCharsPerSec} letras/s, ${sec(h.typingMinMs)} a ${sec(h.typingMaxMs)}`, 'TYPING_*', 'proporcional ao tamanho do texto')}
+      ${row('"gravando áudio..."', `${sec(h.recordingMinMs)} a ${sec(h.recordingMaxMs)}`, 'RECORDING_*', 'quando o áudio não informa a duração')}
+      ${row('Ler antes de responder', yn(h.readBeforeReply), 'READ_BEFORE_REPLY', 'tiques azuis antes da resposta')}
+      ${row('Ler ao receber', h.autoRead ? `sim, após ${sec(h.autoReadMinMs)} a ${sec(h.autoReadMaxMs)}` : 'não', 'AUTO_READ', 'marca como lida mesmo sem responder')}
+      ${row('Volta para offline', `após ${sec(h.offlineAfterMs)} parado`, 'OFFLINE_AFTER_MS', 'online só enquanto envia')}
+      ${row('Intervalo entre envios', `mín. ${sec(r.minIntervalMs)}`, 'SEND_MIN_INTERVAL_MS', 'por conexão')}
+      ${row('Limite de envios', `${r.perMinute}/min, ${r.perHour}/hora`, 'SEND_PER_MINUTE / HOUR', 'acima disso a mensagem espera a vez')}
+      ${row('Contatos novos por dia', r.newContactsPerDay || 'sem limite', 'NEW_CONTACTS_PER_DAY', 'primeira mensagem para quem nunca conversou; o maior risco')}
+      ${row('Fila máxima', r.maxQueue, 'SEND_MAX_QUEUE', 'acima disso a API responde 429')}
+    </tbody></table>`
 }
 
 // --- ajustes ---
@@ -594,6 +618,7 @@ function renderSettings() {
         <tr><td class="muted">Eventos padrão</td><td>${info.webhook.events.map(e => `<code>${esc(e)}</code>`).join(' ')}</td></tr>
         <tr><td class="muted">Tentativas de QR</td><td>${esc(info.qrMaxAttempts)} <span class="hint">(<code>QR_MAX_ATTEMPTS</code>)</span></td></tr>
       </tbody></table>
+      ${info.humanize ? antiBanTable(info) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
       ${hint('Apaga a API key deste aparelho. As conexões continuam funcionando no servidor.')}</div>

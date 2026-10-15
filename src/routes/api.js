@@ -45,7 +45,9 @@ export function apiRouter(manager) {
       storeMessages: config.storeMessages,
       syncFullHistory: config.syncFullHistory,
       qrMaxAttempts: config.qrMaxAttempts,
-      webhook: { global: !!config.webhookUrl, tokenSet: !!config.webhookToken, events: config.webhookEvents }
+      webhook: { global: !!config.webhookUrl, tokenSet: !!config.webhookToken, events: config.webhookEvents },
+      humanize: config.humanize,
+      rateLimit: config.rateLimit
     })
   })
 
