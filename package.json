@@ -12,6 +12,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "check": "for f in src/*.js src/routes/*.js public/app.js public/sw.js; do node --check $f || exit 1; done && node -e \"import('./src/instance-manager.js').then(() => process.exit(0))\"",
+    "lint": "eslint .",
     "test": "node --test"
   },
   "dependencies": {
