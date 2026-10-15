@@ -1,0 +1,65 @@
+import { randomBytes } from 'node:crypto'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import express from 'express'
+import { config } from './config.js'
+import { migrate, pool, query, waitForDb } from './db.js'
+import { InstanceManager } from './instance-manager.js'
+import { logger } from './logger.js'
+import { apiRouter } from './routes/api.js'
+
+const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
+
+if (!config.apiKey) {
+  config.apiKey = randomBytes(24).toString('hex')
+  logger.warn({ apiKey: config.apiKey }, 'API_KEY não definida: gerei uma temporária (defina API_KEY na stack para fixar)')
+} else if (/^TROQUE/i.test(config.apiKey) || config.apiKey.length < 16) {
+  logger.fatal('API_KEY fraca ou ainda com o valor de exemplo; gere uma com "openssl rand -hex 32"')
+  process.exit(1)
+}
+
+await waitForDb()
+await migrate()
+
+const manager = new InstanceManager()
+await manager.init()
+
+const app = express()
+app.disable('x-powered-by')
+app.set('trust proxy', true)
+app.use(express.json({ limit: '50mb' }))
+
+app.get('/health', async (req, res) => {
+  try {
+    await query('SELECT 1')
+    const list = manager.list()
+    res.json({ status: 'ok', instances: list.length, open: list.filter(i => i.status === 'open').length })
+  } catch (err) {
+    res.status(503).json({ status: 'error', error: err.message })
+  }
+})
+
+app.use('/api', apiRouter(manager))
+app.use(express.static(publicDir))
+
+app.use((err, req, res, next) => {
+  const status = err.status || err.output?.statusCode || 500
+  if (status >= 500) logger.error({ err, path: req.path }, 'erro na requisição')
+  res.status(status).json({ error: err.message || 'erro interno' })
+})
+
+const server = app.listen(config.port, () => logger.info({ port: config.port }, 'Ballys no ar'))
+
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  logger.info({ signal }, 'desligando: fechando conexões sem deslogar')
+  server.close()
+  await manager.shutdown()
+  await pool.end().catch(() => {})
+  process.exit(0)
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('unhandledRejection', err => logger.error({ err }, 'promise rejeitada sem tratamento'))

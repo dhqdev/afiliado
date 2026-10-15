@@ -1,0 +1,25 @@
+# Para testar no seu computador: docker compose up --build  ->  http://localhost:3000
+services:
+  baileys:
+    build: .
+    environment:
+      - API_KEY=${API_KEY:-dev-local-key-0123456789}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_USER=baileys
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-baileys}
+      - POSTGRES_DB=baileys
+      - WEBHOOK_URL=${WEBHOOK_URL:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=baileys
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-baileys}
+      - POSTGRES_DB=baileys
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
