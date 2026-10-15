@@ -43,4 +43,25 @@ check 201 "cria conexão sem conectar"   -X POST -H "apikey: $API_KEY" -H "conte
 check 404 "mídia de mensagem inexistente" -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke/messages/NAO-EXISTE/media"
 check 204 "apaga a conexão de teste"    -X DELETE -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke"
 
+# --- rotas no formato da Evolution v2 e token por instância ---
+TOKEN="SMOKE-TOKEN-$(date +%s)"
+J=(-H "content-type: application/json")
+check 201 "evolution: /instance/create com token" -X POST -H "apikey: $API_KEY" "${J[@]}" -d "{\"instanceName\":\"smoke-evo\",\"token\":\"$TOKEN\"}" "$BASE_URL/instance/create"
+check 200 "evolution: fetchInstances com o token" -H "apikey: $TOKEN" "$BASE_URL/instance/fetchInstances"
+check 200 "evolution: connectionState"            -H "apikey: $TOKEN" "$BASE_URL/instance/connectionState/smoke-evo"
+check 403 "token não cria instâncias"             -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"instanceName":"intrusa"}' "$BASE_URL/instance/create"
+check 201 "evolution: settings/set"               -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"rejectCall":true,"msgCall":"so texto","groupsIgnore":true}' "$BASE_URL/settings/set/smoke-evo"
+check 200 "evolution: settings/find"              -H "apikey: $TOKEN" "$BASE_URL/settings/find/smoke-evo"
+check 201 "evolution: webhook/set"                -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"webhook":{"enabled":true,"url":"https://example.com/hook","events":["MESSAGES_UPSERT"]}}' "$BASE_URL/webhook/set/smoke-evo"
+check 200 "evolution: webhook/find"               -H "apikey: $TOKEN" "$BASE_URL/webhook/find/smoke-evo"
+check 400 "webhook com URL inválida"              -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"webhook":{"enabled":true,"url":"ftp://x"}}' "$BASE_URL/webhook/set/smoke-evo"
+check 201 "evolution: n8n/create"                 -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"enabled":true,"webhookUrl":"https://example.com/n8n","triggerType":"keyword","triggerOperator":"contains","triggerValue":"menu"}' "$BASE_URL/n8n/create/smoke-evo"
+check 200 "evolution: n8n/find"                   -H "apikey: $TOKEN" "$BASE_URL/n8n/find/smoke-evo"
+check 409 "envio com a instância fechada"         -X POST -H "apikey: $TOKEN" "${J[@]}" -d '{"number":"5511999990000","text":"oi"}' "$BASE_URL/message/sendText/smoke-evo"
+check 200 "painel: /api/info"                     -H "apikey: $API_KEY" "$BASE_URL/api/info"
+check 201 "cria outra instância"                  -X POST -H "apikey: $API_KEY" "${J[@]}" -d '{"name":"smoke-b","connect":false}' "$BASE_URL/api/instances"
+check 404 "token não vê outra instância"          -H "apikey: $TOKEN" "$BASE_URL/api/instances/smoke-b"
+check 204 "apaga a outra instância"               -X DELETE -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke-b"
+check 200 "evolution: instance/delete"            -X DELETE -H "apikey: $API_KEY" "$BASE_URL/instance/delete/smoke-evo"
+
 echo "Smoke test passou."

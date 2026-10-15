@@ -1,5 +1,7 @@
-// Painel Ballys: JS puro, sem build. A API key e as preferências ficam só no navegador (localStorage).
-const $ = sel => document.querySelector(sel)
+// Painel Ballys v2: JS puro, sem build. Mesmas abas da Evolution (Dashboard, Configurações, Eventos, Integrações),
+// cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
+const $ = (sel, root = document) => root.querySelector(sel)
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
 const PREFS_KEY = 'ballys.prefs'
 
@@ -12,14 +14,6 @@ const STATUS = {
   logged_out: { label: 'Deslogado', desc: 'O aparelho foi removido do WhatsApp. Para voltar, é preciso ler um QR novo.' }
 }
 
-// eventos que o Ballys envia para os webhooks
-const EVENTS = [
-  { id: 'messages.upsert', desc: 'Mensagem nova, recebida ou enviada (texto, mídia, áudio). É o evento que alimenta bots e atendimentos.' },
-  { id: 'messages.update', desc: 'Mudança numa mensagem já enviada: entregue, lida, apagada ou editada.' },
-  { id: 'connection.update', desc: 'A conexão mudou de status (conectou, caiu, foi deslogada). Bom para alertas.' },
-  { id: 'qrcode.updated', desc: 'Um QR code novo foi gerado. Útil se você mostra o QR em outro sistema.' }
-]
-
 const ACCENTS = ['#128c7e', '#25d366', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#64748b']
 const DEFAULT_PREFS = { theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, poll: 5, brand: 'Ballys' }
 
@@ -28,10 +22,13 @@ try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) 
 let apiKey = ''
 try { apiKey = localStorage.getItem(KEY) || '' } catch {}
 let instances = []
-let serverInfo = null
+let info = null
 let pollTimer = null
+let paneTimer = null
 let modalTimer = null
-let view = 'connections'
+let route = { view: 'instances' }
+const listFilter = { q: '', status: 'all' }
+const revealed = new Set() // tokens que o usuário pediu para ver
 
 async function api(path, opts = {}) {
   const res = await fetch(`/api${path}`, {
@@ -41,7 +38,7 @@ async function api(path, opts = {}) {
   })
   if (res.status === 401) {
     logoutPanel()
-    throw new Error('API key inválida')
+    throw new Error('chave inválida')
   }
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
@@ -69,9 +66,31 @@ const ICON = {
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
   chevron: 'm9 6 6 6-6 6',
-  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'
+  back: 'm15 18-6-6 6-6',
+  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  home: 'M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10',
+  sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
+  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
+  plug: 'M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5',
+  layers: 'm12 3 9 5-9 5-9-5zM3 13l9 5 9-5',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeOff: 'M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  key: 'M15 7a4 4 0 1 1-3.9 5H8v3H5v-3H3V9h8.1A4 4 0 0 1 15 7z',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  plus: 'M12 5v14M5 12h14',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+  bot: 'M12 8V4M8 4h8M5 8h14v11H5zM9 13h.01M15 13h.01M9 16h6',
+  flow: 'M6 3v6M6 15v6M18 9v6M6 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9 12h6',
+  spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6',
+  cube: 'm12 3 8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5',
+  code: 'm16 18 6-6-6-6M8 6l-6 6 6 6',
+  headset: 'M3 14v-2a9 9 0 0 1 18 0v2M21 14v3a2 2 0 0 1-2 2h-1v-6h3zM3 14v3a2 2 0 0 0 2 2h1v-6H3z',
+  check: 'M20 6 9 17l-5-5',
+  play: 'M7 4v16l13-8z'
 }
-const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`
+const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.chevron}"/></svg>`
 
 /**
  * Bia, a personagem do Ballys: um balão de conversa que explica as coisas e avisa o que precisa de atenção.
@@ -96,8 +115,9 @@ function bia(mood = 'oi', size = 40) {
     <circle cx="17" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/><circle cx="47" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/>
     ${eyes}${mouth}${extra}</svg>`
 }
+const biaBox = (mood, html) => `<div class="bia-say">${bia(mood, 36)}<p>${html}</p></div>`
 
-// o que a Bia diz no topo das conexões, conforme o estado delas
+// o que a Bia diz no topo da lista, conforme o estado das instâncias
 function biaSays() {
   const by = st => instances.filter(i => st.includes(i.status))
   const down = by(['close', 'logged_out'])
@@ -106,9 +126,9 @@ function biaSays() {
   if (!instances.length) return null
   if (down.some(i => i.status === 'logged_out')) {
     const lo = down.filter(i => i.status === 'logged_out')
-    return ['alerta', `${names(lo)} ${lo.length > 1 ? 'foram removidas' : 'foi removida'} do WhatsApp no celular. Para voltar, toque na conexão e leia um QR novo.`]
+    return ['alerta', `${names(lo)} ${lo.length > 1 ? 'foram removidas' : 'foi removida'} do WhatsApp no celular. Abra e leia um QR novo.`]
   }
-  if (down.length) return ['alerta', `${names(down)} ${down.length > 1 ? 'estão' : 'está'} fora do ar. Toque e use <b>Conectar</b>: a sessão continua salva, não precisa de QR.`]
+  if (down.length) return ['alerta', `${names(down)} ${down.length > 1 ? 'estão' : 'está'} fora do ar. Abra e use <b>Conectar</b>: a sessão continua salva, não precisa de QR.`]
   if (waiting.length) return ['pensando', `${names(waiting)} ${waiting.length > 1 ? 'estão' : 'está'} esperando o QR. Abra o WhatsApp no celular › Aparelhos conectados e aponte para a tela.`]
   return ['feliz', instances.length === 1
     ? 'Tudo certo: o número está conectado e recebendo mensagens.'
@@ -118,6 +138,28 @@ function biaSays() {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 const hint = text => `<p class="hint">${text}</p>`
 const enc = encodeURIComponent
+const isGlobal = () => info?.auth !== 'instance'
+const fmtNum = n => Number(n || 0).toLocaleString('pt-BR')
+const mask = t => (t ? `${t.slice(0, 4)}${'•'.repeat(12)}${t.slice(-4)}` : '')
+const initials = s => esc(String(s || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2) || '?')
+
+async function copy(text, what = 'Copiado') {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(what)
+  } catch {
+    prompt('Copie:', text)
+  }
+}
+
+function fmtTime(d) {
+  if (!d) return ''
+  const date = new Date(d)
+  const today = new Date()
+  return date.toDateString() === today.toDateString()
+    ? date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+}
 
 // --- preferências (Ajustes) ---
 
@@ -141,58 +183,90 @@ function savePrefs(patch) {
   if ('poll' in patch) startPolling()
 }
 
-// --- login e navegação ---
+// --- login e navegação (rotas no #: #/, #/i/<nome>/<aba>, #/guia, #/ajustes) ---
 
 function showLogin() {
   $('#login-bia').innerHTML = bia('oi', 84)
   $('#login').hidden = false
   $('#tabs').hidden = true
-  for (const v of document.querySelectorAll('.view')) v.hidden = true
+  $('#view').innerHTML = ''
   clearInterval(pollTimer)
+  clearInterval(paneTimer)
 }
 
 async function showPanel() {
   $('#login').hidden = true
   $('#tabs').hidden = false
-  await refresh()
-  api('/info').then(i => { serverInfo = i }).catch(() => {})
+  info = await api('/info')
+  await refreshInstances()
+  // atalhos antigos do app instalado (?aba=guide, ?acao=nova)
   const params = new URLSearchParams(location.search)
-  go(params.get('aba') || view)
-  if (params.get('acao') === 'nova') openCreate()
+  if (params.get('aba') === 'guide') location.hash = '#/guia'
+  render()
+  if (params.get('acao') === 'nova' && isGlobal()) openCreate()
+  if (location.search) history.replaceState(null, '', `/${location.hash}`)
   startPolling()
 }
 
 function startPolling() {
   clearInterval(pollTimer)
-  if (prefs.poll > 0 && apiKey) pollTimer = setInterval(() => document.hidden || refresh().catch(() => {}), prefs.poll * 1000)
+  if (prefs.poll > 0 && apiKey) pollTimer = setInterval(() => document.hidden || tick().catch(() => {}), prefs.poll * 1000)
 }
 
-function go(name) {
-  if (!['connections', 'guide', 'settings'].includes(name)) name = 'connections'
-  view = name
-  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`
-  for (const t of document.querySelectorAll('.tab')) {
-    const on = t.dataset.view === name
+// atualização periódica: só mexe no que é status (nunca em formulários que você está editando)
+async function tick() {
+  await refreshInstances()
+  if (route.view === 'instances') updateList()
+  if (route.view === 'instance') {
+    const inst = instances.find(i => i.name === route.name)
+    if (inst) updateSideHead(inst)
+    if (inst && route.tab === 'dashboard') updateDashboard(inst)
+  }
+}
+
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(p => {
+    try { return decodeURIComponent(p) } catch { return p }
+  })
+  if (parts[0] === 'guia') return { view: 'guide' }
+  if (parts[0] === 'ajustes') return { view: 'settings' }
+  if (parts[0] === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: parts[2] || 'dashboard', sub: parts[3] || null }
+  return { view: 'instances' }
+}
+
+const href = (name, tab, sub) => `#/i/${enc(name)}${tab ? `/${tab}` : ''}${sub ? `/${enc(sub)}` : ''}`
+
+async function render() {
+  if (!apiKey) return
+  const prev = route
+  route = parseRoute()
+  clearInterval(paneTimer)
+  clearInterval(modalTimer)
+  const navView = route.view === 'instance' ? 'instances' : route.view
+  for (const t of $$('.tab')) {
+    const on = t.dataset.view === navView
     t.classList.toggle('active', on)
     if (on) t.setAttribute('aria-current', 'page')
     else t.removeAttribute('aria-current')
   }
-  if (name === 'guide') renderGuide()
-  if (name === 'settings') renderSettings()
-  window.scrollTo({ top: 0 })
+  try {
+    if (route.view === 'guide') renderGuide()
+    else if (route.view === 'settings') renderSettings()
+    else if (route.view === 'instance') await renderInstance(prev)
+    else renderInstances()
+  } catch (err) {
+    toast(err.message)
+  }
 }
+window.addEventListener('hashchange', render)
 
 function logoutPanel() {
   apiKey = ''
+  info = null
   try { localStorage.removeItem(KEY) } catch {}
   $('#modal').open && $('#modal').close()
   showLogin()
 }
-
-$('#tabs').addEventListener('click', e => {
-  const t = e.target.closest('.tab')
-  if (t) go(t.dataset.view)
-})
 
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault()
@@ -209,148 +283,136 @@ $('#login-form').addEventListener('submit', async e => {
   }
 })
 
-// --- conexões ---
+// --- lista de instâncias ---
 
-async function refresh() {
+async function refreshInstances() {
   instances = await api('/instances')
-  const open = instances.filter(i => i.status === 'open').length
-  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectada${instances.length > 1 ? 's' : ''}` : 'Nenhuma conexão'
-  $('#empty').hidden = instances.length > 0
-  if (!instances.length) $('#empty-bia').innerHTML = bia('pensando', 72)
-  $('#instances').innerHTML = instances.map(card).join('')
-  const say = biaSays()
-  const box = $('#bia-say')
-  box.hidden = !say
-  if (say) box.innerHTML = `${bia(say[0], 36)}<p>${say[1]}</p>`
 }
 
-function primaryAction(i) {
-  if (i.status === 'open') return { act: 'send', label: 'Enviar teste' }
-  if (i.status === 'qr' || i.status === 'connecting') return { act: 'qr', label: 'Ver QR' }
-  return { act: 'connect', label: 'Conectar' }
+function renderInstances() {
+  $('#view').innerHTML = `
+    <section class="view">
+      <div class="view-head">
+        <div><h1>Instâncias</h1><p id="summary" class="muted"></p></div>
+        ${isGlobal() ? `<button id="btn-new">${icon('plus')}Instância</button>` : ''}
+      </div>
+      <div id="bia-say"></div>
+      <div class="toolbar">
+        <label class="search">${icon('search')}<input id="q" type="search" placeholder="Pesquisar nome ou número" value="${esc(listFilter.q)}" aria-label="Pesquisar"></label>
+        <select id="st-filter" aria-label="Status">
+          <option value="all">Todos os status</option>
+          ${Object.entries(STATUS).map(([k, s]) => `<option value="${k}" ${listFilter.status === k ? 'selected' : ''}>${s.label}</option>`).join('')}
+        </select>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="empty" class="empty" hidden></div>
+    </section>`
+  $('#q').addEventListener('input', e => { listFilter.q = e.target.value; updateList() })
+  $('#st-filter').addEventListener('change', e => { listFilter.status = e.target.value; updateList() })
+  $('#btn-new')?.addEventListener('click', openCreate)
+  $('#grid').addEventListener('click', onCardClick)
+  updateList()
+}
+
+function updateList() {
+  const grid = $('#grid')
+  if (!grid) return
+  const q = listFilter.q.trim().toLowerCase()
+  const list = instances.filter(i =>
+    (listFilter.status === 'all' || i.status === listFilter.status) &&
+    (!q || [i.name, i.phone, i.profileName].some(v => String(v || '').toLowerCase().includes(q))))
+  const open = instances.filter(i => i.status === 'open').length
+  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectada${instances.length > 1 ? 's' : ''}` : 'Nenhuma instância'
+  const say = biaSays()
+  $('#bia-say').innerHTML = say ? biaBox(say[0], say[1]) : ''
+  grid.innerHTML = list.map(card).join('')
+  const empty = $('#empty')
+  empty.hidden = list.length > 0
+  if (!instances.length) {
+    empty.innerHTML = `${bia('pensando', 72)}<p><strong>Vamos ligar o primeiro número?</strong></p>
+      <p class="muted">Crie uma instância, leia o QR code com o celular e eu cuido do resto: mensagens, webhooks, bots e reconexão.</p>
+      ${isGlobal() ? '<button id="btn-new-empty">Criar instância</button>' : ''}`
+    $('#btn-new-empty')?.addEventListener('click', openCreate)
+  } else empty.innerHTML = '<p class="muted">Nenhuma instância com esse filtro.</p>'
+}
+
+function avatar(i, cls = '') {
+  const pic = i.profilePicUrl ? `<img src="${esc(i.profilePicUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">` : ''
+  return `<span class="avatar ${cls}"><span>${initials(i.profileName || i.name)}</span>${pic}<span class="dot st-${esc(i.status)}"></span></span>`
+}
+
+function tokenRow(i) {
+  if (!i.token) return ''
+  const shown = revealed.has(i.name)
+  return `<div class="token-row" data-name="${esc(i.name)}">
+    <code class="tok">${esc(shown ? i.token : mask(i.token))}</code>
+    <button class="icon-btn" data-act="eye" title="${shown ? 'Esconder' : 'Mostrar'} token" aria-label="Mostrar token">${icon(shown ? 'eyeOff' : 'eye')}</button>
+    <button class="icon-btn" data-act="copy" title="Copiar token" aria-label="Copiar token">${icon('copy')}</button>
+  </div>`
 }
 
 function card(i) {
   const st = STATUS[i.status] || { label: i.status }
-  const p = primaryAction(i)
-  const sub = i.phone ? `+${i.phone}${i.profileName ? ` · ${i.profileName}` : ''}` : st.desc || ''
   const err = i.lastError && i.status !== 'open'
+  const sub = i.phone ? `+${i.phone}` : st.desc
+  const primary = i.status === 'open' ? '' : i.status === 'qr' || i.status === 'connecting'
+    ? `<a class="btn small" href="${href(i.name)}">${icon('qr')}Ver QR</a>`
+    : `<button class="small" data-act="connect">${icon('zap')}Conectar</button>`
   return `
-  <div class="inst" data-name="${esc(i.name)}" role="button" tabindex="0" aria-label="Abrir ${esc(i.name)}">
-    <div class="avatar">${esc(i.name.slice(0, 2))}<span class="dot st-${esc(i.status)}"></span></div>
-    <div class="inst-title">
-      <div class="inst-name">${esc(i.name)}${i.webhookUrl ? `<span class="badge-ic" title="Webhook próprio: ${esc(i.webhookUrl)}">${icon('link')}</span>` : ''}</div>
-      <div class="inst-sub ${err ? 'warn' : ''}">${err ? `${icon('alert')} ${esc(i.lastError)}` : esc(sub)}</div>
-    </div>
-    <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
-    <button class="small ${i.status === 'open' ? 'ghost' : ''}" data-act="${p.act}">${p.label}</button>
-    <span class="chev">${icon('chevron')}</span>
-  </div>`
+  <article class="icard" data-name="${esc(i.name)}">
+    <header>
+      <a class="icard-name" href="${href(i.name)}">${esc(i.name)}</a>
+      <a class="icon-btn" href="${href(i.name, 'comportamento')}" title="Configurações" aria-label="Configurações de ${esc(i.name)}">${icon('gear')}</a>
+    </header>
+    ${tokenRow(i)}
+    <a class="icard-profile" href="${href(i.name)}">
+      ${avatar(i)}
+      <span class="who"><b>${esc(i.profileName || (i.phone ? 'Sem nome' : 'Não pareado'))}</b><small class="${err ? 'warn' : ''}">${err ? `${icon('alert')}${esc(i.lastError)}` : esc(sub)}</small></span>
+    </a>
+    <footer>
+      <span class="pill" title="Contatos">${icon('users')}${fmtNum(i.counts?.contacts)}</span>
+      <span class="pill" title="Conversas">${icon('chat')}${fmtNum(i.counts?.chats)}</span>
+      <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
+      <span class="grow"></span>
+      ${primary}
+      ${isGlobal() ? `<button class="small danger" data-act="delete" title="Excluir">${icon('trash')}<span class="hide-sm">Excluir</span></button>` : ''}
+    </footer>
+  </article>`
 }
 
-const ACTIONS = {
-  connect: { ic: 'zap', label: 'Conectar', desc: 'Liga o número. Se já foi pareado antes, reconecta sem QR; senão, mostra o QR code.' },
-  qr: { ic: 'qr', label: 'Ver QR code', desc: 'Mostra o QR (ou o código de pareamento) para ligar o celular.' },
-  send: { ic: 'send', label: 'Enviar mensagem de teste', desc: 'Manda um texto para conferir se o envio está funcionando.' },
-  messages: { ic: 'chat', label: 'Últimas mensagens', desc: 'As 50 mensagens mais recentes salvas no banco, recebidas e enviadas.' },
-  webhook: { ic: 'link', label: 'Webhook', desc: 'Para onde o Ballys avisa as mensagens e mudanças desta conexão (ex.: n8n).' },
-  restart: { ic: 'restart', label: 'Reiniciar', desc: 'Fecha e reabre a conexão sem deslogar. Resolve a maioria das travadas.' },
-  disconnect: { ic: 'pause', label: 'Pausar', desc: 'Para de receber e enviar, mas mantém o aparelho pareado. Volta com Conectar.' },
-  logout: { ic: 'logout', label: 'Deslogar', desc: 'Remove o aparelho do WhatsApp. Para voltar, precisa ler um QR novo.', danger: true },
-  delete: { ic: 'trash', label: 'Excluir conexão', desc: 'Desloga e apaga a conexão e as mensagens salvas. Não tem volta.', danger: true }
-}
-
-function availableActions(i) {
-  const connected = i.status === 'open'
-  const busy = i.status === 'qr' || i.status === 'connecting'
-  return [
-    !connected && !busy && 'connect',
-    busy && 'qr',
-    connected && 'send',
-    'messages',
-    'webhook',
-    (connected || busy) && 'restart',
-    (connected || busy) && 'disconnect',
-    (i.phone || connected) && 'logout',
-    'delete'
-  ].filter(Boolean)
-}
-
-function openActions(name) {
+async function onCardClick(e) {
+  const b = e.target.closest('button[data-act]')
+  if (!b) return
+  const name = b.closest('[data-name]').dataset.name
   const i = instances.find(x => x.name === name)
-  if (!i) return
-  const st = STATUS[i.status] || { label: i.status, desc: '' }
-  openModal(name, `
-    <dl class="details">
-      <dt>Status</dt><dd><span class="status st-${esc(i.status)}">${esc(st.label)}</span><div class="hint">${esc(st.desc)}</div></dd>
-      ${i.phone ? `<dt>Número</dt><dd>+${esc(i.phone)}${i.profileName ? ` · ${esc(i.profileName)}` : ''}</dd>` : ''}
-      <dt>Webhook</dt><dd>${i.webhookUrl ? esc(i.webhookUrl) : '<span class="muted">só o global, se houver</span>'}</dd>
-      ${i.lastError && i.status !== 'open' ? `<dt>Último erro</dt><dd class="error">${esc(i.lastError)}</dd>` : ''}
-      ${i.createdAt ? `<dt>Criada em</dt><dd>${esc(new Date(i.createdAt).toLocaleString('pt-BR'))}</dd>` : ''}
-    </dl>
-    <div class="actions-list">
-      ${availableActions(i).map(a => `<button class="action ${ACTIONS[a].danger ? 'danger' : ''}" data-act="${a}">
-        <span class="ic">${icon(ACTIONS[a].ic)}</span><span><b>${ACTIONS[a].label}</b><small>${ACTIONS[a].desc}</small></span></button>`).join('')}
-    </div>`)
-  $('#modal-body .actions-list').addEventListener('click', e => {
-    const b = e.target.closest('[data-act]')
-    if (b) runAction(name, b.dataset.act, b)
-  })
-}
-
-async function runAction(name, act, btn) {
-  const n = enc(name)
+  const act = b.dataset.act
+  if (act === 'eye') {
+    revealed.has(name) ? revealed.delete(name) : revealed.add(name)
+    return updateList()
+  }
+  if (act === 'copy') return copy(i.token, 'Token copiado')
+  b.disabled = true
   try {
-    if (btn) btn.disabled = true
-    if (act === 'more') return openActions(name)
     if (act === 'connect') {
-      await api(`/instances/${n}/connect`, { method: 'POST' })
-      openQr(name)
-    } else if (act === 'qr') openQr(name)
-    else if (act === 'send') openSend(name)
-    else if (act === 'messages') openMessages(name)
-    else if (act === 'webhook') openWebhook(name)
-    else if (act === 'restart') {
-      await api(`/instances/${n}/restart`, { method: 'POST' })
-      toast('Reiniciando conexão')
-      closeModal()
-    } else if (act === 'disconnect') {
-      await api(`/instances/${n}/disconnect`, { method: 'POST' })
-      toast('Conexão pausada')
-      closeModal()
-    } else if (act === 'logout') {
-      if (!confirm(`Deslogar "${name}"? O aparelho será removido do WhatsApp e será preciso ler o QR de novo.`)) return
-      await api(`/instances/${n}/logout`, { method: 'POST' })
-      closeModal()
-    } else if (act === 'delete') {
-      if (!confirm(`Excluir "${name}"? Isso desloga e apaga a conexão e as mensagens salvas.`)) return
-      await api(`/instances/${n}`, { method: 'DELETE' })
-      toast('Conexão excluída')
-      closeModal()
-    }
-    await refresh()
+      await api(`/instances/${enc(name)}/connect`, { method: 'POST' })
+      location.hash = href(name)
+    } else if (act === 'delete') await deleteInstance(name)
   } catch (err) {
     toast(err.message)
   } finally {
-    if (btn) btn.disabled = false
+    b.disabled = false
   }
 }
 
-$('#instances').addEventListener('click', e => {
-  const el = e.target.closest('.inst')
-  if (!el) return
-  const btn = e.target.closest('button[data-act]')
-  if (btn) runAction(el.dataset.name, btn.dataset.act, btn)
-  else openActions(el.dataset.name)
-})
-$('#instances').addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('inst')) {
-    e.preventDefault()
-    openActions(e.target.dataset.name)
-  }
-})
-$('#btn-new').addEventListener('click', () => openCreate())
-$('#btn-new-empty').addEventListener('click', () => openCreate())
+async function deleteInstance(name) {
+  if (!confirm(`Excluir "${name}"? Isso desloga o número e apaga a instância, mensagens, contatos e bots. Não tem volta.`)) return false
+  await api(`/instances/${enc(name)}`, { method: 'DELETE' })
+  toast('Instância excluída')
+  await refreshInstances()
+  if (route.view === 'instance') location.hash = '#/'
+  else updateList()
+  return true
+}
 
 // --- modais ---
 
@@ -377,17 +439,21 @@ $('#modal').addEventListener('click', e => {
 })
 
 function openCreate() {
-  openModal('Nova conexão', `
+  openModal('Nova instância', `
     <form id="create-form">
-      <label>Nome
+      <label class="field"><span>Nome *</span>
         <input name="name" placeholder="ex: vendas" pattern="[A-Za-z0-9_\\-]{1,64}" required autocapitalize="off" autocomplete="off">
-        ${hint('Só para você identificar. Letras, números, "-" ou "_". Vai na URL da API: <code>/api/instances/<b>nome</b></code>.')}
+        ${hint('Só para você identificar. Letras, números, "-" ou "_". Vai na URL da API: <code>/message/sendText/<b>nome</b></code>.')}
       </label>
-      <label>Webhook <span class="opt">(opcional)</span>
-        <input name="webhookUrl" type="url" placeholder="https://seu-n8n.com/webhook/..." inputmode="url">
-        ${hint('Endereço que recebe as mensagens desta conexão em tempo real (n8n, Make, seu sistema). Dá para mudar depois.')}
+      <label class="field"><span>Canal</span>
+        <select disabled><option>Baileys (WhatsApp Web)</option></select>
+        ${hint('O número funciona como um "aparelho conectado", igual ao WhatsApp Web. O celular continua normal.')}
       </label>
-      <label>Celular para código de pareamento <span class="opt">(opcional)</span>
+      <label class="field"><span>Token <span class="opt">(opcional)</span></span>
+        <input name="token" placeholder="deixe vazio para gerar" autocomplete="off" autocapitalize="off">
+        ${hint('A senha só desta instância (cabeçalho <code>apikey</code>). Quem tem o token envia e configura só este número; dá para entrar no painel com ele. Vazio = o Ballys gera um.')}
+      </label>
+      <label class="field"><span>Número <span class="opt">(opcional)</span></span>
         <input name="pairingPhone" placeholder="5511999990000" inputmode="tel">
         ${hint('Preencha só se não der para ler QR (ex.: o painel está no mesmo celular). Você recebe um código de 8 letras para digitar no WhatsApp.')}
       </label>
@@ -396,13 +462,14 @@ function openCreate() {
   $('#create-form').addEventListener('submit', async e => {
     e.preventDefault()
     const f = new FormData(e.target)
-    const body = { name: f.get('name').trim(), webhookUrl: f.get('webhookUrl').trim() || undefined, pairingPhone: f.get('pairingPhone').trim() || undefined }
+    const body = { name: f.get('name').trim(), token: f.get('token').trim() || undefined, pairingPhone: f.get('pairingPhone').trim() || undefined }
     const btn = e.target.querySelector('button[type=submit]')
     btn.disabled = true
     try {
       await api('/instances', { method: 'POST', body })
-      await refresh()
-      openQr(body.name)
+      await refreshInstances()
+      closeModal()
+      location.hash = href(body.name)
     } catch (err) {
       toast(err.message)
     } finally {
@@ -411,226 +478,864 @@ function openCreate() {
   })
 }
 
-function openQr(name) {
-  openModal(`Conectar "${name}"`, `<div class="qr-box" id="qr-box"><p class="muted">Gerando QR code...</p></div>`, () => refresh().catch(() => {}))
-  const tick = async () => {
+// --- página da instância: mesmas abas da Evolution ---
+
+const TABS = [
+  { items: [['dashboard', 'Dashboard', 'home']] },
+  { group: 'Configurações', items: [['comportamento', 'Comportamento', 'sliders'], ['proxy', 'Proxy', 'globe']] },
+  { group: 'Eventos', items: [['webhook', 'Webhook', 'link'], ['websocket', 'WebSocket', 'plug'], ['rabbitmq', 'RabbitMQ', 'layers']] },
+  {
+    group: 'Integrações',
+    items: [['typebot', 'Typebot', 'flow'], ['chatwoot', 'Chatwoot', 'headset'], ['openai', 'OpenAI', 'spark'], ['dify', 'Dify', 'cube'],
+      ['flowise', 'Flowise', 'flow'], ['n8n', 'n8n', 'zap'], ['evolutionBot', 'Bot HTTP', 'code']]
+  },
+  { group: 'Conversas', items: [['chat', 'Chat', 'chat']] }
+]
+
+async function renderInstance(prev) {
+  const inst = instances.find(i => i.name === route.name)
+  if (!inst) {
+    $('#view').innerHTML = `<section class="view"><div class="empty">${bia('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/">Voltar às instâncias</a></div></section>`
+    return
+  }
+  // mesma instância: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
+  const same = prev?.view === 'instance' && prev.name === route.name && $('#pane')
+  if (!same) {
+    $('#view').innerHTML = `
+      <div class="ipage">
+        <aside class="side">
+          <a href="#/" class="back">${icon('back')}Instâncias</a>
+          <div class="side-head" id="side-head"></div>
+          <nav class="side-nav" id="side-nav">
+            ${TABS.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
+              ${g.items.map(([k, label, ic]) => `<a href="${href(inst.name, k)}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}
+          </nav>
+        </aside>
+        <section class="pane" id="pane"></section>
+      </div>`
+    window.scrollTo({ top: 0 })
+  }
+  updateSideHead(inst)
+  for (const a of $$('#side-nav a')) a.classList.toggle('active', a.dataset.tab === route.tab)
+  $('#side-nav a.active')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  const pane = $('#pane')
+  pane.innerHTML = '<p class="muted pad">Carregando…</p>'
+  const fn = TAB_RENDER[route.tab] || TAB_RENDER.dashboard
+  await fn(inst, pane)
+  if (same && window.matchMedia('(max-width: 860px)').matches) pane.scrollIntoView({ block: 'start' })
+}
+
+function updateSideHead(inst) {
+  const el = $('#side-head')
+  if (!el) return
+  const st = STATUS[inst.status] || { label: inst.status }
+  el.innerHTML = `${avatar(inst, 'lg')}<div class="who"><b>${esc(inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : ''}</small>
+    <span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>`
+}
+
+const paneHead = (title, desc, extra = '') =>
+  `<div class="pane-head"><div><h2>${title}</h2>${desc ? hint(desc) : ''}</div>${extra}</div>`
+
+// --- campos de formulário (mesmo jeito para configurações, eventos, bots e Chatwoot) ---
+
+const toggleRow = (name, label, help, checked, extra = '') =>
+  `<label class="trow ${extra}"><span class="trow-text"><b>${label}</b>${help ? `<small class="hint">${help}</small>` : ''}</span>
+    <input type="checkbox" class="switch" name="${esc(name)}" ${checked ? 'checked' : ''}></label>`
+
+function fieldHtml(f, value, { hasSecret = false, creds = [] } = {}) {
+  const name = esc(f.key)
+  const label = `${esc(f.label)}${f.required ? ' *' : ''}`
+  const ph = f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''
+  const help = f.help ? hint(esc(f.help)) : ''
+  if (f.type === 'toggle') return toggleRow(f.key, esc(f.label), f.help ? esc(f.help) : '', !!value)
+  let input
+  if (f.type === 'select') {
+    input = `<select name="${name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(value ?? f.options[0][0]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+  } else if (f.type === 'creds') {
+    input = `<select name="${name}"><option value="">Escolha…</option>${creds.map(c => `<option value="${c.id}" ${Number(value) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
+  } else if (f.type === 'textarea' || f.type === 'list') {
+    const v = Array.isArray(value) ? value.join('\n') : value ?? ''
+    input = `<textarea name="${name}" rows="${f.type === 'list' ? 2 : 3}" ${ph}>${esc(v)}</textarea>`
+  } else if (f.type === 'secret') {
+    input = `<input name="${name}" type="password" autocomplete="new-password" placeholder="${hasSecret ? '•••••••• salva (vazio = manter)' : esc(f.placeholder || '')}">`
+  } else if (f.type === 'number') {
+    input = `<input name="${name}" type="number" min="0" inputmode="numeric" value="${esc(value ?? '')}" ${ph}>`
+  } else {
+    input = `<input name="${name}" value="${esc(value ?? '')}" ${ph} autocomplete="off" autocapitalize="off">`
+  }
+  return `<label class="field"><span>${label}</span>${input}${help}</label>`
+}
+
+function readFields(form, fields) {
+  const out = {}
+  for (const f of fields) {
+    const el = form.elements[f.key]
+    if (!el) continue
+    if (f.type === 'toggle') out[f.key] = el.checked
+    else if (f.type === 'number') out[f.key] = el.value === '' ? 0 : Number(el.value)
+    else if (f.type === 'list') out[f.key] = el.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean)
+    else out[f.key] = f.type === 'textarea' ? el.value : el.value.trim()
+  }
+  return out
+}
+
+/** Liga o envio do formulário: desabilita o botão, mostra erro em toast. */
+function onSubmit(form, fn) {
+  form.addEventListener('submit', async e => {
+    e.preventDefault()
+    const btn = e.submitter || form.querySelector('button[type=submit]')
+    if (btn) btn.disabled = true
     try {
-      const d = await api(`/instances/${enc(name)}/qr`)
-      const box = $('#qr-box')
-      if (!box) return
-      if (d.status === 'open') {
-        box.innerHTML = `${bia('feliz', 72)}<p><b>Conectado!</b></p><p class="muted">A partir de agora eu aviso cada mensagem no webhook.</p>`
-        clearInterval(modalTimer)
-        refresh()
-        setTimeout(closeModal, 1400)
-      } else if (d.pairingCode) {
-        box.innerHTML = `<div class="pairing">${esc(d.pairingCode)}</div>
-          <ol class="steps"><li>No celular, abra o WhatsApp › <b>Aparelhos conectados</b></li><li>Toque em <b>Conectar um aparelho</b> › <b>Conectar com número de telefone</b></li><li>Digite o código acima</li></ol>`
-      } else if (d.image) {
-        box.innerHTML = `<img src="${d.image}" alt="QR code">
-          <ol class="steps"><li>No celular, abra o WhatsApp › <b>Aparelhos conectados</b></li><li>Toque em <b>Conectar um aparelho</b> e aponte para o QR</li></ol>
-          ${hint('O QR muda a cada ~20 segundos sozinho; esta tela acompanha.')}`
-      } else if (d.status === 'close' || d.status === 'logged_out') {
-        box.innerHTML = `<p class="muted">A conexão parou (o QR pode ter expirado).</p><button id="qr-retry">Gerar novo QR</button>`
-        clearInterval(modalTimer)
-        $('#qr-retry').onclick = () => runAction(name, 'connect')
-      } else {
-        box.innerHTML = `<p class="muted">Conectando...</p>`
+      await fn(e)
+    } catch (err) {
+      toast(err.message)
+    } finally {
+      if (btn) btn.disabled = false
+    }
+  })
+}
+
+const resultBox = (ok, text) => `<div class="result ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✕'} ${esc(text)}</div>`
+
+// --- Dashboard ---
+
+async function tabDashboard(inst, pane) {
+  const curl = `curl -X POST ${location.origin}/message/sendText/${inst.name} \\
+  -H "apikey: ${inst.token || 'TOKEN'}" -H "content-type: application/json" \\
+  -d '{"number":"5511999990000","text":"Olá!"}'`
+  pane.innerHTML = `
+    ${paneHead('Dashboard', 'Estado do número, QR code e os dados para usar a API.')}
+    <div class="card" id="dash-status"></div>
+    <div class="stats" id="dash-stats">${['Contatos', 'Conversas', 'Mensagens', 'Últimas 24h', 'Bots ativos'].map(l => `<div class="stat"><b>–</b><small>${l}</small></div>`).join('')}</div>
+    <div class="card">
+      <div class="card-title">${icon('key')}<b>Token da instância</b></div>
+      ${hint('Use no cabeçalho <code>apikey</code> das chamadas desta instância (rotas no formato da Evolution). Ele só dá acesso a este número.')}
+      ${tokenRow(inst) || '<p class="muted">Entre com a API key global para ver o token.</p>'}
+      <div class="row-end">${isGlobal() ? '<button class="ghost small" id="btn-regen">Gerar novo token</button>' : ''}</div>
+      <details><summary class="hint">Exemplo: enviar uma mensagem</summary><pre>${esc(curl)}</pre></details>
+    </div>
+    <form class="card" id="send-form">
+      <div class="card-title">${icon('send')}<b>Mensagem de teste</b></div>
+      ${hint('Confere se o envio funciona. Vai no ritmo humano do Ballys: abre a conversa, mostra "digitando..." e envia. Leva alguns segundos de propósito.')}
+      <div class="row">
+        <input name="number" placeholder="5511999990000" inputmode="tel" required aria-label="Número">
+        <input name="text" value="Teste do Ballys ✅" required aria-label="Mensagem">
+      </div>
+      <div class="row-end"><button type="submit">${icon('send')}Enviar</button></div>
+    </form>
+    ${isGlobal() ? `<div class="card danger-zone"><div class="card-title"><b>Zona de perigo</b></div>
+      ${hint('Excluir desloga o número e apaga a instância com mensagens, contatos e bots.')}
+      <div class="row-end"><button class="danger" id="btn-delete">${icon('trash')}Excluir instância</button></div></div>` : ''}`
+  updateDashboard(inst)
+  api(`/instances/${enc(inst.name)}/stats`).then(s => {
+    const vals = [s.contacts, s.chats, s.messages, s.messages24h, s.botSessions]
+    $$('#dash-stats .stat b').forEach((b, i) => (b.textContent = fmtNum(vals[i])))
+  }).catch(() => {})
+  pane.querySelector('.token-row')?.addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]')
+    if (!b) return
+    if (b.dataset.act === 'copy') return copy(inst.token, 'Token copiado')
+    revealed.has(inst.name) ? revealed.delete(inst.name) : revealed.add(inst.name)
+    tabDashboard(inst, pane)
+  })
+  $('#btn-regen')?.addEventListener('click', async () => {
+    if (!confirm('Gerar um token novo? O token atual para de funcionar na hora (n8n, sistemas que usam ele).')) return
+    try {
+      const { token } = await api(`/instances/${enc(inst.name)}/token`, { method: 'POST' })
+      inst.token = token
+      revealed.add(inst.name)
+      toast('Token novo gerado')
+      tabDashboard(inst, pane)
+    } catch (err) {
+      toast(err.message)
+    }
+  })
+  $('#btn-delete')?.addEventListener('click', () => deleteInstance(inst.name).catch(err => toast(err.message)))
+  onSubmit($('#send-form'), async e => {
+    const f = new FormData(e.target)
+    await api(`/instances/${enc(inst.name)}/messages/text`, { method: 'POST', body: { number: f.get('number'), text: f.get('text') } })
+    toast('Mensagem enviada')
+  })
+}
+
+const DASH_ACTIONS = {
+  connect: ['zap', 'Conectar', 'Liga o número. Se já foi pareado, reconecta sem QR.'],
+  restart: ['restart', 'Reiniciar', 'Fecha e reabre sem deslogar. Resolve a maioria das travadas.'],
+  disconnect: ['pause', 'Pausar', 'Para de receber e enviar, mas mantém pareado.'],
+  logout: ['logout', 'Deslogar', 'Remove o aparelho do WhatsApp. Para voltar, precisa ler um QR novo.']
+}
+
+function updateDashboard(inst) {
+  const box = $('#dash-status')
+  if (!box) return
+  const st = STATUS[inst.status] || { label: inst.status, desc: '' }
+  const connected = inst.status === 'open'
+  const busy = inst.status === 'qr' || inst.status === 'connecting'
+  const acts = [!connected && !busy && 'connect', (connected || busy) && 'restart', (connected || busy) && 'disconnect', (inst.phone || connected) && 'logout'].filter(Boolean)
+  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.lastError}|${inst.profilePicUrl}`
+  if (box.dataset.key === key) return
+  box.dataset.key = key
+  box.innerHTML = `
+    <div class="dash-top">
+      ${avatar(inst, 'xl')}
+      <div class="who"><b>${esc(inst.profileName || inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : 'Ainda não pareado'}</small>
+        <span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>
+    </div>
+    ${hint(esc(st.desc))}
+    ${inst.lastError && !connected ? `<p class="warn-box">${icon('alert')}${esc(inst.lastError)}</p>` : ''}
+    ${busy ? '<div class="qr-box" id="qr-box"><p class="muted">Gerando QR code…</p></div>' : ''}
+    <div class="row-end wrap">${acts.map(a => `<button class="${a === 'connect' ? '' : a === 'logout' ? 'danger' : 'ghost'} small" data-act="${a}" title="${DASH_ACTIONS[a][2]}">${icon(DASH_ACTIONS[a][0])}${DASH_ACTIONS[a][1]}</button>`).join('')}</div>
+    ${!connected && !busy ? `<details class="pair"><summary class="hint">Sem como ler QR? Conectar com código</summary>
+      <form id="pair-form" class="row"><input name="phone" placeholder="5511999990000" inputmode="tel" required aria-label="Número"><button type="submit" class="ghost">Gerar código</button></form>
+      ${hint('Você recebe um código de 8 letras para digitar em WhatsApp › Aparelhos conectados › Conectar com número de telefone.')}</details>` : ''}`
+  box.querySelector('.row-end').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]')
+    if (!b) return
+    const act = b.dataset.act
+    if (act === 'logout' && !confirm(`Deslogar "${inst.name}"? O aparelho será removido do WhatsApp e será preciso ler o QR de novo.`)) return
+    b.disabled = true
+    try {
+      await api(`/instances/${enc(inst.name)}/${act}`, { method: 'POST' })
+      await refreshInstances()
+      const fresh = instances.find(i => i.name === inst.name)
+      if (fresh) {
+        updateSideHead(fresh)
+        updateDashboard(fresh)
       }
     } catch (err) {
       toast(err.message)
+    } finally {
+      b.disabled = false
     }
+  })
+  const pair = $('#pair-form')
+  if (pair) {
+    onSubmit(pair, async () => {
+      await api(`/instances/${enc(inst.name)}/connect`, { method: 'POST', body: { pairingPhone: pair.phone.value } })
+      await refreshInstances()
+      updateDashboard(instances.find(i => i.name === inst.name) || inst)
+    })
   }
-  tick()
-  modalTimer = setInterval(tick, 2000)
+  clearInterval(paneTimer)
+  if (busy) {
+    const qrTick = async () => {
+      const q = $('#qr-box')
+      if (!q) return clearInterval(paneTimer)
+      try {
+        const d = await api(`/instances/${enc(inst.name)}/qr`)
+        if (d.status === 'open') {
+          q.innerHTML = `${bia('feliz', 72)}<p><b>Conectado!</b></p>`
+          clearInterval(paneTimer)
+          return tick()
+        }
+        if (d.pairingCode) {
+          q.innerHTML = `<div class="pairing">${esc(d.pairingCode)}</div>
+            <ol class="steps"><li>No celular, abra o WhatsApp › <b>Aparelhos conectados</b></li><li><b>Conectar um aparelho</b> › <b>Conectar com número de telefone</b></li><li>Digite o código acima</li></ol>`
+        } else if (d.image) {
+          q.innerHTML = `<img src="${d.image}" alt="QR code">
+            <ol class="steps"><li>No celular, abra o WhatsApp › <b>Aparelhos conectados</b></li><li>Toque em <b>Conectar um aparelho</b> e aponte para o QR</li></ol>
+            ${hint('O QR muda sozinho a cada ~20 segundos; esta tela acompanha.')}`
+        } else if (d.status === 'close' || d.status === 'logged_out') {
+          clearInterval(paneTimer)
+          tick()
+        }
+      } catch {}
+    }
+    qrTick()
+    paneTimer = setInterval(qrTick, 2000)
+  }
 }
 
-function openSend(name) {
-  openModal(`Enviar por "${name}"`, `
-    <form id="send-form">
-      <label>Número
-        <input name="number" placeholder="5511999990000" inputmode="tel" required>
-        ${hint('Com DDI e DDD, só números. O Ballys confere se o número tem WhatsApp e acerta o 9º dígito sozinho.')}
-      </label>
-      <label>Mensagem<textarea name="text" rows="3" required>Teste do Ballys ✅</textarea></label>
-      <button type="submit">Enviar</button>
-    </form>`)
-  $('#send-form').addEventListener('submit', async e => {
-    e.preventDefault()
-    const f = new FormData(e.target)
-    const btn = e.target.querySelector('button[type=submit]')
-    btn.disabled = true
-    try {
-      await api(`/instances/${enc(name)}/messages/text`, { method: 'POST', body: { number: f.get('number'), text: f.get('text') } })
-      toast('Mensagem enviada')
-      closeModal()
-    } catch (err) {
-      toast(err.message)
-    } finally {
-      btn.disabled = false
-    }
+// --- Configurações › Comportamento ---
+
+const SETTINGS_INFO = [
+  ['rejectCall', 'Rejeitar ligações', 'Recusa chamadas de voz e vídeo na hora. Use com a mensagem abaixo para avisar o cliente que o atendimento é por texto.'],
+  ['msgCall', 'Mensagem ao rejeitar', 'Enviada para quem ligou (só com "Rejeitar ligações" ligado). Em branco = não envia.', 'text'],
+  ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para webhook, bots nem Chatwoot (continuam salvas no banco).'],
+  ['alwaysOnline', 'Sempre online', 'Fica "online" o tempo todo. ⚠ Nenhuma pessoa fica online 24h: deixe desligado para o número parecer humano; o Ballys entra online só enquanto envia.', 'warn'],
+  ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
+  ['readStatus', 'Ver status', 'Marca como vistos os status (stories) dos contatos. Desligado é mais discreto.'],
+  ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, baixa as conversas antigas do celular para o banco. Vale no próximo pareamento.']
+]
+
+async function tabComportamento(inst, pane) {
+  const s = await api(`/instances/${enc(inst.name)}/settings`)
+  pane.innerHTML = `
+    ${paneHead('Comportamento', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
+    <form class="card" id="set-form">
+      ${SETTINGS_INFO.map(([k, label, help, kind]) => kind === 'text'
+        ? `<label class="field sub ${s.rejectCall ? '' : 'dim'}" id="msgcall"><span>${label}</span><input name="${k}" value="${esc(s[k] || '')}" placeholder="No momento não atendemos ligações. Mande uma mensagem 🙂">${hint(help)}</label>`
+        : toggleRow(k, label, help, s[k], kind === 'warn' && s[k] ? 'warn' : '')).join('')}
+      <div class="row-end"><button type="submit">Salvar</button></div>
+    </form>
+    ${biaBox('oi', 'Quer saber o que mais o Ballys faz para o número não cair (digitando, ritmo, contatos novos por dia)? Veja <a href="#/ajustes">Ajustes › Este servidor</a>.')}`
+  const form = $('#set-form')
+  form.rejectCall.addEventListener('change', e => $('#msgcall').classList.toggle('dim', !e.target.checked))
+  form.alwaysOnline.addEventListener('change', e => e.target.closest('.trow').classList.toggle('warn', e.target.checked))
+  onSubmit(form, async () => {
+    const body = Object.fromEntries(SETTINGS_INFO.map(([k, , , kind]) => [k, kind === 'text' ? form[k].value : form[k].checked]))
+    await api(`/instances/${enc(inst.name)}/settings`, { method: 'PUT', body })
+    toast('Configurações salvas')
   })
 }
 
-async function openMessages(name) {
-  openModal(`Mensagens de "${name}"`, `${hint('As 50 mais recentes salvas no banco. Verde = enviadas por esta conexão.')}<div class="msgs" id="msgs"><p class="muted">Carregando...</p></div>`)
-  try {
-    const rows = await api(`/instances/${enc(name)}/messages?limit=50`)
-    $('#msgs').innerHTML = rows.length
-      ? rows.map(m => `<div class="msg ${m.from_me ? 'me' : ''}">
-          <div class="meta">${m.from_me ? 'para' : esc(m.push_name || 'de')} ${esc(m.remote_jid.split('@')[0])} · ${m.message_timestamp ? new Date(m.message_timestamp).toLocaleString('pt-BR') : ''}</div>
-          <div>${esc(m.text || `[${m.message_type || 'mensagem'}]`)}</div></div>`).join('')
-      : '<p class="muted">Nenhuma mensagem salva ainda.</p>'
-  } catch (err) {
-    toast(err.message)
-  }
+// --- Configurações › Proxy ---
+
+async function tabProxy(inst, pane) {
+  const p = await api(`/instances/${enc(inst.name)}/proxy`)
+  const protocols = info?.proxyProtocols || ['http', 'https', 'socks4', 'socks5']
+  pane.innerHTML = `
+    ${paneHead('Proxy', 'O tráfego do WhatsApp deste número sai pelo IP do proxy. Útil quando há vários números na mesma VM: o WhatsApp vê IPs diferentes.')}
+    <form class="card" id="px-form">
+      ${toggleRow('enabled', 'Usar proxy', 'Ligado, a próxima conexão já sai pelo proxy. Prefira proxies residenciais ou móveis do mesmo país do número.', p.enabled)}
+      <div class="grid-2">
+        <label class="field"><span>Protocolo</span><select name="protocol">${protocols.map(x => `<option ${p.protocol === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="field"><span>Host *</span><input name="host" value="${esc(p.host || '')}" placeholder="proxy.exemplo.com" autocapitalize="off"></label>
+        <label class="field"><span>Porta *</span><input name="port" value="${esc(p.port || '')}" placeholder="8080" inputmode="numeric"></label>
+        <label class="field"><span>Usuário</span><input name="username" value="${esc(p.username || '')}" autocomplete="off" autocapitalize="off"></label>
+        <label class="field"><span>Senha</span><input name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? '•••••••• salva (vazio = manter)' : ''}"></label>
+      </div>
+      <div id="px-result"></div>
+      <div class="row-end"><button type="button" class="ghost" id="px-test">Testar</button><button type="submit">Salvar</button></div>
+    </form>`
+  const form = $('#px-form')
+  const values = () => ({ enabled: form.enabled.checked, protocol: form.protocol.value, host: form.host.value.trim(), port: form.port.value.trim(), username: form.username.value.trim(), password: form.password.value })
+  $('#px-test').addEventListener('click', async e => {
+    e.target.disabled = true
+    $('#px-result').innerHTML = '<p class="muted">Testando…</p>'
+    try {
+      const r = await api(`/instances/${enc(inst.name)}/proxy/test`, { method: 'POST', body: values() })
+      $('#px-result').innerHTML = resultBox(r.ok, r.ok ? `Funcionando: o IP de saída é ${r.ip} (${r.ms} ms)` : `Falhou: ${r.error}`)
+    } catch (err) {
+      $('#px-result').innerHTML = resultBox(false, err.message)
+    }
+    e.target.disabled = false
+  })
+  onSubmit(form, async () => {
+    await api(`/instances/${enc(inst.name)}/proxy`, { method: 'PUT', body: values() })
+    const live = instances.find(i => i.name === inst.name)?.status === 'open'
+    $('#px-result').innerHTML = live
+      ? `<div class="result">Proxy salvo. Ele passa a valer quando a conexão reabrir. <button type="button" class="small ghost" id="px-restart">Reiniciar agora</button></div>`
+      : resultBox(true, 'Proxy salvo. Vale na próxima conexão.')
+    $('#px-restart')?.addEventListener('click', async () => {
+      await api(`/instances/${enc(inst.name)}/restart`, { method: 'POST' }).catch(err => toast(err.message))
+      toast('Reiniciando com o proxy')
+    })
+  })
 }
+
+// --- Eventos: Webhook, WebSocket, RabbitMQ ---
 
 function payloadExample(name) {
   return JSON.stringify({
     event: 'messages.upsert',
     instance: name,
-    data: { type: 'notify', text: 'Olá!', messageType: 'conversation', message: { key: { remoteJid: '5511999990000@s.whatsapp.net', fromMe: false, id: '3EB0...' }, pushName: 'Cliente' } },
-    date_time: '2026-01-01T12:00:00.000Z'
+    data: {
+      key: { remoteJid: '5511999990000@s.whatsapp.net', fromMe: false, id: '3EB0A1B2C3' },
+      pushName: 'Cliente',
+      message: { conversation: 'Olá!' },
+      messageType: 'conversation',
+      messageTimestamp: 1767268800,
+      text: 'Olá!',
+      phone: '5511999990000',
+      replyTo: '5511999990000@s.whatsapp.net'
+    },
+    destination: 'https://seu-n8n.com/webhook/...',
+    date_time: '2026-01-01T12:00:00.000Z',
+    sender: '5511988887777@s.whatsapp.net',
+    server_url: location.origin
   }, null, 2)
 }
 
-async function openWebhook(name) {
-  let inst
-  try {
-    inst = await api(`/instances/${enc(name)}`)
-  } catch (err) {
-    return toast(err.message)
+const EVENT_KINDS = {
+  webhook: {
+    title: 'Webhook',
+    desc: 'Endereço que o Ballys chama (POST com JSON) a cada evento desta instância. É assim que o n8n, o Make ou seu sistema ficam sabendo das mensagens na hora.'
+  },
+  websocket: {
+    title: 'WebSocket',
+    desc: 'Uma conexão aberta que recebe os eventos em tempo real, sem precisar de uma URL pública do seu lado. Bom para painéis e apps.'
+  },
+  rabbitmq: {
+    title: 'RabbitMQ',
+    desc: 'Publica cada evento numa fila do RabbitMQ. Bom para volume alto: se o seu sistema cair, as mensagens esperam na fila.'
   }
-  const selected = inst.webhookEvents?.length ? inst.webhookEvents : null
-  const g = serverInfo?.webhook
-  openModal(`Webhook de "${name}"`, `
-    <form id="wh-form">
-      ${hint('O webhook é o endereço que o Ballys chama (POST com JSON) a cada evento desta conexão. É assim que o n8n ou seu sistema fica sabendo das mensagens na hora.')}
-      <label>URL
-        <input name="webhookUrl" type="url" value="${esc(inst.webhookUrl || '')}" placeholder="https://seu-n8n.com/webhook/..." inputmode="url">
-        ${hint('Deixe vazio para não ter webhook próprio (o global continua valendo, se existir).')}
-      </label>
-      <div>
-        <label style="margin-bottom:6px">Eventos</label>
-        ${hint(selected ? 'Só os marcados são enviados.' : 'Nenhum escolhido: vale a lista padrão do servidor (todos marcados abaixo).')}
-        <div class="checks" style="margin-top:6px">
-          ${EVENTS.map(ev => `<label class="check"><input type="checkbox" name="ev" value="${ev.id}" ${!selected || selected.includes(ev.id) ? 'checked' : ''}>
-            <span><b>${ev.id}</b><small>${ev.desc}</small></span></label>`).join('')}
-        </div>
-      </div>
-      ${g ? `<div class="note">${g.global ? 'Também existe um <b>webhook global</b> (<code>WEBHOOK_URL</code>) que recebe os eventos de todas as conexões.' : 'Não há webhook global configurado no servidor.'}
-        ${g.tokenSet ? ' Cada chamada leva o cabeçalho <code>x-webhook-token</code> para você validar que veio do Ballys.' : ' Dica: defina <code>WEBHOOK_TOKEN</code> na stack para o n8n poder validar a origem.'}</div>` : ''}
-      <details><summary class="hint" style="cursor:pointer">Ver exemplo do JSON enviado</summary><pre>${esc(payloadExample(name))}</pre></details>
-      <div id="wh-result" hidden></div>
-      <div class="row">
-        <button type="button" class="ghost" id="wh-test">Testar</button>
-        <button type="submit">Salvar</button>
-      </div>
-    </form>`)
-  const form = $('#wh-form')
-  const chosen = () => {
-    const evs = [...form.querySelectorAll('input[name=ev]:checked')].map(i => i.value)
-    // todos marcados = usar o padrão do servidor (fica vazio no banco)
-    return evs.length === EVENTS.length ? [] : evs
+}
+
+const parseHeaders = text => Object.fromEntries(String(text || '').split('\n').map(l => l.split(/:(.*)/s).map(s => s.trim())).filter(([k, v]) => k && v))
+const headersText = h => Object.entries(h || {}).map(([k, v]) => `${k}: ${v}`).join('\n')
+
+async function tabEvents(kind, inst, pane) {
+  const all = await api(`/instances/${enc(inst.name)}/events`)
+  const cfg = { enabled: false, events: [], ...(all[kind] || {}) }
+  const catalog = info?.events || {}
+  const selected = new Set(cfg.events?.length ? cfg.events : info?.defaultEvents || [])
+  const k = EVENT_KINDS[kind]
+  const wsUrl = `${location.origin.replace(/^http/, 'ws')}/ws?apikey=${enc(inst.token || 'TOKEN')}&instance=${enc(inst.name)}`
+  const rb = info?.rabbitmq || {}
+  let specific
+  if (kind === 'webhook') {
+    specific = `
+      <label class="field"><span>URL</span><input name="url" type="url" inputmode="url" value="${esc(cfg.url || '')}" placeholder="https://seu-n8n.com/webhook/whatsapp">
+        ${hint('Precisa responder 2xx. Se falhar, o Ballys tenta de novo até 3 vezes.')}</label>
+      ${toggleRow('byEvents', 'Webhook por eventos', 'Cada evento vai para um endereço próprio: a URL + o nome do evento, ex.: <code>…/whatsapp/messages-upsert</code>. Útil para separar fluxos no n8n.', cfg.byEvents)}
+      ${toggleRow('base64', 'Webhook Base64', 'Mídias (foto, áudio, documento) vão dentro do JSON em base64, sem precisar baixar depois. Deixa cada chamada bem mais pesada.', cfg.base64)}
+      <label class="field"><span>Cabeçalhos extras <span class="opt">(opcional)</span></span>
+        <textarea name="headers" rows="2" placeholder="Authorization: Bearer abc123">${esc(headersText(cfg.headers))}</textarea>
+        ${hint('Um por linha, no formato <code>Nome: valor</code>. Vão em toda chamada, para o destino conferir que veio do Ballys.')}</label>`
+  } else if (kind === 'websocket') {
+    specific = `<div class="field"><span>Endereço para conectar</span>
+      <div class="copy-box"><code>${esc(wsUrl)}</code><button type="button" class="icon-btn" data-copy="${esc(wsUrl)}" aria-label="Copiar">${icon('copy')}</button></div>
+      ${hint(`Cada mensagem é um JSON no mesmo formato do webhook. Dá para usar a API key global no lugar do token para ouvir todas as instâncias. Conectados agora: ${fmtNum(info?.websocket?.clients)}.`)}</div>`
+  } else {
+    specific = `<div class="note">${rb.configured
+      ? `RabbitMQ ${rb.connected ? '<b class="ok-text">conectado</b>' : 'configurado (conecta no primeiro evento)'}. Exchange <code>${esc(rb.exchange)}</code> (tipo topic); cada evento sai com a routing key <code>${esc(inst.name)}.messages.upsert</code>, etc. Para consumir, crie uma fila com bind em <code>${esc(inst.name)}.#</code>.${rb.error ? `<br><span class="error">Último erro: ${esc(rb.error)}</span>` : ''}`
+      : 'O servidor ainda não tem RabbitMQ. Defina <code>RABBITMQ_URI</code> (ex.: <code>amqp://usuario:senha@rabbitmq:5672</code>) na stack e reinicie; depois ligue aqui.'}</div>`
   }
-  $('#wh-test').addEventListener('click', async e => {
-    const out = $('#wh-result')
+  pane.innerHTML = `
+    ${paneHead(k.title, k.desc)}
+    <form class="card" id="ev-form">
+      ${toggleRow('enabled', 'Ativado', `Liga o envio dos eventos desta instância por ${k.title}.`, cfg.enabled)}
+      ${specific}
+      <div class="ev-head"><b>Eventos</b><span class="grow"></span>
+        <button type="button" class="ghost small" data-mark="1">Marcar todos</button><button type="button" class="ghost small" data-mark="0">Desmarcar todos</button></div>
+      ${hint('Escolha o que avisar. O essencial para atendimento é <code>MESSAGES_UPSERT</code> (mensagem nova). Menos eventos = menos chamadas.')}
+      <div class="ev-list">${Object.entries(catalog).map(([key, desc]) => toggleRow(`ev:${key}`, `<code>${esc(key)}</code>`, esc(desc), selected.has(key))).join('')}</div>
+      ${kind === 'webhook' && info?.webhook?.global ? `<p class="note">Também existe um <b>webhook global</b> (<code>WEBHOOK_URL</code> da stack) que recebe os eventos de todas as instâncias.</p>` : ''}
+      <details><summary class="hint">Ver exemplo do JSON enviado</summary><pre>${esc(payloadExample(inst.name))}</pre></details>
+      <div id="ev-result"></div>
+      <div class="row-end">${kind === 'webhook' ? '<button type="button" class="ghost" id="wh-test">Testar</button>' : ''}<button type="submit">Salvar</button></div>
+    </form>`
+  const form = $('#ev-form')
+  form.addEventListener('click', e => {
+    const m = e.target.closest('[data-mark]')
+    if (m) for (const c of $$('.ev-list .switch', form)) c.checked = m.dataset.mark === '1'
+    const c = e.target.closest('[data-copy]')
+    if (c) copy(c.dataset.copy)
+  })
+  const chosen = () => $$('.ev-list .switch', form).filter(c => c.checked).map(c => c.name.slice(3))
+  $('#wh-test')?.addEventListener('click', async e => {
     e.target.disabled = true
     try {
-      const url = form.webhookUrl.value.trim() || undefined
-      const r = await api(`/instances/${enc(name)}/webhook/test`, { method: 'POST', body: { url } })
-      out.className = `result ${r.ok ? 'ok' : 'bad'}`
-      out.textContent = r.ok
-        ? `✓ Recebido (HTTP ${r.status}, ${r.ms} ms). Procure o evento "webhook.test" no destino.`
-        : `✕ Falhou: ${r.status ? `HTTP ${r.status}` : r.error} (${r.ms} ms)`
+      const r = await api(`/instances/${enc(inst.name)}/webhook/test`, { method: 'POST', body: { url: form.url.value.trim() || undefined, headers: parseHeaders(form.headers.value) } })
+      $('#ev-result').innerHTML = resultBox(r.ok, r.ok ? `Recebido (HTTP ${r.status}, ${r.ms} ms). Procure o evento "webhook.test" no destino.` : `Falhou: ${r.status ? `HTTP ${r.status}` : r.error} (${r.ms} ms)`)
     } catch (err) {
-      out.className = 'result bad'
-      out.textContent = `✕ ${err.message}`
+      $('#ev-result').innerHTML = resultBox(false, err.message)
     }
-    out.hidden = false
     e.target.disabled = false
   })
-  form.addEventListener('submit', async e => {
-    e.preventDefault()
-    if (!form.querySelectorAll('input[name=ev]:checked').length) return toast('Marque ao menos um evento')
+  onSubmit(form, async () => {
+    const events = chosen()
+    if (form.enabled.checked && !events.length) throw new Error('Marque ao menos um evento')
+    const body = { enabled: form.enabled.checked, events }
+    if (kind === 'webhook') Object.assign(body, { url: form.url.value.trim(), byEvents: form.byEvents.checked, base64: form.base64.checked, headers: parseHeaders(form.headers.value) })
+    await api(`/instances/${enc(inst.name)}/events`, { method: 'PUT', body: { [kind]: body } })
+    $('#ev-result').innerHTML = ''
+    toast(`${k.title} salvo`)
+  })
+}
+
+// --- Integrações: Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP (mesmo motor) ---
+
+const SESSION_STATUS = { opened: ['Ativa', 'st-open'], paused: ['Pausada', 'st-qr'], closed: ['Encerrada', 'st-close'] }
+
+function triggerSummary(b) {
+  if (b.trigger_type === 'all') return 'Responde todas as conversas'
+  if (b.trigger_type === 'none') return 'Só quando iniciado manualmente'
+  const ops = info?.bots?.triggerOperators || {}
+  return `Quando a mensagem ${ops[b.trigger_operator] || 'contém'} “${b.trigger_value}”`
+}
+
+async function tabBots(type, inst, pane) {
+  const t = info.bots.types[type]
+  const n = enc(inst.name)
+  const [bots, sessions, creds] = await Promise.all([
+    api(`/instances/${n}/bots?type=${type}`),
+    api(`/instances/${n}/bot-sessions`),
+    type === 'openai' ? api(`/instances/${n}/openai-creds`) : Promise.resolve([])
+  ])
+  if (route.sub) {
+    const bot = route.sub === 'novo' ? null : bots.find(b => String(b.id) === route.sub)
+    return botForm(inst, pane, type, bot, creds)
+  }
+  const mine = sessions.filter(s => s.type === type)
+  pane.innerHTML = `
+    ${paneHead(esc(t.label), esc(t.desc), `<a class="btn" href="${href(inst.name, type, 'novo')}">${icon('plus')}Novo bot</a>`)}
+    ${type === 'openai' ? credsCard(creds) : ''}
+    <div class="card">
+      <div class="card-title">${icon('bot')}<b>Bots</b></div>
+      ${bots.length ? `<div class="list" id="bot-list">${bots.map(b => `
+        <div class="list-row" data-id="${b.id}">
+          <a class="grow" href="${href(inst.name, type, String(b.id))}"><b>${esc(b.description || `${t.label} #${b.id}`)}</b><small class="hint">${esc(triggerSummary(b))}</small></a>
+          <input type="checkbox" class="switch" data-toggle ${b.enabled ? 'checked' : ''} aria-label="Ativo" title="Ativo">
+          <a class="icon-btn" href="${href(inst.name, type, String(b.id))}" aria-label="Editar">${icon('chevron')}</a>
+        </div>`).join('')}</div>`
+        : `<p class="muted">Nenhum bot ${esc(t.label)} ainda. ${type === 'openai' && !creds.length ? 'Cadastre uma credencial acima e depois crie o bot.' : 'Crie um em <b>Novo bot</b>.'}</p>`}
+      ${hint('Ordem de escolha numa conversa nova: primeiro os bots com palavra-chave que combina, depois o que responde "todas". Uma conversa fica com um bot só até encerrar.')}
+    </div>
+    <div class="card">
+      <div class="card-title">${icon('chat')}<b>Sessões</b><span class="grow"></span><span class="hint">${mine.length}</span></div>
+      ${hint('Cada conversa que está com um bot. Pause para um humano assumir (o bot para de responder só ali), reative ou encerre.')}
+      ${mine.length ? `<div class="list" id="sess-list">${mine.map(s => {
+        const [label, cls] = SESSION_STATUS[s.status] || [s.status, '']
+        return `<div class="list-row" data-jid="${esc(s.remote_jid)}">
+          <span class="grow"><b>${esc(s.push_name || s.remote_jid.split('@')[0])}</b><small class="hint">${esc(s.description || '')} · ${fmtTime(s.updated_at)}</small></span>
+          <span class="status ${cls}">${label}</span>
+          ${s.status === 'opened' ? '<button class="ghost small" data-st="paused">Pausar</button>' : ''}
+          ${s.status === 'paused' ? '<button class="ghost small" data-st="opened">Reativar</button>' : ''}
+          ${s.status !== 'closed' ? '<button class="ghost small" data-st="closed">Encerrar</button>' : ''}
+        </div>`
+      }).join('')}</div>` : '<p class="muted">Nenhuma conversa com bot agora.</p>'}
+    </div>`
+  $('#bot-list')?.addEventListener('change', async e => {
+    if (!e.target.matches('[data-toggle]')) return
+    const id = e.target.closest('[data-id]').dataset.id
     try {
-      await api(`/instances/${enc(name)}`, { method: 'PATCH', body: { webhookUrl: form.webhookUrl.value.trim(), webhookEvents: chosen() } })
-      toast('Webhook salvo')
-      closeModal()
-      refresh()
+      await api(`/instances/${n}/bots/${id}`, { method: 'PUT', body: { enabled: e.target.checked } })
+      toast(e.target.checked ? 'Bot ativado' : 'Bot desativado')
+    } catch (err) {
+      e.target.checked = !e.target.checked
+      toast(err.message)
+    }
+  })
+  $('#sess-list')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-st]')
+    if (!b) return
+    b.disabled = true
+    try {
+      await api(`/instances/${n}/bot-sessions`, { method: 'POST', body: { remoteJid: b.closest('[data-jid]').dataset.jid, status: b.dataset.st } })
+      tabBots(type, inst, pane)
+    } catch (err) {
+      toast(err.message)
+      b.disabled = false
+    }
+  })
+  bindCreds(inst, pane, type)
+}
+
+function credsCard(creds) {
+  return `<div class="card">
+    <div class="card-title">${icon('key')}<b>Credenciais</b></div>
+    ${hint('Chaves da OpenAI (ou API compatível) guardadas nesta instância. A chave nunca volta para o painel depois de salva.')}
+    ${creds.length ? `<div class="list" id="creds-list">${creds.map(c => `<div class="list-row" data-id="${c.id}"><span class="grow"><b>${esc(c.name)}</b><small class="hint">criada ${fmtTime(c.created_at)}</small></span>
+      <button class="icon-btn" data-del aria-label="Apagar">${icon('trash')}</button></div>`).join('')}</div>` : ''}
+    <form id="creds-form" class="row">
+      <input name="name" placeholder="Nome (ex.: principal)" required aria-label="Nome">
+      <input name="apiKey" type="password" placeholder="sk-..." required autocomplete="new-password" aria-label="Chave">
+      <button type="submit" class="ghost">Adicionar</button>
+    </form>
+  </div>`
+}
+
+function bindCreds(inst, pane, type) {
+  const form = $('#creds-form')
+  if (!form) return
+  const n = enc(inst.name)
+  onSubmit(form, async () => {
+    await api(`/instances/${n}/openai-creds`, { method: 'POST', body: { name: form.name.value.trim(), apiKey: form.apiKey.value.trim() } })
+    toast('Credencial salva')
+    tabBots(type, inst, pane)
+  })
+  $('#creds-list')?.addEventListener('click', async e => {
+    if (!e.target.closest('[data-del]')) return
+    if (!confirm('Apagar esta credencial?')) return
+    try {
+      await api(`/instances/${n}/openai-creds/${e.target.closest('[data-id]').dataset.id}`, { method: 'DELETE' })
+      tabBots(type, inst, pane)
     } catch (err) {
       toast(err.message)
     }
   })
+}
+
+function botForm(inst, pane, type, bot, creds) {
+  const t = info.bots.types[type]
+  const n = enc(inst.name)
+  const opts = { ...info.bots.defaults, ...(bot?.options || {}) }
+  const cfg = bot?.config || {}
+  const trig = bot?.trigger_type || 'keyword'
+  const ops = info.bots.triggerOperators
+  if (route.sub !== 'novo' && !bot) {
+    pane.innerHTML = `<p class="muted">Bot não encontrado. <a href="${href(inst.name, type)}">Voltar</a></p>`
+    return
+  }
+  pane.innerHTML = `
+    <a class="back" href="${href(inst.name, type)}">${icon('back')}${esc(t.label)}</a>
+    ${paneHead(bot ? esc(bot.description || `${t.label} #${bot.id}`) : `Novo bot ${esc(t.label)}`, esc(t.desc))}
+    <form id="bot-form" class="stack">
+      <div class="card">
+        ${toggleRow('enabled', 'Ativo', 'Desligado, o bot não pega conversas novas nem responde as que já tem.', bot ? bot.enabled : true)}
+        <label class="field"><span>Descrição</span><input name="description" value="${esc(bot?.description || '')}" placeholder="ex.: Atendimento inicial"></label>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('zap')}<b>Gatilho</b></div>
+        <label class="field"><span>Quando começar</span>
+          <select name="triggerType">${Object.entries(info.bots.triggerTypes).map(([k, d]) => `<option value="${k}" ${trig === k ? 'selected' : ''}>${esc(d.split(':')[0])}</option>`).join('')}</select>
+          <p class="hint" id="trig-help">${esc(info.bots.triggerTypes[trig])}</p></label>
+        <div class="grid-2" id="kw" ${trig === 'keyword' ? '' : 'hidden'}>
+          <label class="field"><span>Operador</span><select name="triggerOperator">${Object.entries(ops).map(([k, l]) => `<option value="${k}" ${(bot?.trigger_operator || 'contains') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+          <label class="field"><span>Palavra-chave</span><input name="triggerValue" value="${esc(bot?.trigger_value || '')}" placeholder="ex.: cardápio"></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('plug')}<b>Configuração do ${esc(t.label)}</b></div>
+        ${t.fields.map(f => fieldHtml(f, cfg[f.key], { hasSecret: bot?.hasSecret?.[f.key], creds })).join('')}
+        ${type === 'openai' && !creds.length ? `<p class="warn-box">${icon('alert')}Cadastre uma credencial em <a href="${href(inst.name, 'openai')}">OpenAI › Credenciais</a> primeiro.</p>` : ''}
+      </div>
+      <details class="card" ${bot ? '' : 'open'}>
+        <summary><b>Opções gerais</b><span class="hint"> · tempo de espera, palavra para sair, pausa quando humano responde…</span></summary>
+        ${info.bots.options.map(o => fieldHtml(o, opts[o.key])).join('')}
+      </details>
+      <div id="bot-result"></div>
+      <div class="row-end sticky-actions">
+        ${bot ? '<button type="button" class="danger" id="bot-del">Excluir</button><span class="grow"></span>' : ''}
+        ${bot && bot.trigger_type === 'none' ? '<button type="button" class="ghost" id="bot-start">Iniciar numa conversa</button>' : ''}
+        <button type="submit">${bot ? 'Salvar' : 'Criar bot'}</button>
+      </div>
+    </form>`
+  const form = $('#bot-form')
+  form.triggerType.addEventListener('change', e => {
+    $('#kw').hidden = e.target.value !== 'keyword'
+    $('#trig-help').textContent = info.bots.triggerTypes[e.target.value]
+  })
+  onSubmit(form, async () => {
+    const body = {
+      type,
+      enabled: form.enabled.checked,
+      description: form.description.value.trim(),
+      triggerType: form.triggerType.value,
+      triggerOperator: form.triggerOperator.value,
+      triggerValue: form.triggerValue.value.trim(),
+      config: readFields(form, t.fields),
+      options: readFields(form, info.bots.options)
+    }
+    const saved = bot
+      ? await api(`/instances/${n}/bots/${bot.id}`, { method: 'PUT', body })
+      : await api(`/instances/${n}/bots`, { method: 'POST', body })
+    toast(bot ? 'Bot salvo' : 'Bot criado')
+    location.hash = bot ? href(inst.name, type) : href(inst.name, type, String(saved.id))
+  })
+  $('#bot-del')?.addEventListener('click', async () => {
+    if (!confirm('Excluir este bot? As conversas com ele são encerradas.')) return
+    try {
+      await api(`/instances/${n}/bots/${bot.id}`, { method: 'DELETE' })
+      toast('Bot excluído')
+      location.hash = href(inst.name, type)
+    } catch (err) {
+      toast(err.message)
+    }
+  })
+  $('#bot-start')?.addEventListener('click', async () => {
+    const number = prompt('Número (com DDI e DDD) para iniciar o bot:')
+    if (!number) return
+    try {
+      await api(`/instances/${n}/bots/${bot.id}/start`, { method: 'POST', body: { number } })
+      toast('Bot iniciado na conversa')
+    } catch (err) {
+      toast(err.message)
+    }
+  })
+}
+
+// --- Integrações › Chatwoot ---
+
+async function tabChatwoot(inst, pane) {
+  const c = await api(`/instances/${enc(inst.name)}/chatwoot`)
+  const fields = info.chatwootFields
+  pane.innerHTML = `
+    ${paneHead('Chatwoot', 'Atenda o WhatsApp pelo Chatwoot: cada conversa vira uma conversa numa caixa de entrada, e o que o atendente responde lá sai pelo número.')}
+    ${!info.publicUrl ? `<p class="warn-box">${icon('alert')}Defina <code>PUBLIC_URL</code> na stack (ex.: <code>https://baileys.tekvosoft.com</code>) para o Chatwoot conseguir devolver as respostas ao Ballys.</p>` : ''}
+    <form class="card" id="cw-form">
+      ${toggleRow('enabled', 'Ativado', 'Ao salvar ligado, o Ballys confere o acesso e prepara a caixa de entrada.', c.enabled)}
+      ${fields.map(f => fieldHtml(f, c[f.key], { hasSecret: c.hasToken })).join('')}
+      <div class="field"><span>URL do webhook (para colar no Chatwoot)</span>
+        <div class="copy-box"><code>${esc(c.webhookUrl)}</code><button type="button" class="icon-btn" data-copy aria-label="Copiar">${icon('copy')}</button></div>
+        ${hint('Com "Criar caixa automaticamente" o Ballys já configura isso. Se criou a caixa à mão: Configurações da caixa › Webhook URL.')}</div>
+      ${c.inboxId ? `<p class="note">Caixa de entrada ligada: <b>#${esc(c.inboxId)}</b></p>` : ''}
+      <div class="row-end"><button type="submit">Salvar</button></div>
+    </form>`
+  const form = $('#cw-form')
+  form.querySelector('[data-copy]').addEventListener('click', () => copy(c.webhookUrl))
+  onSubmit(form, async () => {
+    await api(`/instances/${enc(inst.name)}/chatwoot`, { method: 'PUT', body: { enabled: form.enabled.checked, ...readFields(form, fields) } })
+    toast('Chatwoot salvo')
+    tabChatwoot(inst, pane)
+  })
+}
+
+// --- Conversas › Chat ---
+
+async function tabChat(inst, pane) {
+  const n = enc(inst.name)
+  const jid = route.sub
+  pane.innerHTML = `
+    <div class="chat ${jid ? 'has-open' : ''}">
+      <div class="chat-list">
+        <label class="search">${icon('search')}<input id="chat-q" type="search" placeholder="Pesquisar conversa" aria-label="Pesquisar conversa"></label>
+        <div id="chats" class="chats"><p class="muted pad">Carregando…</p></div>
+      </div>
+      <div class="chat-view" id="chat-view">${jid ? '' : `<div class="chat-empty">${bia('oi', 56)}<p class="muted">Escolha uma conversa. As mensagens vêm do banco (<code>STORE_MESSAGES</code>).</p></div>`}</div>
+    </div>`
+  const loadChats = async () => {
+    const q = $('#chat-q')?.value.trim() || ''
+    const chats = await api(`/instances/${n}/chats?limit=100${q ? `&search=${enc(q)}` : ''}`)
+    const box = $('#chats')
+    if (!box) return
+    box.innerHTML = chats.length ? chats.map(c => `
+      <a class="chat-item ${c.remoteJid === jid ? 'active' : ''}" href="${href(inst.name, 'chat', c.remoteJid)}">
+        <span class="avatar sm"><span>${initials(c.name || c.remoteJid)}</span></span>
+        <span class="grow"><b>${esc(c.name || c.remoteJid.split('@')[0])}</b><small>${esc(c.lastText || '')}</small></span>
+        <span class="chat-meta"><small>${fmtTime(c.lastMessageAt)}</small>${c.unreadCount > 0 ? `<span class="badge">${c.unreadCount}</span>` : ''}</span>
+      </a>`).join('') : '<p class="muted pad">Nenhuma conversa ainda.</p>'
+  }
+  let qTimer
+  $('#chat-q').addEventListener('input', () => {
+    clearTimeout(qTimer)
+    qTimer = setTimeout(() => loadChats().catch(() => {}), 300)
+  })
+  await loadChats().catch(err => toast(err.message))
+  if (!jid) return
+  const view = $('#chat-view')
+  view.innerHTML = `
+    <div class="chat-top"><a class="icon-btn only-sm" href="${href(inst.name, 'chat')}" aria-label="Voltar">${icon('back')}</a>
+      <span class="avatar sm"><span>${initials(jid)}</span></span><b class="grow">${esc(jid.split('@')[0])}</b></div>
+    <div class="msgs" id="msgs"></div>
+    <form class="composer" id="composer">
+      <textarea name="text" rows="1" placeholder="Mensagem" required aria-label="Mensagem"></textarea>
+      <button type="submit" aria-label="Enviar">${icon('send')}</button>
+    </form>`
+  let lastKey = ''
+  const loadMsgs = async () => {
+    const rows = (await api(`/instances/${n}/chats/${enc(jid)}/messages?limit=80`)).reverse()
+    const box = $('#msgs')
+    if (!box) return
+    const key = rows.map(m => `${m.id}${m.status}`).join()
+    if (key === lastKey) return
+    lastKey = key
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+    box.innerHTML = rows.length ? rows.map(m => `<div class="msg ${m.from_me ? 'me' : ''}">
+        ${!m.from_me && jid.endsWith('@g.us') && m.push_name ? `<div class="meta">${esc(m.push_name)}</div>` : ''}
+        <div class="txt">${esc(m.text || `[${(m.message_type || 'mensagem').replace(/Message$/, '')}]`)}</div>
+        <div class="meta">${fmtTime(m.message_timestamp)}</div></div>`).join('')
+      : '<p class="muted pad">Nenhuma mensagem salva nesta conversa.</p>'
+    if (atBottom || !box.dataset.loaded) box.scrollTop = box.scrollHeight
+    box.dataset.loaded = '1'
+  }
+  await loadMsgs().catch(err => toast(err.message))
+  const form = $('#composer')
+  const ta = form.text
+  ta.addEventListener('input', () => {
+    ta.style.height = 'auto'
+    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`
+  })
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
+      e.preventDefault()
+      form.requestSubmit()
+    }
+  })
+  onSubmit(form, async () => {
+    const text = ta.value.trim()
+    if (!text) return
+    toast('Enviando no ritmo humano…')
+    await api(`/instances/${n}/messages/text`, { method: 'POST', body: { number: jid, text } })
+    ta.value = ''
+    ta.style.height = 'auto'
+    await loadMsgs()
+    loadChats().catch(() => {})
+  })
+  paneTimer = setInterval(() => document.hidden || loadMsgs().catch(() => {}), Math.max(prefs.poll || 5, 3) * 1000)
+}
+
+const TAB_RENDER = {
+  dashboard: tabDashboard,
+  comportamento: tabComportamento,
+  proxy: tabProxy,
+  webhook: (i, p) => tabEvents('webhook', i, p),
+  websocket: (i, p) => tabEvents('websocket', i, p),
+  rabbitmq: (i, p) => tabEvents('rabbitmq', i, p),
+  chatwoot: tabChatwoot,
+  chat: tabChat,
+  ...Object.fromEntries(['typebot', 'openai', 'dify', 'flowise', 'n8n', 'evolutionBot'].map(t => [t, (i, p) => tabBots(t, i, p)]))
 }
 
 // --- guia ---
 
 function renderGuide() {
   const base = location.origin
+  const events = info?.events || {}
   const sections = [
     ['Começando em 3 passos', `
       <ol class="steps" style="color:inherit">
-        <li>Em <b>Conexões</b>, toque em <b>Nova conexão</b> e dê um nome (ex.: <code>vendas</code>).</li>
-        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR.</li>
-        <li>Pronto. Configure um <b>webhook</b> para receber as mensagens e use a <b>API</b> para enviar.</li>
+        <li>Em <b>Instâncias</b>, toque em <b>+ Instância</b> e dê um nome (ex.: <code>vendas</code>).</li>
+        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR do <b>Dashboard</b>.</li>
+        <li>Pronto. Ligue um <b>Webhook</b> (Eventos) para receber as mensagens, ou um bot em <b>Integrações</b>.</li>
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
-    ['Ações de uma conexão', `<table>${Object.values(ACTIONS).map(a => `<tr><td><span class="ic-inline">${icon(a.ic)}</span><b>${a.label}</b></td><td>${a.desc}</td></tr>`).join('')}</table>`],
-    ['Webhooks: receber mensagens', `
-      <p>Webhook é um endereço (URL) que o Ballys chama com um <code>POST</code> em JSON sempre que algo acontece. É assim que o n8n, o Make ou seu sistema recebem as mensagens na hora.</p>
+    ['As abas de uma instância', `<table>
+        <tr><td><b>Dashboard</b></td><td>Status, QR code, número, contadores, token da instância e teste de envio.</td></tr>
+        <tr><td><b>Comportamento</b></td><td>Rejeitar ligações, ignorar grupos, sempre online, marcar como lida, ver status, histórico completo.</td></tr>
+        <tr><td><b>Proxy</b></td><td>Sair por outro IP (HTTP ou SOCKS), com botão de teste.</td></tr>
+        <tr><td><b>Webhook</b></td><td>Avisa uma URL a cada evento. "Por eventos" separa uma URL por evento; "Base64" manda as mídias junto.</td></tr>
+        <tr><td><b>WebSocket</b></td><td>Os mesmos eventos por uma conexão aberta em <code>/ws</code>.</td></tr>
+        <tr><td><b>RabbitMQ</b></td><td>Os mesmos eventos numa fila (precisa de <code>RABBITMQ_URI</code> na stack).</td></tr>
+        <tr><td><b>Integrações</b></td><td>Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP. Os bots usam o envio humano do Ballys.</td></tr>
+        <tr><td><b>Chat</b></td><td>As conversas salvas, para ler e responder pelo painel.</td></tr>
+      </table>`],
+    ['Bots: como funcionam', `
       <ul>
-        <li><b>Global</b> (<code>WEBHOOK_URL</code> na stack): recebe os eventos de <i>todas</i> as conexões.</li>
-        <li><b>Por conexão</b> (toque na conexão › Webhook): só os eventos daquela conexão. Dá para escolher quais eventos.</li>
-        <li><b>Token</b> (<code>WEBHOOK_TOKEN</code>): vai no cabeçalho <code>x-webhook-token</code>; confira no destino para aceitar só o que veio do Ballys.</li>
-        <li>Se o destino falhar, o Ballys tenta de novo até 3 vezes.</li>
-      </ul>
-      <table>${EVENTS.map(ev => `<tr><td><code>${ev.id}</code></td><td>${ev.desc}</td></tr>`).join('')}</table>
-      <p class="hint">Exemplo do JSON de uma mensagem recebida:</p><pre>${esc(payloadExample('vendas'))}</pre>`],
-    ['API: enviar mensagens de outro sistema', `
-      <p>Toda chamada leva a API key no cabeçalho <code>apikey</code> (ou <code>Authorization: Bearer</code>).</p>
-      <pre>curl -X POST ${esc(base)}/api/instances/vendas/messages/text \\
-  -H "apikey: SUA_API_KEY" -H "content-type: application/json" \\
+        <li><b>Gatilho</b>: palavra-chave (contém, igual, começa, termina, regex), todas as conversas, ou manual.</li>
+        <li><b>Sessão</b>: a conversa fica com o bot até encerrar (palavra de saída, tempo parado, ou fim do fluxo).</li>
+        <li><b>Juntar mensagens</b>: espera o cliente parar de digitar e manda tudo de uma vez ao bot.</li>
+        <li><b>Pausar quando eu responder</b>: se você responder pelo celular, o bot sai da conversa (veja em Sessões para reativar).</li>
+        <li>As respostas saem como uma pessoa: fila, "digitando..." e quebra em parágrafos.</li>
+      </ul>`],
+    ['Eventos', `<table>${Object.entries(events).map(([k, d]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
+      <p class="hint">Exemplo do JSON de uma mensagem recebida (mesmo formato da Evolution, com campos extras do Ballys):</p><pre>${esc(payloadExample('vendas'))}</pre>`],
+    ['API compatível com a Evolution', `
+      <p>As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integrações prontas funcionam trocando só a URL. Use a API key global ou o token da instância no cabeçalho <code>apikey</code>.</p>
+      <pre>curl -X POST ${esc(base)}/message/sendText/vendas \\
+  -H "apikey: TOKEN" -H "content-type: application/json" \\
   -d '{"number":"5511999990000","text":"Olá!"}'</pre>
       <table>
-        <tr><td><code>GET /api/instances</code></td><td>lista as conexões e o status</td></tr>
-        <tr><td><code>POST /api/instances</code></td><td>cria (<code>name</code>, <code>webhookUrl</code>, <code>pairingPhone</code>)</td></tr>
-        <tr><td><code>GET …/:nome/qr</code></td><td>QR code atual (imagem em base64)</td></tr>
-        <tr><td><code>POST …/:nome/messages/text</code></td><td>envia texto</td></tr>
-        <tr><td><code>POST …/:nome/messages/media</code></td><td>envia imagem, vídeo, áudio (<code>ptt: true</code> = áudio de voz) ou documento, por <code>url</code> ou <code>base64</code></td></tr>
-        <tr><td><code>GET …/:nome/messages</code></td><td>mensagens salvas (<code>?number=</code> filtra por contato)</td></tr>
-        <tr><td><code>POST …/:nome/check-numbers</code></td><td>confere se números têm WhatsApp</td></tr>
-        <tr><td><code>GET /health</code></td><td>saúde do servidor (sem API key), para monitoramento</td></tr>
+        <tr><td><code>/instance/*</code></td><td>create, fetchInstances, connect, connectionState, restart, logout, delete, setPresence</td></tr>
+        <tr><td><code>/message/*</code></td><td>sendText, sendMedia, sendWhatsAppAudio, sendSticker, sendLocation, sendContact, sendPoll, sendReaction</td></tr>
+        <tr><td><code>/chat/*</code></td><td>whatsappNumbers, markMessageAsRead, archiveChat, findChats, findContacts, findMessages, sendPresence, getBase64FromMediaMessage…</td></tr>
+        <tr><td><code>/group/*</code></td><td>create, fetchAllGroups, participants, updateParticipant, inviteCode, leaveGroup…</td></tr>
+        <tr><td><code>/webhook</code> <code>/websocket</code> <code>/rabbitmq</code> <code>/settings</code> <code>/proxy</code></td><td>set e find</td></tr>
+        <tr><td><code>/typebot</code> <code>/openai</code> <code>/dify</code> <code>/flowise</code> <code>/n8n</code> <code>/evolutionBot</code> <code>/chatwoot</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
+        <tr><td><code>/api/instances/*</code></td><td>a API simples do Ballys (a que este painel usa) continua valendo</td></tr>
+        <tr><td><code>GET /health</code></td><td>saúde do servidor (sem chave), para monitoramento</td></tr>
       </table>`],
     ['Cuidados para o número não cair', `
-      <p>O Ballys já envia como uma pessoa: fila de uma mensagem por vez, tempo de reação, marca como lido, mostra "digitando..." ou "gravando áudio..." e só fica online enquanto envia. Os valores ativos estão em <b>Ajustes › Este servidor</b>; detalhes em <code>docs/anti-banimento.md</code>.</p>
+      <p>O Ballys já envia como uma pessoa: fila de uma mensagem por vez, tempo de reação, marca como lido, mostra "digitando..." ou "gravando áudio..." e só fica online enquanto envia. Os valores ativos estão em <a href="#/ajustes">Ajustes › Este servidor</a>; detalhes em <code>docs/anti-banimento.md</code>.</p>
       <ul>
         <li>Contato novo é o maior risco: há um teto diário (<code>NEW_CONTACTS_PER_DAY</code>). Em número novo, comece com 10 a 20.</li>
-        <li>Áudio de voz: mande OGG/Opus com <code>"ptt": true</code> e <code>"seconds"</code> com a duração.</li>
-        <li>Evite disparo em massa para quem não tem você salvo ou nunca conversou com você.</li>
-        <li>Espace os envios e varie o texto; mensagens idênticas em sequência chamam atenção.</li>
+        <li>Deixe <b>Sempre online</b> desligado e <b>Marcar como lidas</b> ligado.</li>
+        <li>Muitos números na mesma VM? Use um <b>Proxy</b> diferente em cada um.</li>
+        <li>Áudio de voz: mande OGG/Opus pelo <code>sendWhatsAppAudio</code>.</li>
+        <li>Evite disparo em massa e mensagens idênticas em sequência.</li>
         <li>Use <b>Reiniciar</b> antes de <b>Deslogar</b>: deslogar obriga a parear de novo.</li>
-        <li>Não deixe o mesmo número conectado em várias ferramentas ao mesmo tempo.</li>
       </ul>`],
     ['Glossário', `<table>
-        <tr><td><b>Conexão</b></td><td>Um número de WhatsApp ligado ao Ballys. Na API se chama <i>instance</i>.</td></tr>
-        <tr><td><b>Aparelho conectado</b></td><td>Como o WhatsApp enxerga o Ballys: igual ao WhatsApp Web. O celular continua funcionando normalmente.</td></tr>
-        <tr><td><b>QR code / pareamento</b></td><td>O jeito de autorizar o Ballys pelo celular. Só é preciso uma vez; depois a sessão fica salva no banco.</td></tr>
-        <tr><td><b>Sessão</b></td><td>As chaves que mantêm o número logado. Ficam no Postgres, por isso reiniciar o servidor não pede QR de novo.</td></tr>
+        <tr><td><b>Instância</b></td><td>Um número de WhatsApp ligado ao Ballys (o nome da Evolution para "conexão").</td></tr>
+        <tr><td><b>Token</b></td><td>A senha de uma instância só. A API key global vê e cria todas.</td></tr>
+        <tr><td><b>Sessão</b></td><td>As chaves que mantêm o número logado, no Postgres. Reiniciar o servidor não pede QR de novo.</td></tr>
         <tr><td><b>Webhook</b></td><td>Um endereço que recebe, na hora, cada mensagem e mudança de status.</td></tr>
-        <tr><td><b>API key</b></td><td>A senha do painel e da API. Quem tem a chave controla todos os números: guarde bem.</td></tr>
-        <tr><td><b>JID</b></td><td>O "endereço" de um contato no WhatsApp, como <code>5511999990000@s.whatsapp.net</code>. Grupos terminam em <code>@g.us</code>.</td></tr>
-        <tr><td><b>PTT</b></td><td>"Push to talk": o áudio que chega como gravado na hora, com a onda sonora.</td></tr>
+        <tr><td><b>JID</b></td><td>O "endereço" de um contato, como <code>5511999990000@s.whatsapp.net</code>. Grupos terminam em <code>@g.us</code>.</td></tr>
+        <tr><td><b>PTT</b></td><td>"Push to talk": o áudio que chega como gravado na hora.</td></tr>
       </table>`],
     ['Instalar no celular', `
       <ul>
         <li><b>Android (Chrome):</b> menu ⋮ › <b>Instalar app</b> (ou o botão "Instalar app" no topo).</li>
-        <li><b>iPhone (Safari):</b> botão Compartilhar › <b>Adicionar à Tela de Início</b>.</li>
+        <li><b>iPhone (Safari):</b> Compartilhar › <b>Adicionar à Tela de Início</b>.</li>
       </ul>
-      <p class="hint">O app abre em tela cheia, como um aplicativo. A API key fica salva só no aparelho.</p>`]
+      <p class="hint">Abre em tela cheia, como um aplicativo. A chave fica salva só no aparelho.</p>`]
   ]
-  $('#guide').innerHTML = `<div class="bia-say">${bia('oi', 36)}<p>Oi! Eu sou a <b>Bia</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos abaixo; o resto você consulta quando precisar.</p></div>` + sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')
+  $('#view').innerHTML = `<section class="view">
+    <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pela Bia.</p></div></div>
+    <div class="guide">${biaBox('oi', 'Oi! Eu sou a <b>Bia</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos; o resto você consulta quando precisar.')}
+    ${sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')}</div></section>`
 }
 
 // proteção contra banimento: valores vêm das variáveis de ambiente (docs/anti-banimento.md)
@@ -640,15 +1345,15 @@ function antiBanTable({ humanize: h, rateLimit: r }) {
   const row = (label, value, env, desc) => `<tr><td class="muted">${label}</td><td>${value} <span class="hint">(<code>${env}</code>: ${desc})</span></td></tr>`
   return `<p style="margin-top:12px"><b>Proteção contra banimento</b></p>
     ${hint('Cada envio imita uma pessoa: abre a conversa, lê, mostra "digitando..." e respeita um ritmo. Um envio leva de 3 a 15 segundos de propósito.')}
-    <table class="guide" style="font-size:13px"><tbody>
+    <table><tbody>
       ${row('Comportamento humano', yn(h.enabled), 'HUMANIZE', 'digitando/gravando e tempo de reação')}
       ${row('Tempo de reação', `${sec(h.reactionMinMs)} a ${sec(h.reactionMaxMs)}`, 'REACTION_MIN_MS / MAX', 'espera antes de começar a digitar')}
       ${row('"digitando..."', `${h.typingCharsPerSec} letras/s, ${sec(h.typingMinMs)} a ${sec(h.typingMaxMs)}`, 'TYPING_*', 'proporcional ao tamanho do texto')}
       ${row('"gravando áudio..."', `${sec(h.recordingMinMs)} a ${sec(h.recordingMaxMs)}`, 'RECORDING_*', 'quando o áudio não informa a duração')}
       ${row('Ler antes de responder', yn(h.readBeforeReply), 'READ_BEFORE_REPLY', 'tiques azuis antes da resposta')}
-      ${row('Ler ao receber', h.autoRead ? `sim, após ${sec(h.autoReadMinMs)} a ${sec(h.autoReadMaxMs)}` : 'não', 'AUTO_READ', 'marca como lida mesmo sem responder')}
+      ${row('Ler ao receber', h.autoRead ? `sim, após ${sec(h.autoReadMinMs)} a ${sec(h.autoReadMaxMs)}` : 'não', 'AUTO_READ', 'padrão de "Marcar como lidas" nas instâncias novas')}
       ${row('Volta para offline', `após ${sec(h.offlineAfterMs)} parado`, 'OFFLINE_AFTER_MS', 'online só enquanto envia')}
-      ${row('Intervalo entre envios', `mín. ${sec(r.minIntervalMs)}`, 'SEND_MIN_INTERVAL_MS', 'por conexão')}
+      ${row('Intervalo entre envios', `mín. ${sec(r.minIntervalMs)}`, 'SEND_MIN_INTERVAL_MS', 'por instância')}
       ${row('Limite de envios', `${r.perMinute}/min, ${r.perHour}/hora`, 'SEND_PER_MINUTE / HOUR', 'acima disso a mensagem espera a vez')}
       ${row('Contatos novos por dia', r.newContactsPerDay || 'sem limite', 'NEW_CONTACTS_PER_DAY', 'primeira mensagem para quem nunca conversou; o maior risco')}
       ${row('Fila máxima', r.maxQueue, 'SEND_MAX_QUEUE', 'acima disso a API responde 429')}
@@ -660,35 +1365,39 @@ function antiBanTable({ humanize: h, rateLimit: r }) {
 const seg = (key, options) => `<div class="seg" data-key="${key}">${options.map(([v, l]) => `<button type="button" data-val="${v}" class="${String(prefs[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`
 
 function renderSettings() {
-  const info = serverInfo
-  $('#settings').innerHTML = `
+  const i = info
+  $('#view').innerHTML = `<section class="view">
+    <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Personalize o painel. Fica salvo só neste aparelho.</p></div></div>
+    <div class="settings" id="settings">
     <div class="set"><div class="set-head"><b>Tema</b>${seg('theme', [['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']])}</div>
       ${hint('Automático segue o modo do celular ou computador.')}</div>
     <div class="set"><div class="set-head"><b>Cor de destaque</b></div>
       <div class="swatches">${ACCENTS.map(c => `<button type="button" class="swatch ${prefs.accent === c ? 'on' : ''}" data-accent="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')}
         <label class="swatch" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer" title="Outra cor"><input type="color" id="accent-custom" value="${esc(prefs.accent)}" style="opacity:0;width:0;height:0;padding:0;border:0"></label></div></div>
     <div class="set"><div class="set-head"><b>Densidade</b>${seg('density', [['comfortable', 'Confortável'], ['compact', 'Compacta']])}</div>
-      ${hint('Compacta cabe mais conexões na tela.')}</div>
+      ${hint('Compacta cabe mais coisa na tela.')}</div>
     <div class="set"><div class="set-head"><b>Mostrar a Bia e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
-      ${hint('Os avisos da Bia e os textos cinza que explicam cada coisa. Desligue quando já conhecer o painel.')}</div>
+      ${hint('Os avisos da Bia e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
-      ${hint('De quanto em quanto tempo o status das conexões é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
-    <div class="set"><label><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
+      ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
+    <div class="set"><label class="field"><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
       ${hint('Aparece no topo e na aba do navegador. Útil se você tem mais de um servidor.')}</div>
-    ${info ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
-      <table class="guide" style="font-size:13px"><tbody>
-        <tr><td class="muted">Nome no celular</td><td><code>${esc(info.browserName)}</code> <span class="hint">(<code>BROWSER_NAME</code>: como aparece em Aparelhos conectados)</span></td></tr>
-        <tr><td class="muted">Salvar mensagens</td><td>${info.storeMessages ? 'sim' : 'não'} <span class="hint">(<code>STORE_MESSAGES</code>: guarda no Postgres para listar e reenviar)</span></td></tr>
-        <tr><td class="muted">Histórico completo</td><td>${info.syncFullHistory ? 'sim' : 'não'} <span class="hint">(<code>SYNC_FULL_HISTORY</code>: baixa conversas antigas ao conectar)</span></td></tr>
-        <tr><td class="muted">Webhook global</td><td>${info.webhook.global ? 'ativo' : 'não'}${info.webhook.tokenSet ? ', com token' : ''} <span class="hint">(<code>WEBHOOK_URL</code>)</span></td></tr>
-        <tr><td class="muted">Eventos padrão</td><td>${info.webhook.events.map(e => `<code>${esc(e)}</code>`).join(' ')}</td></tr>
-        <tr><td class="muted">Tentativas de QR</td><td>${esc(info.qrMaxAttempts)} <span class="hint">(<code>QR_MAX_ATTEMPTS</code>)</span></td></tr>
+    ${i ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
+      <table><tbody>
+        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todas as instâncias)' : 'token de uma instância'}</td></tr>
+        <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook e Chatwoot)</span></td></tr>
+        <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(<code>BROWSER_NAME</code>: como aparece em Aparelhos conectados)</span></td></tr>
+        <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda no Postgres para o Chat e o Chatwoot)</span></td></tr>
+        <tr><td class="muted">Webhook global</td><td>${i.webhook.global ? 'ativo' : 'não'}${i.webhook.tokenSet ? ', com token' : ''} <span class="hint">(<code>WEBHOOK_URL</code>)</span></td></tr>
+        <tr><td class="muted">RabbitMQ</td><td>${i.rabbitmq.configured ? `exchange <code>${esc(i.rabbitmq.exchange)}</code>` : 'não configurado'} <span class="hint">(<code>RABBITMQ_URI</code>)</span></td></tr>
+        <tr><td class="muted">Tentativas de QR</td><td>${esc(i.qrMaxAttempts)} <span class="hint">(<code>QR_MAX_ATTEMPTS</code>)</span></td></tr>
       </tbody></table>
-      ${info.humanize ? antiBanTable(info) : ''}
+      ${i.humanize ? antiBanTable(i) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
-      ${hint('Apaga a API key deste aparelho. As conexões continuam funcionando no servidor.')}</div>
-    <button type="button" class="ghost" id="prefs-reset">Restaurar aparência padrão</button>`
+      ${hint('Apaga a chave deste aparelho. As instâncias continuam funcionando no servidor.')}</div>
+    <button type="button" class="ghost" id="prefs-reset">Restaurar aparência padrão</button>
+    </div></section>`
 
   const root = $('#settings')
   root.querySelectorAll('.seg').forEach(s => s.addEventListener('click', e => {
@@ -724,12 +1433,12 @@ $('#btn-install').addEventListener('click', async () => {
 window.addEventListener('appinstalled', () => ($('#btn-install').hidden = true))
 
 const updateOnline = () => ($('#offline').hidden = navigator.onLine)
-window.addEventListener('online', () => { updateOnline(); apiKey && refresh().catch(() => {}) })
+window.addEventListener('online', () => { updateOnline(); apiKey && tick().catch(() => {}) })
 window.addEventListener('offline', updateOnline)
 updateOnline()
 
 // volta para o app depois de um tempo em segundo plano: atualiza na hora
-document.addEventListener('visibilitychange', () => { if (!document.hidden && apiKey) refresh().catch(() => {}) })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && apiKey && info) tick().catch(() => {}) })
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
 

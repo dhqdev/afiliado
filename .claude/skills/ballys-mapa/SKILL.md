@@ -5,7 +5,7 @@ description: Mapa geral do Ballys (servidor WhatsApp com Baileys, API, painel, P
 
 # Ballys: mapa do sistema
 
-O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp usando a biblioteca **Baileys** (`baileys` no npm, versão travada no `package.json`). Cada conexão é um "aparelho conectado" de um número. Em volta do Baileys o projeto adiciona: API REST, painel web, Postgres, webhooks, imagem Docker e stack Swarm.
+O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp usando a biblioteca **Baileys** (`baileys` no npm, versão travada no `package.json`). Cada conexão é um "aparelho conectado" de um número. Em volta do Baileys o projeto adiciona: API REST própria e uma compatível com a Evolution API v2, painel web no desenho da Evolution, Postgres, eventos (webhook, WebSocket, RabbitMQ), bots nativos, Chatwoot, imagem Docker e stack Swarm.
 
 ## Onde fica cada coisa
 
@@ -13,13 +13,17 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | --- | --- | --- |
 | `src/index.js` | boot: valida `API_KEY`, espera o banco, migra, liga o `InstanceManager`, sobe o Express, desligamento gracioso (SIGTERM) | `ballys-deploy-ci` |
 | `src/config.js` | todas as variáveis de ambiente e seus padrões | `ballys-deploy-ci` |
-| `src/instance-manager.js` | ciclo de vida de cada conexão: socket, QR, código de pareamento, reconexão, logout, gravação de mensagens, disparo de webhooks | `ballys-conexao` |
+| `src/instance-manager.js` | ciclo de vida de cada instância: socket, QR, pareamento, reconexão, logout, configurações, gravação de mensagens/contatos/conversas, disparo de eventos, hooks de bots e Chatwoot | `ballys-conexao` |
 | `src/auth-state.js` | credenciais e chaves Signal no Postgres (o "login" do WhatsApp) | `ballys-sessao-banco` |
 | `src/db.js` | pool `pg`, migrações versionadas, `waitForDb` | `ballys-sessao-banco` |
-| `src/routes/api.js` | API REST em `/api`, autenticação por `apikey`, envio de texto/mídia, consulta de números | `ballys-envio-mensagens` |
-| `src/webhook.js` | entrega de eventos (global + por conexão), 3 tentativas | `ballys-webhooks` |
+| `src/routes/api.js` | API REST em `/api` (a que o painel usa): instâncias, configurações, eventos, proxy, bots, chats, envio | `ballys-envio-mensagens` |
+| `src/routes/evolution.js` | rotas no formato da Evolution v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`, bots...) | `ballys-integracoes` |
+| `src/auth.js` | API key global x token por instância | `ballys-integracoes` |
+| `src/events.js`, `src/webhook.js`, `src/transports/` | catálogo de eventos e entrega por webhook, WebSocket e RabbitMQ | `ballys-webhooks` |
+| `src/chatbots/`, `src/chatwoot.js`, `src/proxy.js` | bots (Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP), Chatwoot, proxy por instância | `ballys-integracoes` |
+| `src/messages.js`, `src/operations.js` | montagem de mídia/contato/enquete e consultas de conversas, usadas pelas duas APIs | `ballys-envio-mensagens` |
 | `src/utils.js` | `toJid`, `messageText`, `messageType`, `summarizeMessage` (campos achatados do webhook), `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
-| `public/` | painel em HTML + JS puro, sem build | `ballys-painel` |
+| `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
 | `Dockerfile`, `deploy/baileys-stack.yml`, `.github/workflows/docker-publish.yml` | imagem multi-arch, stack Swarm + Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
 | `integrations/n8n/` | fluxos do n8n prontos para importar (guia em `docs/integracoes.md`) | `ballys-webhooks` |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |

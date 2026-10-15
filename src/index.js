@@ -4,9 +4,15 @@ import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { config } from './config.js'
 import { migrate, pool, pruneMessages, query, waitForDb } from './db.js'
+import { authenticate } from './auth.js'
+import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
+import { chatwootIncoming } from './chatwoot.js'
+import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
 import { apiRouter } from './routes/api.js'
+import { evolutionRouter } from './routes/evolution.js'
+import { attachWebSocket } from './transports/websocket.js'
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 
@@ -22,6 +28,8 @@ await waitForDb()
 await migrate()
 
 const manager = new InstanceManager()
+// integrações que reagem a cada mensagem recebida
+manager.messageHooks.push(chatwootIncoming, chatbotIncoming)
 await manager.init()
 
 // limpeza das mensagens antigas (MESSAGES_RETENTION_DAYS): no boot e a cada 6 horas
@@ -56,6 +64,8 @@ app.get('/health', async (req, res) => {
 })
 
 app.use('/api', apiRouter(manager))
+// mesmas rotas da Evolution API v2 (/instance/create, /message/sendText/:instance, ...)
+app.use(evolutionRouter(manager))
 app.use(express.static(publicDir))
 
 app.use((err, req, res, next) => {
@@ -64,7 +74,11 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: err.message || 'erro interno' })
 })
 
-const server = app.listen(config.port, () => logger.info({ port: config.port }, 'Ballys no ar'))
+const server = app.listen(config.port, () => {
+  logger.info({ port: config.port }, 'Ballys no ar')
+  emitEvent(null, 'APPLICATION_STARTUP', { version: process.env.npm_package_version || null })
+})
+attachWebSocket(server, key => authenticate(manager, key))
 
 let shuttingDown = false
 async function shutdown(signal) {

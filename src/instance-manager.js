@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import NodeCache from '@cacheable/node-cache'
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  WAMessageStubType,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  generateMessageIDV2,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   normalizeMessageContent,
@@ -16,7 +19,53 @@ import { query } from './db.js'
 import { DailyCounter, RateLimiter, SerialQueue, rand, typingDuration } from './humanizer.js'
 import { baileysLogger, logger } from './logger.js'
 import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, toJid, toPlain } from './utils.js'
-import { dispatchWebhook } from './webhook.js'
+import { emitEvent, normalizeEvents } from './events.js'
+import { proxyAgent } from './proxy.js'
+
+/** Configurações de comportamento de cada conexão (aba Configurações do painel, igual à Evolution). */
+export const defaultSettings = () => ({
+  rejectCall: false,
+  msgCall: '',
+  groupsIgnore: false,
+  alwaysOnline: false,
+  readMessages: config.humanize.autoRead,
+  readStatus: false,
+  syncFullHistory: config.syncFullHistory
+})
+
+const SETTINGS_KEYS = Object.keys(defaultSettings())
+
+export function normalizeSettings(input = {}, base = defaultSettings()) {
+  const out = { ...base }
+  for (const k of SETTINGS_KEYS) {
+    if (input[k] === undefined) continue
+    out[k] = k === 'msgCall' ? String(input[k] || '').slice(0, 1000) : !!input[k]
+  }
+  return out
+}
+
+/** Destinos de eventos (webhook, WebSocket, RabbitMQ) com eventos normalizados para MAIÚSCULAS. */
+export function normalizeEventsConfig(input = {}, base = {}) {
+  const out = { ...base }
+  for (const kind of ['webhook', 'websocket', 'rabbitmq']) {
+    const v = input[kind]
+    if (!v) continue
+    const cur = { enabled: false, events: [], ...(base[kind] || {}) }
+    const next = { ...cur, enabled: v.enabled === undefined ? cur.enabled : !!v.enabled }
+    if (v.events !== undefined) next.events = normalizeEvents(v.events)
+    if (kind === 'webhook') {
+      if (v.url !== undefined) next.url = String(v.url || '').trim()
+      if (v.byEvents !== undefined) next.byEvents = !!v.byEvents
+      if (v.base64 !== undefined) next.base64 = !!v.base64
+      if (v.headers !== undefined) next.headers = v.headers && typeof v.headers === 'object' ? v.headers : {}
+      if (next.enabled && !/^https?:\/\//i.test(next.url || '')) {
+        throw httpError(400, 'a URL do webhook deve começar com http:// ou https://')
+      }
+    }
+    out[kind] = next
+  }
+  return out
+}
 
 // guarda contadores de retry fora do socket, para não entrar em loop de reenvio entre reconexões
 const msgRetryCounterCache = new NodeCache()
@@ -50,8 +99,12 @@ export class Instance {
   constructor(manager, row) {
     this.manager = manager
     this.name = row.name
-    this.webhookUrl = row.webhook_url || null
-    this.webhookEvents = row.webhook_events || null
+    this.token = row.token
+    this.settings = normalizeSettings(row.settings || {})
+    this.events = normalizeEventsConfig(row.events || {})
+    this.proxy = row.proxy || {}
+    this.chatwoot = row.chatwoot || {}
+    this.profilePicUrl = row.profile_pic_url || null
     this.status = row.status === 'open' ? 'close' : row.status || 'close'
     this.phone = row.phone || null
     this.profileName = row.profile_name || null
@@ -74,21 +127,56 @@ export class Instance {
     this.subscribed = new Set()
     this.offlineTimer = null
     this.online = false
+    // ids das mensagens que saíram pela API/bots: separa do que foi digitado no celular
+    this.sentIds = new Set()
+    this.counts = { contacts: 0, chats: 0 }
   }
 
-  toJSON() {
+  get webhookUrl() {
+    return this.events.webhook?.enabled ? this.events.webhook.url || null : null
+  }
+
+  /** O que a API devolve. O token só aparece para quem já tem acesso (chave global ou o próprio token). */
+  view({ token = false } = {}) {
     return {
       name: this.name,
       status: this.status,
       phone: this.phone,
       profileName: this.profileName,
+      profilePicUrl: this.profilePicUrl,
+      ...(token ? { token: this.token } : {}),
       webhookUrl: this.webhookUrl,
-      webhookEvents: this.webhookEvents,
       hasQr: !!this.qr,
       pairingCode: this.pairingCode,
       lastError: this.lastError,
+      counts: this.counts,
       createdAt: this.createdAt
     }
+  }
+
+  toJSON() {
+    return this.view()
+  }
+
+  emit(key, data) {
+    emitEvent(this, key, data)
+  }
+
+  /** Grava colunas JSONB/texto da conexão. */
+  async save(fields) {
+    const cols = Object.keys(fields)
+    const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ')
+    await query(`UPDATE instances SET ${sets}, updated_at = now() WHERE name = $1`, [this.name, ...cols.map(c => fields[c])])
+  }
+
+  async refreshCounts() {
+    const { rows } = await query(
+      `SELECT (SELECT count(*) FROM contacts WHERE instance_name = $1)::int AS contacts,
+              (SELECT count(*) FROM chats WHERE instance_name = $1)::int AS chats`,
+      [this.name]
+    )
+    this.counts = rows[0]
+    return this.counts
   }
 
   async setStatus(status, extra = {}) {
@@ -99,7 +187,9 @@ export class Instance {
       this.phone,
       this.profileName
     ]).catch(err => logger.error({ err, instance: this.name }, 'falha ao salvar status'))
-    dispatchWebhook(this, 'connection.update', { status, phone: this.phone, ...extra })
+    // "state" no formato da Evolution (open | connecting | close) e "status" com o detalhe do Ballys
+    const state = status === 'open' ? 'open' : status === 'qr' || status === 'connecting' ? 'connecting' : 'close'
+    this.emit('CONNECTION_UPDATE', { instance: this.name, state, status, phone: this.phone, statusReason: extra.code ?? null, ...extra })
   }
 
   async qrImage() {
@@ -137,13 +227,16 @@ export class Instance {
     const version = await getWaVersion()
     const log = baileysLogger.child({ instance: this.name })
 
+    const agent = proxyAgent(this.proxy)
+    const fullHistory = !!this.settings.syncFullHistory
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       logger: log,
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, log) },
-      browser: config.syncFullHistory ? Browsers.macOS('Desktop') : Browsers.ubuntu(config.browserName),
-      syncFullHistory: config.syncFullHistory,
-      markOnlineOnConnect: false,
+      browser: fullHistory ? Browsers.macOS('Desktop') : Browsers.ubuntu(config.browserName),
+      syncFullHistory: fullHistory,
+      markOnlineOnConnect: !!this.settings.alwaysOnline,
+      ...(agent ? { agent, fetchAgent: agent } : {}),
       msgRetryCounterCache,
       cachedGroupMetadata: async jid => groupCache.get(jid),
       getMessage: key => this.getStoredMessage(key)
@@ -157,11 +250,31 @@ export class Instance {
       try {
         if (events['creds.update']) await saveCreds()
         if (events['connection.update']) await this.onConnectionUpdate(sock, state, events['connection.update'], pairingPhone)
+        if (events['messaging-history.set']) await this.onHistory(events['messaging-history.set'])
         if (events['messages.upsert']) await this.onMessagesUpsert(events['messages.upsert'])
         if (events['messages.update']) await this.onMessagesUpdate(events['messages.update'])
+        if (events['messages.delete']) this.emit('MESSAGES_DELETE', toPlain(events['messages.delete']))
+        if (events['contacts.upsert']) await this.onContacts(events['contacts.upsert'], 'CONTACTS_UPSERT')
+        if (events['contacts.update']) await this.onContacts(events['contacts.update'], 'CONTACTS_UPDATE')
+        if (events['chats.upsert']) await this.onChats(events['chats.upsert'], 'CHATS_UPSERT')
+        if (events['chats.update']) await this.onChats(events['chats.update'], 'CHATS_UPDATE')
+        if (events['chats.delete']) {
+          await query('DELETE FROM chats WHERE instance_name = $1 AND jid = ANY($2::text[])', [this.name, events['chats.delete']])
+          this.emit('CHATS_DELETE', events['chats.delete'])
+        }
+        if (events['presence.update']) this.emit('PRESENCE_UPDATE', toPlain(events['presence.update']))
+        if (events['groups.upsert']) this.emit('GROUPS_UPSERT', toPlain(events['groups.upsert']))
         if (events['groups.update']) {
           for (const g of events['groups.update']) if (g.id) groupCache.del(g.id)
+          this.emit('GROUP_UPDATE', toPlain(events['groups.update']))
         }
+        if (events['group-participants.update']) {
+          groupCache.del(events['group-participants.update'].id)
+          this.emit('GROUP_PARTICIPANTS_UPDATE', toPlain(events['group-participants.update']))
+        }
+        if (events['labels.edit']) this.emit('LABELS_EDIT', toPlain(events['labels.edit']))
+        if (events['labels.association']) this.emit('LABELS_ASSOCIATION', toPlain(events['labels.association']))
+        if (events.call) await this.onCall(events.call)
       } catch (err) {
         logger.error({ err, instance: this.name }, 'erro processando eventos do Baileys')
       }
@@ -188,7 +301,9 @@ export class Instance {
         }
       }
       await this.setStatus('qr')
-      dispatchWebhook(this, 'qrcode.updated', { qr, image: await this.qrImage(), pairingCode: this.pairingCode, attempt: this.qrAttempts })
+      const image = await this.qrImage()
+      // "qrcode" no formato da Evolution e os campos planos do Ballys
+      this.emit('QRCODE_UPDATED', { qrcode: { instance: this.name, pairingCode: this.pairingCode, code: qr, base64: image }, qr, image, pairingCode: this.pairingCode, attempt: this.qrAttempts })
     }
 
     if (connection === 'open') {
@@ -201,6 +316,17 @@ export class Instance {
       this.profileName = sock.user?.name || sock.user?.verifiedName || null
       logger.info({ instance: this.name, phone: this.phone }, 'conectado')
       await this.setStatus('open')
+      this.online = !!this.settings.alwaysOnline
+      if (this.settings.alwaysOnline) sock.sendPresenceUpdate('available').catch(() => {})
+      sock
+        .profilePictureUrl(jidNormalizedUser(sock.user.id), 'image')
+        .catch(() => null)
+        .then(url => {
+          this.profilePicUrl = url || null
+          return this.save({ profile_pic_url: this.profilePicUrl })
+        })
+        .catch(() => {})
+      this.refreshCounts().catch(() => {})
     }
 
     if (connection === 'close') {
@@ -216,7 +342,8 @@ export class Instance {
         await clearAuthState(this.name)
         this.phone = null
         this.profileName = null
-        await this.setStatus('logged_out', { reason })
+        await this.setStatus('logged_out', { reason, code })
+        this.emit('LOGOUT_INSTANCE', { instance: this.name, reason })
         return
       }
 
@@ -227,7 +354,7 @@ export class Instance {
         (loggedIn && code !== DisconnectReason.connectionReplaced && code !== DisconnectReason.forbidden)
 
       if (!shouldReconnect) {
-        await this.setStatus('close', { reason })
+        await this.setStatus('close', { reason, code })
         return
       }
 
@@ -235,7 +362,7 @@ export class Instance {
       const delay =
         code === DisconnectReason.restartRequired ? 0 : Math.min(60_000, 2000 * 2 ** this.reconnectAttempts) + rand(0, 3000)
       this.reconnectAttempts++
-      await this.setStatus('connecting', { reason })
+      await this.setStatus('connecting', { reason, code })
       this.reconnectTimer = setTimeout(() => {
         this.connect().catch(err => logger.error({ err, instance: this.name }, 'falha ao reconectar'))
       }, delay)
@@ -245,16 +372,138 @@ export class Instance {
   async onMessagesUpsert({ messages, type }) {
     for (const msg of messages) {
       if (!msg.message || !msg.key?.remoteJid) continue
+      const jid = msg.key.remoteJid
+      if (jid === 'status@broadcast') {
+        if (type === 'notify' && this.settings.readStatus && !msg.key.fromMe) this.sock?.readMessages([msg.key]).catch(() => {})
+        continue
+      }
       if (config.storeMessages) await this.storeMessage(msg)
+      await this.touchChat(msg, type === 'notify' && !msg.key.fromMe).catch(err => logger.debug({ err: err.message }, 'falha ao atualizar conversa'))
       if (type === 'notify') this.trackIncoming(msg)
-      if (type === 'notify' || type === 'append') {
-        const summary = summarizeMessage(msg)
-        // mídia recebida: o webhook leva o link para baixar o arquivo pela API (precisa de STORE_MESSAGES)
-        const mediaUrl =
-          summary.hasMedia && config.storeMessages
-            ? `${config.publicUrl.replace(/\/$/, '')}/api/instances/${encodeURIComponent(this.name)}/messages/${encodeURIComponent(summary.id)}/media`
-            : null
-        dispatchWebhook(this, 'messages.upsert', { type, ...summary, mediaUrl, message: toPlain(msg) })
+      if (type !== 'notify' && type !== 'append') continue
+      // o que saiu pela API já foi avisado como SEND_MESSAGE
+      if (msg.key.fromMe && this.sentIds.has(msg.key.id)) continue
+      const isGroup = jid.endsWith('@g.us')
+      if (isGroup && this.settings.groupsIgnore) continue
+      const data = await this.messageEventData(msg, type)
+      this.emit('MESSAGES_UPSERT', data)
+      if (type === 'notify') {
+        for (const hook of this.manager.messageHooks) {
+          Promise.resolve(hook(this, msg, data)).catch(err => logger.warn({ err: err.message, instance: this.name }, 'falha numa integração'))
+        }
+      }
+    }
+  }
+
+  /**
+   * Corpo do MESSAGES_UPSERT/SEND_MESSAGE: campos planos do Ballys (replyTo, text, mediaUrl...)
+   * mais os campos da Evolution (key, pushName, message, messageType, messageTimestamp).
+   */
+  async messageEventData(msg, type = 'append') {
+    const summary = summarizeMessage(msg)
+    // mídia: o webhook leva o link para baixar o arquivo pela API (precisa de STORE_MESSAGES)
+    const mediaUrl =
+      summary.hasMedia && config.storeMessages
+        ? `${config.publicUrl.replace(/\/$/, '')}/api/instances/${encodeURIComponent(this.name)}/messages/${encodeURIComponent(summary.id)}/media`
+        : null
+    const plain = toPlain(msg)
+    const data = {
+      type,
+      ...summary,
+      mediaUrl,
+      key: plain.key,
+      message: plain.message,
+      messageTimestamp: Number(plain.messageTimestamp) || null,
+      instanceId: this.name,
+      source: 'baileys'
+    }
+    // "Webhook Base64": manda o arquivo junto (pesa no webhook; só use se o destino não consegue baixar pelo mediaUrl)
+    if (summary.hasMedia && this.events.webhook?.base64) {
+      try {
+        const media = await this.downloadFromMessage(msg)
+        data.message = { ...data.message, base64: media.buffer.toString('base64') }
+      } catch (err) {
+        logger.debug({ err: err.message }, 'falha ao anexar base64 no webhook')
+      }
+    }
+    return data
+  }
+
+  /** Atualiza a conversa (última mensagem, não lidas) e o nome do contato. */
+  async touchChat(msg, incoming) {
+    const jid = msg.key.remoteJid
+    const ts = toDate(msg.messageTimestamp) || new Date()
+    const text = messageText(msg) || (messageType(msg) ? `[${messageType(msg).replace(/Message$/, '')}]` : null)
+    await query(
+      `INSERT INTO chats (instance_name, jid, unread_count, last_message_at, last_text) VALUES ($1, $2, COALESCE($3::int, 0), $4, $5)
+       ON CONFLICT (instance_name, jid) DO UPDATE SET
+         unread_count = CASE WHEN $3::int IS NULL THEN chats.unread_count WHEN $3::int = 0 THEN 0 ELSE chats.unread_count + $3::int END,
+         last_message_at = GREATEST(chats.last_message_at, EXCLUDED.last_message_at),
+         last_text = CASE WHEN chats.last_message_at IS NULL OR EXCLUDED.last_message_at >= chats.last_message_at THEN EXCLUDED.last_text ELSE chats.last_text END,
+         updated_at = now()`,
+      [this.name, jid, incoming ? 1 : msg.key.fromMe ? 0 : null, ts, text?.slice(0, 300) || null]
+    )
+    if (incoming && msg.pushName && !jid.endsWith('@g.us')) {
+      await query(
+        `INSERT INTO contacts (instance_name, jid, push_name, phone) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (instance_name, jid) DO UPDATE SET push_name = EXCLUDED.push_name, updated_at = now()`,
+        [this.name, jid, msg.pushName, summarizeMessage(msg).phone]
+      )
+    }
+  }
+
+  async onContacts(list, key) {
+    for (const c of list) {
+      if (!c.id) continue
+      await query(
+        `INSERT INTO contacts (instance_name, jid, name, push_name, verified_name, phone) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (instance_name, jid) DO UPDATE SET
+           name = COALESCE(EXCLUDED.name, contacts.name), push_name = COALESCE(EXCLUDED.push_name, contacts.push_name),
+           verified_name = COALESCE(EXCLUDED.verified_name, contacts.verified_name), phone = COALESCE(EXCLUDED.phone, contacts.phone), updated_at = now()`,
+        [this.name, c.id, c.name || null, c.notify || null, c.verifiedName || null, (c.phoneNumber || c.id).endsWith('@s.whatsapp.net') ? (c.phoneNumber || c.id).split('@')[0] : null]
+      )
+    }
+    if (key) this.emit(key, toPlain(list))
+  }
+
+  async onChats(list, key) {
+    for (const c of list) {
+      if (!c.id || c.id === 'status@broadcast') continue
+      const ts = toDate(c.conversationTimestamp)
+      await query(
+        `INSERT INTO chats (instance_name, jid, name, unread_count, archived, last_message_at) VALUES ($1, $2, $3, COALESCE($4, 0), COALESCE($5, false), $6)
+         ON CONFLICT (instance_name, jid) DO UPDATE SET
+           name = COALESCE(EXCLUDED.name, chats.name),
+           unread_count = COALESCE($4, chats.unread_count),
+           archived = COALESCE($5, chats.archived),
+           last_message_at = GREATEST(chats.last_message_at, EXCLUDED.last_message_at), updated_at = now()`,
+        [this.name, c.id, c.name || null, typeof c.unreadCount === 'number' ? Math.max(0, c.unreadCount) : null, typeof c.archived === 'boolean' ? c.archived : null, ts]
+      )
+    }
+    if (key) this.emit(key, toPlain(list))
+  }
+
+  /** Histórico que chega ao conectar: conversas, contatos e (com STORE_MESSAGES) mensagens. */
+  async onHistory({ chats = [], contacts = [], messages = [] }) {
+    await this.onContacts(contacts, null)
+    await this.onChats(chats, null)
+    if (config.storeMessages) for (const m of messages) if (m.message && m.key?.remoteJid) await this.storeMessage(m)
+    // o histórico pode ser enorme: os eventos levam no máximo 500 itens por lote
+    if (contacts.length) this.emit('CONTACTS_SET', toPlain(contacts.slice(0, 500)))
+    if (chats.length) this.emit('CHATS_SET', toPlain(chats.slice(0, 500)))
+    if (messages.length) this.emit('MESSAGES_SET', toPlain(messages.slice(0, 500)))
+    this.refreshCounts().catch(() => {})
+  }
+
+  /** Chamada recebida: avisa e, com "Rejeitar chamadas", recusa e responde com a mensagem configurada. */
+  async onCall(calls) {
+    this.emit('CALL', toPlain(calls))
+    if (!this.settings.rejectCall || !this.sock) return
+    for (const c of calls) {
+      if (c.status !== 'offer') continue
+      await this.sock.rejectCall(c.id, c.from).catch(err => logger.warn({ err: err.message }, 'falha ao rejeitar chamada'))
+      if (this.settings.msgCall && !c.isGroup) {
+        this.send(c.from, { text: this.settings.msgCall }).catch(err => logger.debug({ err: err.message }, 'falha ao responder chamada'))
       }
     }
   }
@@ -269,7 +518,8 @@ export class Instance {
           update.status
         ])
       }
-      dispatchWebhook(this, 'messages.update', toPlain({ key, update }))
+      const revoked = update.message === null || update.messageStubType === WAMessageStubType.REVOKE
+      this.emit(revoked ? 'MESSAGES_DELETE' : 'MESSAGES_UPDATE', toPlain({ key, update, keyId: key.id, remoteJid: key.remoteJid, fromMe: key.fromMe, status: update.status ?? null }))
     }
   }
 
@@ -307,7 +557,10 @@ export class Instance {
     if (!config.storeMessages) throw httpError(400, 'baixar mídia precisa de STORE_MESSAGES=true')
     const { rows } = await query('SELECT payload FROM messages WHERE instance_name = $1 AND id = $2 LIMIT 1', [this.name, id])
     if (!rows[0]) throw httpError(404, `mensagem ${id} não encontrada`)
-    const msg = fromPlain(rows[0].payload)
+    return this.downloadFromMessage(fromPlain(rows[0].payload))
+  }
+
+  async downloadFromMessage(msg) {
     const summary = summarizeMessage(msg)
     if (!summary.hasMedia) throw httpError(400, 'essa mensagem não tem mídia')
     const inner = normalizeMessageContent(msg.message)?.[summary.messageType] || {}
@@ -339,7 +592,7 @@ export class Instance {
     this.unread.set(jid, list.slice(-50))
     if (alt) this.unread.set(alt, this.unread.get(jid))
     const h = config.humanize
-    if (h.autoRead) {
+    if (this.settings.readMessages) {
       setTimeout(() => this.markChatRead(jid).catch(() => {}), rand(h.autoReadMinMs, h.autoReadMaxMs))
     }
   }
@@ -364,6 +617,7 @@ export class Instance {
 
   scheduleOffline(sock) {
     clearTimeout(this.offlineTimer)
+    if (this.settings.alwaysOnline) return
     const ms = config.humanize.offlineAfterMs
     this.offlineTimer = setTimeout(() => {
       if (this.sock !== sock || !this.online) return
@@ -441,12 +695,21 @@ export class Instance {
       } else if (opts.delayMs) {
         await sleep(Number(opts.delayMs))
       }
-      const sent = await this.requireOpen().sendMessage(jid, content)
+      const live = this.requireOpen()
+      const messageId = generateMessageIDV2(live.user?.id)
+      this.rememberSent(messageId)
+      const sent = await live.sendMessage(jid, content, { messageId, ...(opts.quoted ? { quoted: opts.quoted } : {}) })
+      if (sent) this.messageEventData(sent, 'send').then(d => this.emit('SEND_MESSAGE', d)).catch(() => {})
       if (cold) this.newContacts.add()
       this.knownChats.add(jid)
       if (humanize) this.scheduleOffline(sock)
       return sent
     })
+  }
+
+  rememberSent(id) {
+    this.sentIds.add(id)
+    if (this.sentIds.size > 1000) this.sentIds.delete(this.sentIds.values().next().value)
   }
 
   async simulateTyping(sock, jid, content, opts) {
@@ -503,7 +766,9 @@ export class Instance {
     await clearAuthState(this.name)
     this.phone = null
     this.profileName = null
+    this.profilePicUrl = null
     await this.setStatus('logged_out')
+    this.emit('LOGOUT_INSTANCE', { instance: this.name })
   }
 
   requireOpen() {
@@ -519,6 +784,14 @@ export class Instance {
 export class InstanceManager {
   constructor() {
     this.instances = new Map()
+    // integrações que reagem a mensagens recebidas (chatbots, Chatwoot): (instância, msg, dadosDoEvento) => void
+    this.messageHooks = []
+  }
+
+  findByToken(token) {
+    if (!token) return null
+    for (const inst of this.instances.values()) if (inst.token === token) return inst
+    return null
   }
 
   async init() {
@@ -530,6 +803,7 @@ export class InstanceManager {
     for (const row of rows) {
       const inst = new Instance(this, row)
       this.instances.set(inst.name, inst)
+      inst.refreshCounts().catch(() => {})
       if (withSession.has(inst.name)) {
         // religa sozinho as conexões que já estavam autenticadas antes do restart
         inst.connect().catch(err => logger.error({ err, instance: inst.name }, 'falha ao restaurar conexão'))
@@ -548,37 +822,84 @@ export class InstanceManager {
     return this.instances.get(name)
   }
 
-  async create(name, { webhookUrl, webhookEvents } = {}) {
-    if (this.instances.has(name)) {
-      const err = new Error(`já existe uma conexão chamada "${name}"`)
-      err.status = 409
-      throw err
-    }
-    const { rows } = await query('INSERT INTO instances (name, webhook_url, webhook_events) VALUES ($1, $2, $3) RETURNING *', [
+  /**
+   * Cria uma conexão. opts: token, settings, events ({ webhook, websocket, rabbitmq }), proxy.
+   * webhookUrl/webhookEvents (formato da v1) continuam aceitos.
+   */
+  async create(name, opts = {}) {
+    if (this.instances.has(name)) throw httpError(409, `já existe uma conexão chamada "${name}"`)
+    const token = String(opts.token || randomUUID()).toUpperCase()
+    if (this.findByToken(token)) throw httpError(409, 'esse token já é usado por outra conexão')
+    const eventsInput = { ...(opts.events || {}) }
+    if (opts.webhookUrl && !eventsInput.webhook) eventsInput.webhook = { enabled: true, url: opts.webhookUrl, events: opts.webhookEvents || [] }
+    const events = normalizeEventsConfig(eventsInput)
+    const settings = normalizeSettings(opts.settings || {})
+    const { rows } = await query('INSERT INTO instances (name, token, settings, events, proxy) VALUES ($1, $2, $3, $4, $5) RETURNING *', [
       name,
-      webhookUrl || null,
-      webhookEvents?.length ? webhookEvents : null
+      token,
+      settings,
+      events,
+      opts.proxy || {}
     ])
     const inst = new Instance(this, rows[0])
     this.instances.set(name, inst)
+    inst.emit('INSTANCE_CREATE', { instanceName: name })
     return inst
   }
 
+  /** Atualização no formato da v1 (só o webhook). */
   async update(inst, { webhookUrl, webhookEvents }) {
-    if (webhookUrl !== undefined) inst.webhookUrl = webhookUrl || null
-    if (webhookEvents !== undefined) inst.webhookEvents = webhookEvents?.length ? webhookEvents : null
-    await query('UPDATE instances SET webhook_url = $2, webhook_events = $3, updated_at = now() WHERE name = $1', [
-      inst.name,
-      inst.webhookUrl,
-      inst.webhookEvents
-    ])
+    const cur = inst.events.webhook || {}
+    const url = webhookUrl !== undefined ? webhookUrl : cur.url
+    await this.setEvents(inst, {
+      webhook: { enabled: !!url, url: url || '', ...(webhookEvents !== undefined ? { events: webhookEvents || [] } : {}) }
+    })
     return inst
+  }
+
+  async setEvents(inst, input) {
+    inst.events = normalizeEventsConfig(input, inst.events)
+    await inst.save({ events: inst.events })
+    return inst.events
+  }
+
+  async setSettings(inst, input) {
+    inst.settings = normalizeSettings(input, inst.settings)
+    await inst.save({ settings: inst.settings })
+    if (inst.sock && inst.status === 'open') {
+      if (inst.settings.alwaysOnline) inst.sock.sendPresenceUpdate('available').catch(() => {})
+      else inst.scheduleOffline(inst.sock)
+    }
+    return inst.settings
+  }
+
+  async setProxy(inst, input) {
+    const p = {
+      enabled: !!input.enabled,
+      protocol: input.protocol || 'http',
+      host: String(input.host || '').trim(),
+      port: String(input.port || '').trim(),
+      username: String(input.username || '').trim(),
+      // senha em branco no painel = manter a atual
+      password: input.password === undefined || input.password === '' ? inst.proxy.password || '' : String(input.password)
+    }
+    if (p.enabled && (!p.host || !p.port)) throw httpError(400, 'informe host e porta do proxy')
+    inst.proxy = p
+    await inst.save({ proxy: p })
+    return p
+  }
+
+  async regenerateToken(inst) {
+    inst.token = randomUUID().toUpperCase()
+    await inst.save({ token: inst.token })
+    return inst.token
   }
 
   async remove(inst) {
     await inst.logout().catch(() => {})
     await query('DELETE FROM instances WHERE name = $1', [inst.name])
     this.instances.delete(inst.name)
+    inst.emit('INSTANCE_DELETE', { instanceName: inst.name })
   }
 
   /** No desligamento do container: fecha os sockets sem deslogar. */

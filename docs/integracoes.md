@@ -172,23 +172,68 @@ Como funciona: a primeira mensagem do cliente abre o bot; cada resposta seguinte
 
 ## Chatwoot
 
-Para atendimento humano com várias pessoas, o caminho é uma caixa de entrada do tipo **API** no Chatwoot e dois fluxos no n8n:
+Nativo desde a versão 2: no painel, instância › **Integrações › Chatwoot**.
 
-**WhatsApp → Chatwoot** (webhook do Ballys):
+1. Defina `PUBLIC_URL` na stack (ex.: `https://baileys.tekvosoft.com`): é por ela que o Chatwoot devolve as respostas.
+2. Preencha a URL do Chatwoot, o ID da conta (o número em `/app/accounts/<ID>`) e um token de acesso de administrador.
+3. Deixe **Criar caixa automaticamente** ligado: o Ballys cria a caixa de entrada do tipo API com o webhook apontando para `/chatwoot/webhook/<instância>?token=<token da instância>`.
+4. Salve. A partir daí cada conversa do WhatsApp vira uma conversa no Chatwoot (com anexos), o que o atendente responde sai pelo número com o ritmo humano, e o que você digitar no celular aparece como mensagem enviada.
 
-1. Filtre mensagem de cliente (como acima).
-2. `GET /api/v1/accounts/{conta}/contacts/search?q=+{{phone}}`; se não achar, `POST /api/v1/accounts/{conta}/contacts` com `{ inbox_id, name: pushName, phone_number: "+" + phone }`.
-3. Pegue a conversa aberta do contato (`GET /api/v1/accounts/{conta}/contacts/{id}/conversations`) ou crie uma (`POST /api/v1/accounts/{conta}/conversations` com `{ inbox_id, contact_id, source_id }`).
-4. `POST /api/v1/accounts/{conta}/conversations/{id}/messages` com `{ content: text, message_type: "incoming" }`. Mídia: baixe `mediaUrl` e mande como anexo (multipart `attachments[]`).
+Opções: assinar mensagens com o nome do atendente, reabrir conversa resolvida, conversa nova como pendente e lista de conversas ignoradas (`@g.us` ignora os grupos). Pela API: `POST /chatwoot/set/<instância>` com os mesmos campos da Evolution.
 
-Todas as chamadas do Chatwoot levam o cabeçalho `api_access_token`.
+Ainda é uma versão básica: não importa histórico antigo para o Chatwoot e não sincroniza leitura/apagadas.
 
-**Chatwoot → WhatsApp** (webhook da caixa de entrada do Chatwoot, evento `message_created`):
+---
 
-1. Filtre `message_type === "outgoing"` e `private === false` (notas internas não saem).
-2. Envie para o Ballys com `number = conversation.meta.sender.phone_number` e `text = content`.
+## Bots nativos (aba Integrações)
 
-Guarde o nome da conexão do Ballys num atributo da caixa de entrada ou fixe no fluxo, se for uma só.
+Typebot, OpenAI, Dify, Flowise, n8n e Bot HTTP (o "Evolution Bot") rodam dentro do Ballys, sem fluxo intermediário. Todos usam o mesmo motor, com os mesmos campos da Evolution:
+
+| Campo | O que faz |
+| --- | --- |
+| **Gatilho** | palavra-chave (contém, igual, começa, termina, regex), todas as conversas, ou manual (você inicia pela API/painel) |
+| `expire` | minutos parado até a conversa recomeçar do zero |
+| `keywordFinish` | palavra que o cliente manda para sair do bot (padrão `#sair`) |
+| `debounceTime` | segundos esperando o cliente parar de digitar; manda tudo junto ao bot |
+| `stopBotFromMe` | se um humano responder pelo celular, o bot pausa naquela conversa |
+| `listeningFromMe` | o bot responde também ao que você digita (para testar) |
+| `splitMessages` / `timePerChar` | quebra a resposta em parágrafos e controla o "digitando..." |
+| `unknownMessage` | resposta para figurinha, foto sem legenda etc. |
+| `ignoreJids` | conversas que o bot nunca pega |
+
+Cada provedor:
+
+- **Typebot**: URL do viewer e ID público. Inicia o fluxo e continua a cada resposta; botões viram lista numerada.
+- **OpenAI**: cadastre a credencial (chave) e escolha modelo e instruções. Lembra as últimas 20 falas por conversa; com "Entender áudios" transcreve com Whisper. Aceita APIs compatíveis (OpenRouter, Groq, Ollama) em "URL da API".
+- **Dify**: chatbot, agente (streaming), gerador de texto ou workflow.
+- **Flowise**: URL da prediction do chatflow.
+- **n8n**: URL de um nó Webhook (Respond: "When Last Node Finishes") ou Chat Trigger. Recebe `{ chatInput, sessionId, remoteJid, pushName, number, instanceName }` e deve responder `{ "output": "..." }`.
+- **Bot HTTP**: qualquer API sua que receba `{ query, inputs }` e responda `{ "message": "..." }`.
+
+As **Sessões** mostram cada conversa com bot; pause para um humano assumir e reative depois. Pela API: `POST /<tipo>/changeStatus/<instância>` com `{ "remoteJid", "status": "opened|paused|closed|delete" }`.
+
+O que ainda não tem: OpenAI Assistants (só chat completions) e bot "padrão" (fallback) por tipo.
+
+---
+
+## API compatível com a Evolution
+
+As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integrações prontas funcionam trocando só a URL base. O cabeçalho `apikey` aceita a `API_KEY` global ou o token da instância.
+
+| Grupo | Rotas |
+| --- | --- |
+| Instância | `POST /instance/create`, `GET /instance/fetchInstances`, `GET /instance/connect/:i`, `GET /instance/connectionState/:i`, `POST /instance/restart/:i`, `DELETE /instance/logout/:i`, `DELETE /instance/delete/:i`, `POST /instance/setPresence/:i` |
+| Mensagens | `POST /message/sendText|sendMedia|sendWhatsAppAudio|sendPtv|sendSticker|sendLocation|sendContact|sendPoll|sendReaction/:i` (`delay` vira "digitando..."; `quoted` e `mentioned` funcionam) |
+| Conversas | `POST /chat/whatsappNumbers|markMessageAsRead|archiveChat|findContacts|findChats|findMessages|sendPresence|updateBlockStatus|getBase64FromMediaMessage|fetchProfilePictureUrl|updateProfileName|updateProfileStatus|updateProfilePicture/:i`, `DELETE /chat/deleteMessageForEveryone/:i`, `GET /chat/fetchPrivacySettings/:i` |
+| Grupos | `POST /group/create|updateParticipant|updateSetting|updateGroupSubject|updateGroupDescription/:i`, `GET /group/fetchAllGroups|findGroupInfos|participants|inviteCode/:i`, `POST /group/revokeInviteCode/:i`, `DELETE /group/leaveGroup/:i` |
+| Configuração | `/settings`, `/webhook`, `/websocket`, `/rabbitmq`, `/proxy`, `/chatwoot`: `POST …/set/:i` e `GET …/find/:i` |
+| Bots | `/typebot`, `/openai`, `/dify`, `/flowise`, `/n8n`, `/evolutionBot`: `create`, `find`, `fetch/:id`, `update/:id`, `delete/:id`, `changeStatus`, `fetchSessions/:id`, `start`; `/openai/creds` |
+
+Diferenças: SQS, NATS, Kafka e Pusher não existem (use webhook, WebSocket ou RabbitMQ); não há canal da API oficial (Cloud API), só Baileys.
+
+**WebSocket**: conecte em `wss://<seu-domínio>/ws?apikey=<token>&instance=<nome>` (ou a `API_KEY` global sem `instance` para ouvir todas). Cada mensagem é o mesmo JSON do webhook.
+
+**RabbitMQ**: com `RABBITMQ_URI` na stack, cada evento sai na exchange `ballys` (topic) com a routing key `<instância>.<evento>`, ex.: `vendas.messages.upsert`.
 
 ---
 

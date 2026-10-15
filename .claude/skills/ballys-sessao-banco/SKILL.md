@@ -9,7 +9,9 @@ description: Postgres do Ballys, tabelas instances/auth_state/messages, migraç�
 
 | Tabela | Chave | Guarda |
 | --- | --- | --- |
-| `instances` | `name` | conexão: `webhook_url`, `webhook_events[]`, `status`, `phone`, `profile_name` |
+| `instances` | `name` | instância: `token` (único), `settings`, `events`, `proxy`, `chatwoot` (JSONB), `status`, `phone`, `profile_name`, `profile_pic_url`; `webhook_url`/`webhook_events` são da v1 (migrados para `events.webhook`) |
+| `contacts` / `chats` | `(instance_name, jid)` | contatos e conversas (não lidas, última mensagem) para o Chat e as rotas `findContacts`/`findChats` |
+| `bots` / `bot_sessions` / `openai_creds` | `id` | integrações; uma sessão não fechada por conversa (índice único parcial) |
 | `auth_state` | `(instance_name, type, id)` | credenciais (`type='creds'`, `id='creds'`) e chaves Signal (pre-keys, sessions, sender-keys, app-state-sync-key...) em JSON com `BufferJSON` |
 | `messages` | `(instance_name, remote_jid, id)` | mensagens recebidas e enviadas: tipo, texto, status de entrega, `payload` JSONB completo |
 | `schema_migrations` | `version` | controle das migrações |

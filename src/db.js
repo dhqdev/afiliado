@@ -49,6 +49,88 @@ const migrations = [
   );
   CREATE INDEX IF NOT EXISTS messages_instance_ts_idx ON messages (instance_name, message_timestamp DESC);
   CREATE INDEX IF NOT EXISTS messages_instance_id_idx ON messages (instance_name, id);
+  `,
+  // 2: v2 no estilo Evolution: token por conexão, configurações, eventos, proxy, Chatwoot,
+  // contatos/conversas e integrações de chatbot
+  `
+  ALTER TABLE instances
+    ADD COLUMN IF NOT EXISTS token TEXT,
+    ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS events JSONB NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS proxy JSONB NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS chatwoot JSONB NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS profile_pic_url TEXT;
+  UPDATE instances SET token = upper(gen_random_uuid()::text) WHERE token IS NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS instances_token_idx ON instances (token);
+  -- o webhook da v1 (webhook_url/webhook_events) vira events.webhook
+  UPDATE instances SET events = jsonb_build_object('webhook', jsonb_build_object(
+      'enabled', true, 'url', webhook_url, 'events', to_jsonb(COALESCE(webhook_events, ARRAY[]::text[])),
+      'byEvents', false, 'base64', false, 'headers', '{}'::jsonb))
+    WHERE webhook_url IS NOT NULL AND webhook_url <> '';
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    instance_name TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    jid           TEXT NOT NULL,
+    name          TEXT,
+    push_name     TEXT,
+    verified_name TEXT,
+    phone         TEXT,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (instance_name, jid)
+  );
+
+  CREATE TABLE IF NOT EXISTS chats (
+    instance_name   TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    jid             TEXT NOT NULL,
+    name            TEXT,
+    unread_count    INTEGER NOT NULL DEFAULT 0,
+    archived        BOOLEAN NOT NULL DEFAULT false,
+    last_message_at TIMESTAMPTZ,
+    last_text       TEXT,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (instance_name, jid)
+  );
+  CREATE INDEX IF NOT EXISTS chats_instance_last_idx ON chats (instance_name, last_message_at DESC NULLS LAST);
+
+  -- bots (Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP): cada linha é um bot com gatilho e opções
+  CREATE TABLE IF NOT EXISTS bots (
+    id               SERIAL PRIMARY KEY,
+    instance_name    TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    type             TEXT NOT NULL,
+    enabled          BOOLEAN NOT NULL DEFAULT true,
+    description      TEXT,
+    trigger_type     TEXT NOT NULL DEFAULT 'keyword',
+    trigger_operator TEXT NOT NULL DEFAULT 'contains',
+    trigger_value    TEXT,
+    options          JSONB NOT NULL DEFAULT '{}',
+    config           JSONB NOT NULL DEFAULT '{}',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS bots_instance_idx ON bots (instance_name, type);
+
+  -- uma conversa sendo atendida por um bot
+  CREATE TABLE IF NOT EXISTS bot_sessions (
+    id               SERIAL PRIMARY KEY,
+    instance_name    TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    bot_id           INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    remote_jid       TEXT NOT NULL,
+    push_name        TEXT,
+    status           TEXT NOT NULL DEFAULT 'opened',
+    provider_session TEXT,
+    context          JSONB NOT NULL DEFAULT '{}',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS bot_sessions_active_idx ON bot_sessions (instance_name, remote_jid) WHERE status <> 'closed';
+
+  CREATE TABLE IF NOT EXISTS openai_creds (
+    id            SERIAL PRIMARY KEY,
+    instance_name TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    name          TEXT NOT NULL,
+    api_key       TEXT NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
   `
 ]
 
