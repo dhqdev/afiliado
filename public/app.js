@@ -57,6 +57,64 @@ function toast(msg) {
   t._timer = setTimeout(() => (t.hidden = true), 3500)
 }
 
+// ícones de linha (24x24, traço herdado do CSS)
+const ICON = {
+  zap: 'M13 2 4 14h7l-1 8 9-12h-7z',
+  qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2',
+  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5',
+  restart: 'M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5',
+  pause: 'M9 5v14M15 5v14',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
+  chevron: 'm9 6 6 6-6 6',
+  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'
+}
+const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`
+
+/**
+ * Bia, a personagem do Ballys: um balão de conversa que explica as coisas e avisa o que precisa de atenção.
+ * Humores: oi, feliz, pensando, alerta.
+ */
+function bia(mood = 'oi', size = 40) {
+  const W = 'fill="#fff"'
+  const S = 'stroke="#fff" stroke-width="3.2" stroke-linecap="round" fill="none"'
+  const eyes = {
+    feliz: `<path d="M20 28q4-5 8 0M36 28q4-5 8 0" ${S}/>`,
+    pensando: `<ellipse cx="26" cy="24" rx="3" ry="3.8" ${W}/><ellipse cx="42" cy="24" rx="3" ry="3.8" ${W}/>`,
+    alerta: `<ellipse cx="24" cy="27" rx="3.4" ry="4.4" ${W}/><ellipse cx="40" cy="27" rx="3.4" ry="4.4" ${W}/>`
+  }[mood] || `<ellipse cx="24" cy="27" rx="3" ry="4" ${W}/><ellipse cx="40" cy="27" rx="3" ry="4" ${W}/>`
+  const mouth = {
+    alerta: `<ellipse cx="32" cy="38.5" rx="3" ry="3.4" ${W}/>`,
+    pensando: `<path d="M29 38h7" ${S}/>`,
+    feliz: `<path d="M24 35q8 9 16 0" ${S}/>`
+  }[mood] || `<path d="M26 36q6 6 12 0" ${S}/>`
+  const extra = mood === 'pensando' ? '<circle cx="55" cy="9" r="2.4" fill="var(--accent)" opacity=".55"/><circle cx="60" cy="3.5" r="1.6" fill="var(--accent)" opacity=".35"/>' : ''
+  return `<svg class="bia bia-${mood}" viewBox="0 0 64 64" style="width:${size}px;height:${size}px" aria-hidden="true">
+    <path fill="var(--accent)" d="M32 8c13.8 0 25 9.4 25 21s-11.2 21-25 21c-2.6 0-5.1-.3-7.5-1L12 55l3.4-11.3C10.2 39.9 7 34.7 7 29 7 17.4 18.2 8 32 8z"/>
+    <circle cx="17" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/><circle cx="47" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/>
+    ${eyes}${mouth}${extra}</svg>`
+}
+
+// o que a Bia diz no topo das conexões, conforme o estado delas
+function biaSays() {
+  const by = st => instances.filter(i => st.includes(i.status))
+  const down = by(['close', 'logged_out'])
+  const waiting = by(['qr', 'connecting'])
+  const names = list => list.slice(0, 2).map(i => `<b>${esc(i.name)}</b>`).join(' e ') + (list.length > 2 ? ` e mais ${list.length - 2}` : '')
+  if (!instances.length) return null
+  if (down.some(i => i.status === 'logged_out')) {
+    const lo = down.filter(i => i.status === 'logged_out')
+    return ['alerta', `${names(lo)} ${lo.length > 1 ? 'foram removidas' : 'foi removida'} do WhatsApp no celular. Para voltar, toque na conexão e leia um QR novo.`]
+  }
+  if (down.length) return ['alerta', `${names(down)} ${down.length > 1 ? 'estão' : 'está'} fora do ar. Toque e use <b>Conectar</b>: a sessão continua salva, não precisa de QR.`]
+  if (waiting.length) return ['pensando', `${names(waiting)} ${waiting.length > 1 ? 'estão' : 'está'} esperando o QR. Abra o WhatsApp no celular › Aparelhos conectados e aponte para a tela.`]
+  return ['feliz', instances.length === 1
+    ? 'Tudo certo: o número está conectado e recebendo mensagens.'
+    : `Tudo certo: os ${instances.length} números estão conectados e recebendo mensagens.`]
+}
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 const hint = text => `<p class="hint">${text}</p>`
 const enc = encodeURIComponent
@@ -86,6 +144,7 @@ function savePrefs(patch) {
 // --- login e navegação ---
 
 function showLogin() {
+  $('#login-bia').innerHTML = bia('oi', 84)
   $('#login').hidden = false
   $('#tabs').hidden = true
   for (const v of document.querySelectorAll('.view')) v.hidden = true
@@ -157,7 +216,12 @@ async function refresh() {
   const open = instances.filter(i => i.status === 'open').length
   $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectada${instances.length > 1 ? 's' : ''}` : 'Nenhuma conexão'
   $('#empty').hidden = instances.length > 0
+  if (!instances.length) $('#empty-bia').innerHTML = bia('pensando', 72)
   $('#instances').innerHTML = instances.map(card).join('')
+  const say = biaSays()
+  const box = $('#bia-say')
+  box.hidden = !say
+  if (say) box.innerHTML = `${bia(say[0], 36)}<p>${say[1]}</p>`
 }
 
 function primaryAction(i) {
@@ -170,38 +234,30 @@ function card(i) {
   const st = STATUS[i.status] || { label: i.status }
   const p = primaryAction(i)
   const sub = i.phone ? `+${i.phone}${i.profileName ? ` · ${i.profileName}` : ''}` : st.desc || ''
+  const err = i.lastError && i.status !== 'open'
   return `
   <div class="inst" data-name="${esc(i.name)}" role="button" tabindex="0" aria-label="Abrir ${esc(i.name)}">
-    <div class="inst-head">
-      <div class="avatar">${esc(i.name.slice(0, 2))}</div>
-      <div class="inst-title">
-        <div class="inst-name">${esc(i.name)}</div>
-        <div class="inst-sub">${esc(sub)}</div>
-      </div>
-      <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
+    <div class="avatar">${esc(i.name.slice(0, 2))}<span class="dot st-${esc(i.status)}"></span></div>
+    <div class="inst-title">
+      <div class="inst-name">${esc(i.name)}${i.webhookUrl ? `<span class="badge-ic" title="Webhook próprio: ${esc(i.webhookUrl)}">${icon('link')}</span>` : ''}</div>
+      <div class="inst-sub ${err ? 'warn' : ''}">${err ? `${icon('alert')} ${esc(i.lastError)}` : esc(sub)}</div>
     </div>
-    ${i.webhookUrl || (i.lastError && i.status !== 'open') ? `<div class="inst-tags">
-      ${i.webhookUrl ? `<span class="tag" title="${esc(i.webhookUrl)}">🔗 webhook próprio</span>` : ''}
-      ${i.lastError && i.status !== 'open' ? `<span class="tag warn" title="${esc(i.lastError)}">⚠ ${esc(i.lastError)}</span>` : ''}
-    </div>` : ''}
-    <div class="inst-foot">
-      <button class="small" data-act="${p.act}">${p.label}</button>
-      <span class="spacer"></span>
-      <button class="small ghost" data-act="more">Mais ações</button>
-    </div>
+    <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
+    <button class="small ${i.status === 'open' ? 'ghost' : ''}" data-act="${p.act}">${p.label}</button>
+    <span class="chev">${icon('chevron')}</span>
   </div>`
 }
 
 const ACTIONS = {
-  connect: { ic: '⚡', label: 'Conectar', desc: 'Liga o número. Se já foi pareado antes, reconecta sem QR; senão, mostra o QR code.' },
-  qr: { ic: '▦', label: 'Ver QR code', desc: 'Mostra o QR (ou o código de pareamento) para ligar o celular.' },
-  send: { ic: '✉', label: 'Enviar mensagem de teste', desc: 'Manda um texto para conferir se o envio está funcionando.' },
-  messages: { ic: '☰', label: 'Últimas mensagens', desc: 'As 50 mensagens mais recentes salvas no banco, recebidas e enviadas.' },
-  webhook: { ic: '🔗', label: 'Webhook', desc: 'Para onde o Ballys avisa as mensagens e mudanças desta conexão (ex.: n8n).' },
-  restart: { ic: '↻', label: 'Reiniciar', desc: 'Fecha e reabre a conexão sem deslogar. Resolve a maioria das travadas.' },
-  disconnect: { ic: '⏸', label: 'Pausar', desc: 'Para de receber e enviar, mas mantém o aparelho pareado. Volta com Conectar.' },
-  logout: { ic: '⎋', label: 'Deslogar', desc: 'Remove o aparelho do WhatsApp. Para voltar, precisa ler um QR novo.', danger: true },
-  delete: { ic: '🗑', label: 'Excluir conexão', desc: 'Desloga e apaga a conexão e as mensagens salvas. Não tem volta.', danger: true }
+  connect: { ic: 'zap', label: 'Conectar', desc: 'Liga o número. Se já foi pareado antes, reconecta sem QR; senão, mostra o QR code.' },
+  qr: { ic: 'qr', label: 'Ver QR code', desc: 'Mostra o QR (ou o código de pareamento) para ligar o celular.' },
+  send: { ic: 'send', label: 'Enviar mensagem de teste', desc: 'Manda um texto para conferir se o envio está funcionando.' },
+  messages: { ic: 'chat', label: 'Últimas mensagens', desc: 'As 50 mensagens mais recentes salvas no banco, recebidas e enviadas.' },
+  webhook: { ic: 'link', label: 'Webhook', desc: 'Para onde o Ballys avisa as mensagens e mudanças desta conexão (ex.: n8n).' },
+  restart: { ic: 'restart', label: 'Reiniciar', desc: 'Fecha e reabre a conexão sem deslogar. Resolve a maioria das travadas.' },
+  disconnect: { ic: 'pause', label: 'Pausar', desc: 'Para de receber e enviar, mas mantém o aparelho pareado. Volta com Conectar.' },
+  logout: { ic: 'logout', label: 'Deslogar', desc: 'Remove o aparelho do WhatsApp. Para voltar, precisa ler um QR novo.', danger: true },
+  delete: { ic: 'trash', label: 'Excluir conexão', desc: 'Desloga e apaga a conexão e as mensagens salvas. Não tem volta.', danger: true }
 }
 
 function availableActions(i) {
@@ -234,7 +290,7 @@ function openActions(name) {
     </dl>
     <div class="actions-list">
       ${availableActions(i).map(a => `<button class="action ${ACTIONS[a].danger ? 'danger' : ''}" data-act="${a}">
-        <span class="ic">${ACTIONS[a].ic}</span><span><b>${ACTIONS[a].label}</b><small>${ACTIONS[a].desc}</small></span></button>`).join('')}
+        <span class="ic">${icon(ACTIONS[a].ic)}</span><span><b>${ACTIONS[a].label}</b><small>${ACTIONS[a].desc}</small></span></button>`).join('')}
     </div>`)
   $('#modal-body .actions-list').addEventListener('click', e => {
     const b = e.target.closest('[data-act]')
@@ -363,7 +419,7 @@ function openQr(name) {
       const box = $('#qr-box')
       if (!box) return
       if (d.status === 'open') {
-        box.innerHTML = `<p style="font-size:40px">✅</p><p><b>Conectado!</b></p>`
+        box.innerHTML = `${bia('feliz', 72)}<p><b>Conectado!</b></p><p class="muted">A partir de agora eu aviso cada mensagem no webhook.</p>`
         clearInterval(modalTimer)
         refresh()
         setTimeout(closeModal, 1400)
@@ -516,17 +572,17 @@ function renderGuide() {
   const sections = [
     ['Começando em 3 passos', `
       <ol class="steps" style="color:inherit">
-        <li>Em <b>Conexões</b>, toque em <b>+ Nova</b> e dê um nome (ex.: <code>vendas</code>).</li>
+        <li>Em <b>Conexões</b>, toque em <b>Nova conexão</b> e dê um nome (ex.: <code>vendas</code>).</li>
         <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR.</li>
         <li>Pronto. Configure um <b>webhook</b> para receber as mensagens e use a <b>API</b> para enviar.</li>
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
-    ['Ações de uma conexão', `<table>${Object.values(ACTIONS).map(a => `<tr><td>${a.ic} <b>${a.label}</b></td><td>${a.desc}</td></tr>`).join('')}</table>`],
+    ['Ações de uma conexão', `<table>${Object.values(ACTIONS).map(a => `<tr><td><span class="ic-inline">${icon(a.ic)}</span><b>${a.label}</b></td><td>${a.desc}</td></tr>`).join('')}</table>`],
     ['Webhooks: receber mensagens', `
       <p>Webhook é um endereço (URL) que o Ballys chama com um <code>POST</code> em JSON sempre que algo acontece. É assim que o n8n, o Make ou seu sistema recebem as mensagens na hora.</p>
       <ul>
         <li><b>Global</b> (<code>WEBHOOK_URL</code> na stack): recebe os eventos de <i>todas</i> as conexões.</li>
-        <li><b>Por conexão</b> (Mais ações › Webhook): só os eventos daquela conexão. Dá para escolher quais eventos.</li>
+        <li><b>Por conexão</b> (toque na conexão › Webhook): só os eventos daquela conexão. Dá para escolher quais eventos.</li>
         <li><b>Token</b> (<code>WEBHOOK_TOKEN</code>): vai no cabeçalho <code>x-webhook-token</code>; confira no destino para aceitar só o que veio do Ballys.</li>
         <li>Se o destino falhar, o Ballys tenta de novo até 3 vezes.</li>
       </ul>
@@ -557,6 +613,16 @@ function renderGuide() {
         <li>Use <b>Reiniciar</b> antes de <b>Deslogar</b>: deslogar obriga a parear de novo.</li>
         <li>Não deixe o mesmo número conectado em várias ferramentas ao mesmo tempo.</li>
       </ul>`],
+    ['Glossário', `<table>
+        <tr><td><b>Conexão</b></td><td>Um número de WhatsApp ligado ao Ballys. Na API se chama <i>instance</i>.</td></tr>
+        <tr><td><b>Aparelho conectado</b></td><td>Como o WhatsApp enxerga o Ballys: igual ao WhatsApp Web. O celular continua funcionando normalmente.</td></tr>
+        <tr><td><b>QR code / pareamento</b></td><td>O jeito de autorizar o Ballys pelo celular. Só é preciso uma vez; depois a sessão fica salva no banco.</td></tr>
+        <tr><td><b>Sessão</b></td><td>As chaves que mantêm o número logado. Ficam no Postgres, por isso reiniciar o servidor não pede QR de novo.</td></tr>
+        <tr><td><b>Webhook</b></td><td>Um endereço que recebe, na hora, cada mensagem e mudança de status.</td></tr>
+        <tr><td><b>API key</b></td><td>A senha do painel e da API. Quem tem a chave controla todos os números: guarde bem.</td></tr>
+        <tr><td><b>JID</b></td><td>O "endereço" de um contato no WhatsApp, como <code>5511999990000@s.whatsapp.net</code>. Grupos terminam em <code>@g.us</code>.</td></tr>
+        <tr><td><b>PTT</b></td><td>"Push to talk": o áudio que chega como gravado na hora, com a onda sonora.</td></tr>
+      </table>`],
     ['Instalar no celular', `
       <ul>
         <li><b>Android (Chrome):</b> menu ⋮ › <b>Instalar app</b> (ou o botão "Instalar app" no topo).</li>
@@ -564,7 +630,7 @@ function renderGuide() {
       </ul>
       <p class="hint">O app abre em tela cheia, como um aplicativo. A API key fica salva só no aparelho.</p>`]
   ]
-  $('#guide').innerHTML = sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')
+  $('#guide').innerHTML = `<div class="bia-say">${bia('oi', 36)}<p>Oi! Eu sou a <b>Bia</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos abaixo; o resto você consulta quando precisar.</p></div>` + sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')
 }
 
 // proteção contra banimento: valores vêm das variáveis de ambiente (docs/anti-banimento.md)
@@ -603,8 +669,8 @@ function renderSettings() {
         <label class="swatch" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer" title="Outra cor"><input type="color" id="accent-custom" value="${esc(prefs.accent)}" style="opacity:0;width:0;height:0;padding:0;border:0"></label></div></div>
     <div class="set"><div class="set-head"><b>Densidade</b>${seg('density', [['comfortable', 'Confortável'], ['compact', 'Compacta']])}</div>
       ${hint('Compacta cabe mais conexões na tela.')}</div>
-    <div class="set"><div class="set-head"><b>Mostrar explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
-      ${hint('Estes textos cinza que explicam para que serve cada coisa. Desligue quando já conhecer o painel.')}</div>
+    <div class="set"><div class="set-head"><b>Mostrar a Bia e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
+      ${hint('Os avisos da Bia e os textos cinza que explicam cada coisa. Desligue quando já conhecer o painel.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
       ${hint('De quanto em quanto tempo o status das conexões é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
     <div class="set"><label><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
