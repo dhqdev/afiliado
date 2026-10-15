@@ -19,7 +19,7 @@ O [Baileys](https://github.com/WhiskeySockets/Baileys) é uma biblioteca Node.js
 - **Reenvios precisam do histórico.** Quando o destinatário não consegue descriptografar, ele pede reenvio e o Baileys chama `getMessage(key)`. Por isso o Ballys grava as mensagens no Postgres (`STORE_MESSAGES=true`).
 - **Versão 7 (a atual):** pacote `baileys` (ESM), suporte a LIDs (identificadores que o WhatsApp está usando no lugar do número em grupos e alguns chats). Fixamos a versão exata no `package.json` porque o Baileys muda de comportamento entre RCs.
 
-> O Baileys não é oficial. O WhatsApp pode banir números que fazem spam ou automações agressivas. Use números próprios, evite disparo em massa para quem não conhece você.
+> O Baileys não é oficial. O WhatsApp pode banir números que fazem spam ou automações agressivas. Use números próprios, evite disparo em massa para quem não conhece você. O que o Ballys faz para reduzir esse risco está em [anti-banimento.md](anti-banimento.md).
 
 ## Por que não "copiar o repositório deles"
 

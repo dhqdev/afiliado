@@ -31,15 +31,12 @@ export function apiRouter(manager) {
     return inst
   }
 
-  /** Resolve o número para o JID real (inclusive o 9º dígito de celulares BR) e confere se tem WhatsApp. */
-  const resolveRecipient = async (sock, to) => {
-    const jid = toJid(to)
-    if (!jid) throw httpError(400, 'informe o destinatário em "number"')
-    if (!jid.endsWith('@s.whatsapp.net')) return jid
-    const [result] = (await sock.onWhatsApp(jid.split('@')[0])) || []
-    if (!result?.exists) throw httpError(404, `o número ${to} não tem WhatsApp`)
-    return result.jid
-  }
+  /** Opções de envio aceitas em qualquer rota de mensagem (veja Instance.send). */
+  const sendOpts = body => ({
+    presence: typeof body.presence === 'boolean' ? body.presence : undefined,
+    delayMs: body.delay,
+    typingMs: body.typingMs
+  })
 
   // configuração global (sem segredos), para o painel explicar o que está ativo
   r.get('/info', (req, res) => {
@@ -122,18 +119,18 @@ export function apiRouter(manager) {
 
   r.post('/instances/:name/messages/text', async (req, res) => {
     const inst = load(req)
-    const sock = inst.requireOpen()
+    inst.requireOpen()
     const { number, text } = req.body || {}
     if (!text) throw httpError(400, 'informe "text"')
-    const jid = await resolveRecipient(sock, number)
-    const sent = await sock.sendMessage(jid, { text })
+    const jid = await inst.resolveRecipient(number)
+    const sent = await inst.send(jid, { text }, sendOpts(req.body))
     res.status(201).json({ id: sent?.key?.id, to: jid })
   })
 
   r.post('/instances/:name/messages/media', async (req, res) => {
     const inst = load(req)
-    const sock = inst.requireOpen()
-    const { number, mediatype = 'image', url, base64, caption, fileName, mimetype, ptt } = req.body || {}
+    inst.requireOpen()
+    const { number, mediatype = 'image', url, base64, caption, fileName, mimetype, ptt, seconds } = req.body || {}
     if (!['image', 'video', 'audio', 'document'].includes(mediatype)) throw httpError(400, 'mediatype deve ser image, video, audio ou document')
     if (!url && !base64) throw httpError(400, 'informe "url" ou "base64"')
     const media = url ? { url } : Buffer.from(base64, 'base64')
@@ -145,11 +142,14 @@ export function apiRouter(manager) {
       content.mimetype = mimetype || 'application/octet-stream'
     }
     if (mediatype === 'audio') {
-      content.mimetype = mimetype || 'audio/mp4'
-      content.ptt = !!ptt
+      // áudio de voz (ptt) só toca como "gravado na hora" se for OGG/Opus; por padrão, OGG vira ptt
+      const isOgg = /ogg|opus/i.test(mimetype || '') || /\.(ogg|opus)(\?|$)/i.test(url || '')
+      content.ptt = ptt === undefined ? isOgg : !!ptt
+      content.mimetype = mimetype || (content.ptt || isOgg ? 'audio/ogg; codecs=opus' : 'audio/mp4')
+      if (Number(seconds) > 0) content.seconds = Math.round(Number(seconds))
     }
-    const jid = await resolveRecipient(sock, number)
-    const sent = await sock.sendMessage(jid, content)
+    const jid = await inst.resolveRecipient(number)
+    const sent = await inst.send(jid, content, sendOpts(req.body))
     res.status(201).json({ id: sent?.key?.id, to: jid })
   })
 
@@ -171,10 +171,37 @@ export function apiRouter(manager) {
     res.json(rows)
   })
 
+  r.post('/instances/:name/chats/read', async (req, res) => {
+    const inst = load(req)
+    inst.requireOpen()
+    const jid = await inst.resolveRecipient(req.body?.number)
+    res.json({ to: jid, read: await inst.markChatRead(jid) })
+  })
+
+  r.post('/instances/:name/presence', async (req, res) => {
+    const inst = load(req)
+    const sock = inst.requireOpen()
+    const { number, presence } = req.body || {}
+    const allowed = ['available', 'unavailable', 'composing', 'recording', 'paused']
+    if (!allowed.includes(presence)) throw httpError(400, `presence deve ser ${allowed.join(', ')}`)
+    if (presence === 'available' || presence === 'unavailable') {
+      await sock.sendPresenceUpdate(presence)
+      inst.online = presence === 'available'
+      if (inst.online) inst.scheduleOffline(sock)
+      return res.json({ presence })
+    }
+    const jid = await inst.resolveRecipient(number)
+    await sock.sendPresenceUpdate(presence, jid)
+    res.json({ presence, to: jid })
+  })
+
   r.post('/instances/:name/check-numbers', async (req, res) => {
     const sock = load(req).requireOpen()
     const numbers = req.body?.numbers
     if (!Array.isArray(numbers) || !numbers.length) throw httpError(400, 'informe "numbers" (lista)')
+    // checagem em massa é um sinal forte de lista comprada/disparo; limite por chamada
+    const max = config.rateLimit.checkNumbersMax
+    if (max && numbers.length > max) throw httpError(400, `no máximo ${max} números por chamada`)
     const results = await sock.onWhatsApp(...numbers.map(n => String(n).replace(/\D/g, '')))
     res.json(results || [])
   })

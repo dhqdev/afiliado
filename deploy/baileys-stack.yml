@@ -25,11 +25,22 @@ services:
       - POSTGRES_PASSWORD=TROQUE_SENHA_DO_BANCO
       - POSTGRES_DB=baileys
       # --- WhatsApp ---
-      # nome que aparece em "Aparelhos conectados" no celular
-      - BROWSER_NAME=Ballys
+      # nome que aparece em "Aparelhos conectados" no celular (um navegador comum chama menos atenção)
+      - BROWSER_NAME=Chrome
       # grava mensagens no banco (precisa ficar true para reenvios funcionarem bem)
       - STORE_MESSAGES=true
       - SYNC_FULL_HISTORY=false
+      # --- Proteção contra banimento (veja docs/anti-banimento.md) ---
+      # digitando/gravando, tempo de reação e leitura antes de responder
+      - HUMANIZE=true
+      - READ_BEFORE_REPLY=true
+      - AUTO_READ=false
+      # ritmo máximo por conexão
+      - SEND_MIN_INTERVAL_MS=2000
+      - SEND_PER_MINUTE=20
+      - SEND_PER_HOUR=300
+      # primeiras mensagens por dia para quem nunca falou com o número (0 = sem limite)
+      - NEW_CONTACTS_PER_DAY=30
       # --- Webhook global (opcional): recebe eventos de todas as conexões. Ex.: um fluxo do n8n ---
       # pela rede interna: http://n8n-interno:5678/webhook/<id>
       - WEBHOOK_URL=

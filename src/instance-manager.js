@@ -11,13 +11,18 @@ import QRCode from 'qrcode'
 import { clearAuthState, usePostgresAuthState } from './auth-state.js'
 import { config } from './config.js'
 import { query } from './db.js'
+import { DailyCounter, RateLimiter, SerialQueue, rand, typingDuration } from './humanizer.js'
 import { baileysLogger, logger } from './logger.js'
-import { fromPlain, messageText, messageType, toDate, toPlain } from './utils.js'
+import { fromPlain, messageText, messageType, sleep, toDate, toJid, toPlain } from './utils.js'
 import { dispatchWebhook } from './webhook.js'
 
 // guarda contadores de retry fora do socket, para não entrar em loop de reenvio entre reconexões
 const msgRetryCounterCache = new NodeCache()
 const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+// resultado do onWhatsApp por número: evita consultar o WhatsApp a cada envio (consulta repetida é sinal de robô)
+const recipientCache = new NodeCache({ stdTTL: 24 * 3600, useClones: false })
+
+const httpError = (status, message) => Object.assign(new Error(message), { status })
 
 let waVersion = null
 let waVersionAt = 0
@@ -39,7 +44,7 @@ async function getWaVersion() {
  * close -> connecting -> qr (aguardando leitura) -> open
  * e, se o celular desconectar o aparelho, logged_out (credenciais apagadas).
  */
-class Instance {
+export class Instance {
   constructor(manager, row) {
     this.manager = manager
     this.name = row.name
@@ -57,6 +62,16 @@ class Instance {
     this.reconnectTimer = null
     this.lastError = null
     this.opening = null
+    // envio: uma mensagem por vez, no ritmo do limitador
+    this.sendQueue = new SerialQueue(config.rateLimit.maxQueue)
+    this.limiter = new RateLimiter(config.rateLimit)
+    this.newContacts = new DailyCounter()
+    this.knownChats = new Set()
+    // chaves das mensagens recebidas ainda não lidas, por conversa (para marcar como lidas ao responder)
+    this.unread = new Map()
+    this.subscribed = new Set()
+    this.offlineTimer = null
+    this.online = false
   }
 
   toJSON() {
@@ -112,6 +127,8 @@ class Instance {
     this.pairingCode = null
     this.qrAttempts = 0
     this.lastError = null
+    this.subscribed.clear()
+    this.online = false
     await this.setStatus('connecting')
 
     const { state, saveCreds } = await usePostgresAuthState(this.name)
@@ -212,7 +229,9 @@ class Instance {
         return
       }
 
-      const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(30_000, 2000 * 2 ** this.reconnectAttempts)
+      // espera crescente com variação, para não reconectar sempre no mesmo compasso
+      const delay =
+        code === DisconnectReason.restartRequired ? 0 : Math.min(60_000, 2000 * 2 ** this.reconnectAttempts) + rand(0, 3000)
       this.reconnectAttempts++
       await this.setStatus('connecting', { reason })
       this.reconnectTimer = setTimeout(() => {
@@ -225,6 +244,7 @@ class Instance {
     for (const msg of messages) {
       if (!msg.message || !msg.key?.remoteJid) continue
       if (config.storeMessages) await this.storeMessage(msg)
+      if (type === 'notify') this.trackIncoming(msg)
       if (type === 'notify' || type === 'append') {
         dispatchWebhook(this, 'messages.upsert', { type, text: messageText(msg), messageType: messageType(msg), message: toPlain(msg) })
       }
@@ -274,9 +294,157 @@ class Instance {
     return proto.Message.fromObject(fromPlain(rows[0].payload.message))
   }
 
+  // --- comportamento humano ---
+
+  /** Guarda a mensagem recebida como não lida e, com AUTO_READ, marca como lida depois de um tempo. */
+  trackIncoming(msg) {
+    const jid = msg.key.remoteJid
+    if (msg.key.fromMe || jid === 'status@broadcast') return
+    const alt = msg.key.remoteJidAlt ? jidNormalizedUser(msg.key.remoteJidAlt) : null
+    for (const chat of [jid, alt]) if (chat) this.knownChats.add(chat)
+    const list = this.unread.get(jid) || []
+    list.push(msg.key)
+    // o WhatsApp Web marca como lido em lote; guardar só as últimas basta
+    this.unread.set(jid, list.slice(-50))
+    if (alt) this.unread.set(alt, this.unread.get(jid))
+    const h = config.humanize
+    if (h.autoRead) {
+      setTimeout(() => this.markChatRead(jid).catch(() => {}), rand(h.autoReadMinMs, h.autoReadMaxMs))
+    }
+  }
+
+  /** Marca como lidas (tiques azuis) as mensagens recebidas da conversa. */
+  async markChatRead(jid) {
+    const keys = this.unread.get(jid)
+    if (!keys?.length || !this.sock) return 0
+    await this.sock.readMessages(keys)
+    for (const [chat, list] of this.unread) if (list === keys) this.unread.delete(chat)
+    return keys.length
+  }
+
+  /** Fica online (como quem abriu o WhatsApp) e agenda voltar para offline quando parar. */
+  async goOnline(sock) {
+    clearTimeout(this.offlineTimer)
+    if (!this.online) {
+      await sock.sendPresenceUpdate('available')
+      this.online = true
+    }
+  }
+
+  scheduleOffline(sock) {
+    clearTimeout(this.offlineTimer)
+    const ms = config.humanize.offlineAfterMs
+    this.offlineTimer = setTimeout(() => {
+      if (this.sock !== sock || !this.online) return
+      this.online = false
+      sock.sendPresenceUpdate('unavailable').catch(() => {})
+    }, rand(ms * 0.7, ms * 1.3))
+  }
+
+  /** Número -> JID real (corrige o 9º dígito BR) e confere se tem WhatsApp, com cache. */
+  async resolveRecipient(number) {
+    const sock = this.requireOpen()
+    const jid = toJid(number)
+    if (!jid) throw httpError(400, 'informe o destinatário em "number"')
+    if (!jid.endsWith('@s.whatsapp.net')) return jid
+    const user = jid.split('@')[0]
+    let result = recipientCache.get(user)
+    if (!result) {
+      ;[result] = (await sock.onWhatsApp(user)) || []
+      result = { exists: !!result?.exists, jid: result?.jid || null }
+      recipientCache.set(user, result, result.exists ? 24 * 3600 : 3600)
+    }
+    if (!result.exists) throw httpError(404, `o número ${number} não tem WhatsApp`)
+    return result.jid
+  }
+
+  /** Já houve conversa com esse contato (mensagem recebida ou enviada)? */
+  async isKnownChat(jid) {
+    if (this.knownChats.has(jid) || !jid.endsWith('@s.whatsapp.net')) return true
+    if (!config.storeMessages) return true
+    const { rows } = await query(
+      `SELECT 1 FROM messages WHERE instance_name = $1 AND (remote_jid = $2 OR payload->'key'->>'remoteJidAlt' = $2) LIMIT 1`,
+      [this.name, jid]
+    )
+    if (rows.length) this.knownChats.add(jid)
+    return rows.length > 0
+  }
+
+  /**
+   * Envia como uma pessoa faria: espera a vez na fila e no limite de ritmo, abre a conversa,
+   * lê o que chegou, fica online, mostra "digitando..." ou "gravando áudio..." e só então envia.
+   * opts: presence (false pula digitando/leitura), delayMs (espera extra), typingMs (duração exata).
+   */
+  async send(jid, content, opts = {}) {
+    this.requireOpen()
+    const limit = config.rateLimit.newContactsPerDay
+    const cold = limit > 0 && !(await this.isKnownChat(jid))
+    if (cold && this.newContacts.today() >= limit) {
+      throw httpError(
+        429,
+        `limite de ${limit} contatos novos por dia atingido nesta conexão; mensagens para quem nunca falou com o número são o principal motivo de banimento`
+      )
+    }
+
+    return this.sendQueue.run(async () => {
+      // confere de novo: outros envios podem ter usado a cota enquanto este esperava na fila
+      if (cold && this.newContacts.today() >= limit) throw httpError(429, `limite de ${limit} contatos novos por dia atingido nesta conexão`)
+      await this.limiter.acquire()
+      const sock = this.requireOpen()
+      const h = config.humanize
+      const humanize = opts.presence ?? h.enabled
+      if (humanize) {
+        try {
+          if (!this.subscribed.has(jid) && !jid.endsWith('@g.us')) {
+            await sock.presenceSubscribe(jid)
+            this.subscribed.add(jid)
+          }
+          await this.goOnline(sock)
+          await sleep(rand(h.reactionMinMs, h.reactionMaxMs) + (Number(opts.delayMs) || 0))
+          if (h.readBeforeReply) await this.markChatRead(jid)
+          await this.simulateTyping(sock, jid, content, opts)
+        } catch (err) {
+          // presença é enfeite: se falhar, a mensagem ainda sai
+          logger.debug({ err: err.message, instance: this.name }, 'falha ao simular presença')
+        }
+      } else if (opts.delayMs) {
+        await sleep(Number(opts.delayMs))
+      }
+      const sent = await this.requireOpen().sendMessage(jid, content)
+      if (cold) this.newContacts.add()
+      this.knownChats.add(jid)
+      if (humanize) this.scheduleOffline(sock)
+      return sent
+    })
+  }
+
+  async simulateTyping(sock, jid, content, opts) {
+    const h = config.humanize
+    let state = 'composing'
+    let ms
+    if (content.audio && content.ptt) {
+      state = 'recording'
+      ms = content.seconds ? content.seconds * 1000 * (0.9 + Math.random() * 0.2) : rand(h.recordingMinMs, h.recordingMaxMs)
+    } else {
+      const text = content.text ?? content.caption ?? ''
+      // mídia sem legenda: só o tempo de escolher o arquivo
+      ms = text ? typingDuration(text, h) : rand(1000, 2500)
+    }
+    if (opts.typingMs !== undefined) ms = Number(opts.typingMs) || 0
+    if (ms <= 0) return
+    // o "digitando..." some sozinho depois de uns segundos no aparelho do outro lado; renova a cada 10s
+    const end = Date.now() + Math.min(ms, 60_000)
+    while (Date.now() < end) {
+      await sock.sendPresenceUpdate(state, jid)
+      await sleep(Math.min(10_000, end - Date.now()))
+    }
+    await sock.sendPresenceUpdate('paused', jid)
+  }
+
   /** Fecha o socket sem deslogar (as credenciais continuam salvas). */
   async stop() {
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.offlineTimer)
     const sock = this.sock
     this.sock = null
     this.qr = null
@@ -288,6 +456,7 @@ class Instance {
   /** Desconecta o aparelho do WhatsApp e apaga as credenciais. */
   async logout() {
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.offlineTimer)
     const sock = this.sock
     this.sock = null
     this.qr = null
@@ -385,6 +554,7 @@ export class InstanceManager {
   async shutdown() {
     for (const inst of this.instances.values()) {
       clearTimeout(inst.reconnectTimer)
+      clearTimeout(inst.offlineTimer)
       const sock = inst.sock
       inst.sock = null
       if (sock) sock.end(undefined)
