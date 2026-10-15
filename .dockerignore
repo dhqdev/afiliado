@@ -1,0 +1,9 @@
+node_modules
+.git
+.github
+deploy
+docs
+test
+*.md
+.env
+docker-compose.yml

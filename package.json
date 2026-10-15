@@ -1,0 +1,25 @@
+{
+  "name": "ballys",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Servidor de conexões WhatsApp baseado no Baileys, com API REST, painel web e Postgres",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "check": "for f in src/*.js src/routes/*.js public/app.js; do node --check $f || exit 1; done && node -e \"import('./src/instance-manager.js').then(() => process.exit(0))\"",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@cacheable/node-cache": "^3.1.1",
+    "baileys": "7.0.0-rc14",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  }
+}

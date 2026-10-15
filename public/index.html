@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ballys · Conexões WhatsApp</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%23128c7e%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> Ballys <small>conexões WhatsApp</small></div>
+    <div class="top-actions">
+      <button id="btn-refresh" class="ghost" hidden>Atualizar</button>
+      <button id="btn-logout-panel" class="ghost" hidden>Sair</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- login -->
+    <section id="login" class="card narrow" hidden>
+      <h1>Entrar no painel</h1>
+      <p class="muted">Use a <code>API_KEY</code> definida na stack.</p>
+      <form id="login-form">
+        <input id="login-key" type="password" placeholder="API key" autocomplete="current-password" required>
+        <button type="submit">Entrar</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </section>
+
+    <!-- painel -->
+    <section id="panel" hidden>
+      <div class="card">
+        <h2>Nova conexão</h2>
+        <form id="create-form" class="grid">
+          <label>Nome<input name="name" placeholder="ex: vendas" pattern="[A-Za-z0-9_-]{1,64}" required></label>
+          <label>Webhook (opcional)<input name="webhookUrl" type="url" placeholder="https://auto.tekvosoft.com/webhook/..."></label>
+          <label>Celular p/ código de pareamento (opcional)<input name="pairingPhone" placeholder="5511999990000"></label>
+          <div class="form-actions"><button type="submit">Criar e conectar</button></div>
+        </form>
+      </div>
+
+      <div class="list-header">
+        <h2>Conexões</h2>
+        <span id="summary" class="muted"></span>
+      </div>
+      <div id="instances" class="instances"></div>
+      <p id="empty" class="muted center" hidden>Nenhuma conexão ainda. Crie a primeira acima.</p>
+    </section>
+  </main>
+
+  <!-- modal genérico -->
+  <dialog id="modal">
+    <div class="modal-head"><h3 id="modal-title"></h3><button class="ghost" id="modal-close" aria-label="Fechar">✕</button></div>
+    <div id="modal-body"></div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
