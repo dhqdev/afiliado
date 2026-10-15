@@ -1,0 +1,38 @@
+# Atualizações automáticas de dependências, agrupadas para não encher de PRs.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 5
+    groups:
+      producao:
+        dependency-type: production
+        update-types: [minor, patch]
+      desenvolvimento:
+        dependency-type: development
+    ignore:
+      # o Baileys está fixado de propósito: cada versão muda o comportamento com o WhatsApp,
+      # então atualize à mão e teste com um número de teste antes
+      - dependency-name: baileys
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      # fica no Node 22 LTS; troca de major é feita à mão
+      - dependency-name: node
+        update-types: [version-update:semver-major]

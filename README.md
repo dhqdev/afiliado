@@ -23,7 +23,17 @@ Crie um registro **A** `baileys.tekvosoft.com` apontando para o IP público da V
 
 ### 2. Imagem no GHCR
 
-A imagem é publicada em `ghcr.io/dhqdev/ballys:latest` toda vez que algo entra na branch `main` (workflow `.github/workflows/docker-publish.yml`). Acompanhe em **Actions** no GitHub; o build leva alguns minutos porque gera amd64 e arm64.
+A imagem é publicada em `ghcr.io/dhqdev/ballys:latest` toda vez que algo entra na branch `main` (workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Acompanhe em **Actions** no GitHub; o build leva alguns minutos porque gera amd64 e arm64.
+
+O que o CI faz:
+
+| Quando | O que roda |
+|---|---|
+| Pull request | lint (ESLint), checagem de sintaxe, auditoria de dependências, testes no Node 20/22/24, validação do Dockerfile e das stacks, e um smoke test que sobe a imagem com Postgres e testa `/health`, painel e API |
+| Push na `main` | tudo acima e, se passar, publica `latest` e `sha-<commit>` |
+| Tag `v1.2.3` | tudo acima e publica `1.2.3` e `1.2` (bom para fixar versão na stack) |
+
+A imagem só é publicada se tudo passar, então um `latest` quebrado não chega na VM.
 
 O GHCR cria o pacote como **privado**. Escolha uma das opções:
 
@@ -86,6 +96,8 @@ docker service update --image ghcr.io/dhqdev/ballys:latest --with-registry-auth 
 ```
 
 No Portainer: abra o serviço `baileys_baileys` › **Update the service** com "Re-pull image" marcado. As conexões voltam sozinhas depois do restart.
+
+**Atualização automática (opcional):** no Portainer, abra o serviço `baileys_baileys`, ative **Service webhook** e copie a URL. No GitHub, em **Settings › Secrets and variables › Actions**, crie o secret `PORTAINER_WEBHOOK_URL` com essa URL. A partir daí, cada imagem nova publicada na `main` atualiza o serviço sozinha. Sem o secret, nada muda.
 
 ### Backup
 
@@ -170,4 +182,4 @@ docker compose up --build
 # http://localhost:3000
 ```
 
-Sem Docker: `npm ci`, suba um Postgres e rode `API_KEY=... POSTGRES_HOST=localhost npm start`. Testes: `npm run check && npm test`.
+Sem Docker: `npm ci`, suba um Postgres e rode `API_KEY=... POSTGRES_HOST=localhost npm start`. Testes: `npm run lint && npm run check && npm test`.
