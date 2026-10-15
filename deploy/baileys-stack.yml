@@ -29,6 +29,8 @@ services:
       - BROWSER_NAME=Chrome
       # grava mensagens no banco (precisa ficar true para reenvios funcionarem bem)
       - STORE_MESSAGES=true
+      # apaga mensagens com mais de N dias (0 = guarda para sempre)
+      - MESSAGES_RETENTION_DAYS=90
       - SYNC_FULL_HISTORY=false
       # --- Proteção contra banimento (veja docs/anti-banimento.md) ---
       # digitando/gravando, tempo de reação e leitura antes de responder
@@ -44,6 +46,7 @@ services:
       # --- Webhook global (opcional): recebe eventos de todas as conexões. Ex.: um fluxo do n8n ---
       # pela rede interna: http://n8n-interno:5678/webhook/<id>
       - WEBHOOK_URL=
+      # recomendado: openssl rand -hex 24 (vai em x-webhook-token e assina o corpo em x-ballys-signature)
       - WEBHOOK_TOKEN=
       - WEBHOOK_EVENTS=connection.update,qrcode.updated,messages.upsert,messages.update
       # --- Geral ---

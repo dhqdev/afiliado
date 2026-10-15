@@ -1,187 +1,201 @@
-# Ballys
+<p align="center">
+  <img src="public/icons/icon.svg" width="96" alt="Bia, a personagem do Ballys">
+</p>
 
-Servidor de conexões WhatsApp baseado no [Baileys](https://github.com/WhiskeySockets/Baileys), com:
+<h1 align="center">Ballys</h1>
 
-- **painel web** minimalista e instalável no celular (PWA) para criar conexões, ler o QR code (ou usar código de pareamento), ver status, pausar, reiniciar, deslogar e excluir, com um **Guia** que explica cada recurso e **Ajustes** de aparência (tema, cor, densidade, dicas);
-- **API REST** para enviar mensagens e gerenciar conexões (para usar no n8n, por exemplo);
-- **webhooks** com as mensagens recebidas e mudanças de status;
-- **Postgres próprio** guardando sessões (o "login" do WhatsApp), conexões e mensagens. Reiniciou o container? As conexões voltam sozinhas, sem ler QR de novo;
-- **imagem Docker multi-arch** (amd64 e arm64) publicada no GHCR pelo GitHub Actions;
-- **stack para Docker Swarm + Traefik** no mesmo padrão da stack do n8n.
+<p align="center">
+  <b>Seu WhatsApp conectado ao n8n, ao seu CRM e à sua IA, no seu servidor.</b><br>
+  Painel simples, API REST, webhooks e proteção contra banimento, em cima do <a href="https://github.com/WhiskeySockets/Baileys">Baileys</a>.
+</p>
 
-> Como o Baileys funciona e as decisões deste projeto: [docs/como-funciona.md](docs/como-funciona.md).
->
-> Guias por assunto (conexão, sessão/banco, envio, webhooks, anti-ban, diagnóstico, deploy/CI, painel) ficam em [`.claude/skills/`](.claude/skills); comece pelo [mapa](.claude/skills/ballys-mapa/SKILL.md).
+<p align="center">
+  <a href="#começar-em-5-minutos">Começar</a> ·
+  <a href="docs/integracoes.md">Integrações</a> ·
+  <a href="#api">API</a> ·
+  <a href="#deploy-em-produção-swarm--traefik">Deploy</a> ·
+  <a href="docs/pontos-criticos.md">Pontos críticos</a>
+</p>
 
 ---
 
-## Deploy na VM Oracle (Swarm + Traefik)
+> **Oi, eu sou a Bia.** Fico no painel do Ballys de olho nos seus números: aviso quando um cai, explico cada botão e mostro o que precisa de atenção. Aqui no README eu te levo do zero até o primeiro bot respondendo no WhatsApp.
 
-Pré-requisitos (você já tem por causa do n8n): Docker Swarm iniciado, Traefik rodando na rede `network_public` com o certresolver `letsencryptresolver`.
+## O que é
 
-### 1. DNS
+O Ballys transforma um número de WhatsApp em algo que seus sistemas conseguem usar. Você lê um QR code uma vez e, a partir daí:
 
-Crie um registro **A** `baileys.tekvosoft.com` apontando para o IP público da VM (o mesmo de `auto.tekvosoft.com`). Se usar Cloudflare, deixe em "DNS only" (nuvem cinza) até o certificado sair.
+- **recebe** cada mensagem no seu webhook (n8n, Make, Zapier, seu código), já com quem mandou, o texto e o link da mídia;
+- **envia** texto, foto, vídeo, documento e áudio de voz por uma API REST simples;
+- **acompanha** tudo num painel minimalista que também instala no celular (PWA).
 
-### 2. Imagem no GHCR
+Ele roda no seu servidor, com o seu Postgres. As sessões ficam salvas: reiniciou o container, os números voltam sozinhos, sem ler QR de novo.
 
-A imagem é publicada em `ghcr.io/dhqdev/ballys:latest` toda vez que algo entra na branch `main` (workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Acompanhe em **Actions** no GitHub; o build leva alguns minutos porque gera amd64 e arm64.
+| | |
+| --- | --- |
+| **Várias conexões** | um número por conexão, quantas quiser, cada uma com o próprio webhook |
+| **Comportamento humano** | lê antes de responder, mostra "digitando..." e respeita um ritmo de envio, para o número não ser marcado como robô ([como](docs/anti-banimento.md)) |
+| **Pronto para automação** | webhook com `replyTo`, `phone`, `text` e `mediaUrl`, sem precisar entender o formato do WhatsApp |
+| **Fluxos prontos** | 5 fluxos do n8n para importar: auto-resposta, atendente com IA, envio por formulário, alerta de queda e Typebot |
+| **Seguro por padrão** | chave obrigatória, webhook com token e assinatura HMAC, credenciais só no seu banco |
+| **Fácil de manter** | imagem Docker amd64/arm64 publicada pelo CI, stack Swarm + Traefik pronta |
 
-O que o CI faz:
+## Começar em 5 minutos
 
-| Quando | O que roda |
-|---|---|
-| Pull request | lint (ESLint), checagem de sintaxe, auditoria de dependências, testes no Node 20/22/24, validação do Dockerfile e das stacks, e um smoke test que sobe a imagem com Postgres e testa `/health`, painel e API |
-| Push na `main` | tudo acima e, se passar, publica `latest` e `sha-<commit>` |
-| Tag `v1.2.3` | tudo acima e publica `1.2.3` e `1.2` (bom para fixar versão na stack) |
-
-A imagem só é publicada se tudo passar, então um `latest` quebrado não chega na VM.
-
-O GHCR cria o pacote como **privado**. Escolha uma das opções:
-
-- **Mais simples:** deixe público. No GitHub: seu perfil › **Packages** › `ballys` › **Package settings** › **Change visibility** › Public.
-- **Manter privado:** crie um token em GitHub › Settings › Developer settings › Personal access tokens (classic) com o escopo `read:packages` e, na VM:
-  ```bash
-  echo SEU_TOKEN | docker login ghcr.io -u dhqdev --password-stdin
-  ```
-  No Portainer: **Registries › Add registry › Custom**, URL `ghcr.io`, usuário `dhqdev`, senha = o token.
-
-### 3. Gere as senhas
-
-Na VM (ou em qualquer terminal):
+No seu computador, com Docker:
 
 ```bash
-openssl rand -hex 32   # API_KEY (senha do painel e da API)
-openssl rand -hex 24   # POSTGRES_PASSWORD
+git clone https://github.com/dhqdev/ballys && cd ballys
+cp .env.example .env        # troque API_KEY por: openssl rand -hex 32
+docker compose up --build
 ```
 
-Guarde as duas num gerenciador de senhas.
+1. Abra **http://localhost:3000** e entre com a `API_KEY`.
+2. **Nova conexão** › dê um nome (ex.: `vendas`) › **Criar e conectar**.
+3. No celular: WhatsApp › **Aparelhos conectados** › **Conectar um aparelho** › leia o QR. Prefere código? Informe o número e digite o código de 8 letras.
+4. O card fica **Conectado**. Use **Enviar teste** para conferir.
 
-### 4. Suba a stack
-
-Copie [`deploy/baileys-stack.yml`](deploy/baileys-stack.yml) e troque:
-
-- `API_KEY=TROQUE_POR_UMA_CHAVE_LONGA` pela primeira chave;
-- `TROQUE_SENHA_DO_BANCO` pela segunda, **nos dois lugares** (serviço `baileys` e serviço `postgres`).
-
-**Pelo Portainer:** Stacks › Add stack › nome `baileys` › cole o arquivo › Deploy the stack.
-
-**Pelo terminal:**
+Pela API, o mesmo envio:
 
 ```bash
-docker stack deploy -c baileys-stack.yml --with-registry-auth baileys
+curl -X POST http://localhost:3000/api/instances/vendas/messages/text \
+  -H "apikey: $API_KEY" -H "content-type: application/json" \
+  -d '{"number":"5511999990000","text":"Olá do Ballys"}'
 ```
 
-Confira:
+## Integrações
 
-```bash
-docker stack ps baileys                 # os dois serviços devem ficar "Running"
-docker service logs -f baileys_baileys  # deve aparecer "Ballys no ar"
+O guia completo está em **[docs/integracoes.md](docs/integracoes.md)**. Resumo:
+
+| Ferramenta | Como liga | Pronto para usar |
+| --- | --- | --- |
+| **n8n** | webhook do Ballys → fluxo → HTTP Request de volta | [5 fluxos para importar](integrations/n8n) |
+| **IA** (OpenAI, Claude, Gemini) | n8n AI Agent com memória por cliente | [`02-atendente-ia.json`](integrations/n8n/02-atendente-ia.json) |
+| **Typebot** | ponte pelo n8n com a API do Typebot | [`05-typebot.json`](integrations/n8n/05-typebot.json) |
+| **Chatwoot** | caixa de entrada API + dois fluxos no n8n | [roteiro](docs/integracoes.md#chatwoot) |
+| **Make / Zapier** | Custom webhook + HTTP request | [roteiro](docs/integracoes.md#make-e-zapier) |
+| **CRMs, lojas, cobranças** | o sistema chama o n8n (ou a API) e o Ballys envia | [exemplos](docs/integracoes.md#crms-lojas-e-sistemas-próprios) |
+
+O primeiro bot em 4 passos:
+
+1. No n8n, crie uma credencial **Header Auth** com nome `apikey` e valor = sua `API_KEY`.
+2. Importe [`integrations/n8n/01-auto-resposta.json`](integrations/n8n/01-auto-resposta.json) e escolha a credencial nos nós.
+3. Ative o fluxo e copie a *Production URL* do webhook.
+4. No painel: conexão › **Mais ações › Webhook** › cole a URL › **Testar**. Mande um "oi" de outro celular.
+
+## API
+
+Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Bearer <API_KEY>`). Dentro do Swarm, use `http://baileys-interno:3000`; de fora, a URL pública.
+
+**Mensagens**
+
+| Método | Rota | Corpo / parâmetros |
+| --- | --- | --- |
+| POST | `/api/instances/:name/messages/text` | `{ "number", "text" }` |
+| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64", "caption"?, "fileName"?, "mimetype"?, "ptt"?, "seconds"? }` |
+| GET | `/api/instances/:name/messages` | `?number=`, `?limit=` (até 500), `?full=true` |
+| GET | `/api/instances/:name/messages/:id/media` | baixa a mídia de uma mensagem; `?format=base64` devolve JSON |
+| POST | `/api/instances/:name/chats/read` | `{ "number" }`: marca a conversa como lida |
+| POST | `/api/instances/:name/presence` | `{ "presence": "available\|unavailable\|composing\|recording\|paused", "number"? }` |
+| POST | `/api/instances/:name/check-numbers` | `{ "numbers": [...] }`: quais têm WhatsApp (até 50) |
+
+`number` aceita máscara (`+55 (11) 99999-0000`), o `replyTo` do webhook ou um grupo (`...@g.us`); o Ballys confere no WhatsApp e corrige o 9º dígito. Os envios aceitam também `"presence": false` (sem "digitando..."), `"delay"` (ms extras) e `"typingMs"` (duração exata do "digitando...").
+
+Cada envio entra na fila da conexão e imita uma pessoa, então a resposta leva de 3 a 15 segundos. Códigos que importam: `409` conexão não conectada, `429` fila cheia ou limite de contatos novos do dia, `404` número sem WhatsApp.
+
+**Conexões**
+
+| Método | Rota | O que faz |
+| --- | --- | --- |
+| GET | `/health` | saúde (sem chave) |
+| GET | `/api/info` | configuração ativa, sem segredos |
+| GET / POST | `/api/instances` | lista / cria `{ "name", "webhookUrl"?, "webhookEvents"?, "pairingPhone"?, "connect"?: true }` |
+| GET / PATCH / DELETE | `/api/instances/:name` | status / altera `webhookUrl` e `webhookEvents` / apaga tudo |
+| GET | `/api/instances/:name/qr` | `{ status, qr, image, pairingCode }` |
+| POST | `/api/instances/:name/connect` | conecta (gera QR); aceita `{ "pairingPhone" }` |
+| POST | `/api/instances/:name/disconnect` \| `restart` \| `logout` | pausa sem deslogar / reconecta / remove o aparelho |
+| POST | `/api/instances/:name/webhook/test` | manda um evento `webhook.test`; aceita `{ "url" }` |
+
+### Webhooks
+
+Cada evento é um `POST` JSON com `event`, `instance`, `data` e `date_time`. Eventos: `messages.upsert` (mensagem nova), `messages.update` (entregue/lida), `connection.update` (status) e `qrcode.updated`. Uma mensagem chega assim:
+
+```json
+{
+  "event": "messages.upsert",
+  "instance": "vendas",
+  "data": {
+    "type": "notify", "replyTo": "5511999990000@s.whatsapp.net", "phone": "5511999990000",
+    "pushName": "Ana", "text": "Oi, vocês abrem sábado?", "fromMe": false, "isGroup": false,
+    "hasMedia": false, "mediaUrl": null, "message": { }
+  }
+}
 ```
 
-Se a API_KEY ainda estiver com o valor de exemplo, o container se recusa a subir e o log diz isso.
+Para responder, mande `replyTo` em `number`. Ignore `fromMe: true` para o bot não responder a si mesmo. Com `WEBHOOK_TOKEN`, cada entrega leva `x-webhook-token` e `x-ballys-signature` (HMAC-SHA256 do corpo). Todos os campos: [docs/integracoes.md](docs/integracoes.md#o-que-chega-no-webhook).
 
-### 5. Conecte o primeiro número
+## Deploy em produção (Swarm + Traefik)
 
-1. Abra `https://baileys.tekvosoft.com` e entre com a `API_KEY`.
-2. Em **Nova conexão**, dê um nome (ex.: `vendas`) e clique em **Criar e conectar**.
-3. No celular: WhatsApp › **Aparelhos conectados** › **Conectar um aparelho** › leia o QR.
-   - Prefere código? Preencha "Celular p/ código de pareamento" (ex.: `5511999990000`) e digite o código de 8 letras em "Conectar com número de telefone".
-4. O card muda para **Conectado** e mostra o número. Use **Enviar teste** para conferir.
+Pré-requisitos: Docker Swarm iniciado e Traefik na rede `network_public` com o certresolver `letsencryptresolver` (o mesmo setup do n8n).
 
-### Atualizar
+1. **DNS:** registro **A** `baileys.tekvosoft.com` apontando para o IP da VM. Na Cloudflare, deixe "DNS only" até o certificado sair.
+2. **Imagem:** o CI publica `ghcr.io/dhqdev/ballys:latest` a cada merge na `main`. O GHCR cria o pacote como privado: deixe público (perfil › Packages › `ballys` › Package settings › Change visibility) ou faça `docker login ghcr.io` com um token `read:packages`.
+3. **Senhas:**
+   ```bash
+   openssl rand -hex 32   # API_KEY
+   openssl rand -hex 24   # POSTGRES_PASSWORD
+   openssl rand -hex 24   # WEBHOOK_TOKEN
+   ```
+4. **Stack:** copie [`deploy/baileys-stack.yml`](deploy/baileys-stack.yml), troque os valores `TROQUE_` (a senha do banco nos dois serviços) e suba pelo Portainer (Stacks › Add stack) ou:
+   ```bash
+   docker stack deploy -c baileys-stack.yml --with-registry-auth baileys
+   docker service logs -f baileys_baileys   # deve aparecer "Ballys no ar"
+   ```
+   Se a `API_KEY` ainda for a de exemplo, o container se recusa a subir e o log explica.
+5. Abra `https://baileys.tekvosoft.com` e conecte o primeiro número.
 
-Depois de um merge na `main` (nova imagem `latest`):
+**Atualizar:** `docker service update --image ghcr.io/dhqdev/ballys:latest --with-registry-auth baileys_baileys` (ou, no Portainer, *Update the service* com *Re-pull image*). As conexões voltam sozinhas. Para atualizar automaticamente, ative o *Service webhook* do serviço no Portainer e salve a URL no secret `PORTAINER_WEBHOOK_URL` do GitHub.
 
-```bash
-docker service update --image ghcr.io/dhqdev/ballys:latest --with-registry-auth baileys_baileys
-```
-
-No Portainer: abra o serviço `baileys_baileys` › **Update the service** com "Re-pull image" marcado. As conexões voltam sozinhas depois do restart.
-
-**Atualização automática (opcional):** no Portainer, abra o serviço `baileys_baileys`, ative **Service webhook** e copie a URL. No GitHub, em **Settings › Secrets and variables › Actions**, crie o secret `PORTAINER_WEBHOOK_URL` com essa URL. A partir daí, cada imagem nova publicada na `main` atualiza o serviço sozinha. Sem o secret, nada muda.
-
-### Backup
-
-Tudo que importa está no volume `baileys_pgdata`. Um dump rápido:
+**Backup:** tudo está no volume `baileys_pgdata`.
 
 ```bash
 docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys | gzip > baileys-$(date +%F).sql.gz
 ```
 
----
-
-## Usando a API
-
-Todas as rotas em `/api` pedem o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Bearer <API_KEY>`).
-De dentro do Swarm (ex.: n8n), use `http://baileys-interno:3000`; de fora, `https://baileys.tekvosoft.com`.
-
-| Método | Rota | O que faz |
-| --- | --- | --- |
-| GET | `/health` | saúde (sem API key) |
-| GET | `/api/instances` | lista conexões e status |
-| POST | `/api/instances` | cria `{ "name", "webhookUrl"?, "webhookEvents"?, "pairingPhone"?, "connect"?: true }` |
-| GET | `/api/instances/:name` | status de uma conexão |
-| PATCH | `/api/instances/:name` | altera `webhookUrl` / `webhookEvents` |
-| GET | `/api/instances/:name/qr` | `{ status, qr, image (data URL), pairingCode }` |
-| POST | `/api/instances/:name/connect` | conecta (gera QR); aceita `{ "pairingPhone" }` |
-| POST | `/api/instances/:name/disconnect` | pausa sem deslogar |
-| POST | `/api/instances/:name/restart` | reconecta |
-| POST | `/api/instances/:name/logout` | remove o aparelho do WhatsApp e apaga a sessão |
-| DELETE | `/api/instances/:name` | desloga e apaga a conexão e as mensagens |
-| POST | `/api/instances/:name/messages/text` | `{ "number": "5511999990000", "text": "oi" }` |
-| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64", "caption"?, "fileName"?, "mimetype"?, "ptt"?, "seconds"? }` |
-| POST | `/api/instances/:name/chats/read` | `{ "number" }` → marca como lidas as mensagens recebidas dessa conversa |
-| POST | `/api/instances/:name/presence` | `{ "presence": "available\|unavailable\|composing\|recording\|paused", "number"? }` |
-| GET | `/api/instances/:name/messages` | últimas mensagens salvas (`?number=`, `?limit=`, `?full=true`) |
-| POST | `/api/instances/:name/check-numbers` | `{ "numbers": ["5511..."] }` → quais têm WhatsApp (até 50 por chamada) |
-
-As rotas de envio também aceitam `"presence": false` (envia sem "digitando..."), `"delay"` (ms extras antes de começar) e `"typingMs"` (duração exata do "digitando..."). Por padrão, cada envio passa pela fila da conexão e imita uma pessoa: veja [Proteção contra banimento](docs/anti-banimento.md). Por isso a resposta da API leva alguns segundos; se a fila passar de 100 mensagens, ela responde `429`.
-
-`number` pode ter máscara (`+55 (11) 99999-0000`); o servidor confere no WhatsApp e corrige o 9º dígito. Para grupos, mande o JID completo (`...@g.us`).
-
-Exemplo:
-
-```bash
-curl -X POST https://baileys.tekvosoft.com/api/instances/vendas/messages/text \
-  -H "apikey: $API_KEY" -H "content-type: application/json" \
-  -d '{"number":"5511999990000","text":"Olá do Ballys"}'
-```
-
-### Webhooks
-
-No painel, em Mais ações › Webhook, dá para escolher os eventos e usar **Testar** (envia um evento `webhook.test` e mostra o HTTP de resposta). Pela API: `POST /api/instances/:name/webhook/test` (aceita `{ "url" }` opcional). `GET /api/info` devolve a configuração global sem segredos.
-
-Cada evento é um `POST` JSON:
-
-```json
-{ "event": "messages.upsert", "instance": "vendas", "data": { "type": "notify", "text": "oi", "messageType": "conversation", "message": { "key": { ... }, "message": { ... } } }, "date_time": "2026-10-15T13:00:00.000Z" }
-```
-
-Eventos: `connection.update`, `qrcode.updated`, `messages.upsert`, `messages.update`. O webhook global (`WEBHOOK_URL`) recebe de todas as conexões; cada conexão pode ter o seu (painel › Webhook). Se `WEBHOOK_TOKEN` estiver definido, vai no cabeçalho `x-webhook-token` para o n8n validar.
-
----
+**CI:** pull requests rodam lint, testes no Node 20/22/24, auditoria, validação do Dockerfile e da stack e um smoke test com Postgres. A imagem só é publicada (`latest`, `sha-<commit>` e, em tags `v1.2.3`, `1.2.3`/`1.2`) se tudo passar.
 
 ## Variáveis de ambiente
 
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
 | `API_KEY` | (obrigatória) | protege painel e API; mínimo 16 caracteres |
+| `PUBLIC_URL` | vazio | URL pública; usada para montar o `mediaUrl` do webhook |
 | `POSTGRES_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | `localhost` / `5432` / `baileys` / `baileys` / `baileys` | banco (ou `DATABASE_URL`) |
-| `BROWSER_NAME` | `Chrome` | nome em "Aparelhos conectados" |
-| `STORE_MESSAGES` | `true` | grava mensagens no banco (também usado nos reenvios do WhatsApp) |
+| `WEBHOOK_URL` / `WEBHOOK_TOKEN` / `WEBHOOK_EVENTS` | vazio / vazio / todos | webhook global, token/assinatura e eventos |
+| `STORE_MESSAGES` | `true` | grava mensagens (necessário para reenvios, mídia e histórico) |
+| `MESSAGES_RETENTION_DAYS` | `0` | apaga mensagens com mais de N dias (`0` = nunca); recomendado `90` |
 | `SYNC_FULL_HISTORY` | `false` | pede o histórico completo ao conectar |
-| `WEBHOOK_URL` / `WEBHOOK_TOKEN` / `WEBHOOK_EVENTS` | vazio | webhook global |
-| `QR_MAX_ATTEMPTS` | `6` | quantos QR gerar antes de pausar a conexão |
+| `BROWSER_NAME` | `Chrome` | nome em "Aparelhos conectados" |
+| `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `LOG_LEVEL` / `BAILEYS_LOG_LEVEL` | `info` / `warn` | logs |
 
-## Rodar localmente
+## Documentação
+
+| Documento | Assunto |
+| --- | --- |
+| [docs/integracoes.md](docs/integracoes.md) | n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs; formato do webhook; mídia |
+| [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |
+| [docs/como-funciona.md](docs/como-funciona.md) | como o Baileys funciona e as decisões do projeto |
+| [docs/pontos-criticos.md](docs/pontos-criticos.md) | riscos conhecidos, o que já foi resolvido e o que vem a seguir |
+| [`.claude/skills/`](.claude/skills) | guias por assunto (conexão, banco, envio, webhooks, diagnóstico, deploy, painel); comece pelo [mapa](.claude/skills/ballys-mapa/SKILL.md) |
+
+## Desenvolvimento
 
 ```bash
-cp .env.example .env   # ajuste as chaves
-docker compose up --build
-# http://localhost:3000
+npm ci
+npm run lint && npm run check && npm test
+API_KEY=uma-chave-local-com-16+ POSTGRES_HOST=localhost npm run dev
 ```
 
-Sem Docker: `npm ci`, suba um Postgres e rode `API_KEY=... POSTGRES_HOST=localhost npm start`. Testes: `npm run lint && npm run check && npm test`.
+> O Baileys não é oficial. O WhatsApp pode restringir números que fazem spam ou automação agressiva. Use números próprios e fale com quem espera sua mensagem.

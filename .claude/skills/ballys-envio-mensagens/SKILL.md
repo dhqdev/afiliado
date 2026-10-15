@@ -21,6 +21,7 @@ Erros: lance `httpError(status, mensagem)`; o handler em `src/index.js` devolve 
 | POST | `/instances/:name/messages/text` | `{ number, text }` |
 | POST | `/instances/:name/messages/media` | `{ number, mediatype, url \| base64, caption?, fileName?, mimetype?, ptt? }` |
 | GET | `/instances/:name/messages` | `?number=`/`?jid=`, `?limit=` (máx. 500), `?full=true` inclui `payload` |
+| GET | `/instances/:name/messages/:id/media` | baixa a mídia gravada (`Instance.downloadMedia`); `?format=base64` → JSON. 404 sem mensagem, 400 sem mídia, 410 se o WhatsApp não tem mais o arquivo |
 | POST | `/instances/:name/check-numbers` | `{ numbers: [...] }` → resultado do `onWhatsApp` |
 
 Respostas de envio: `201 { id, to }`, onde `to` é o JID real usado.

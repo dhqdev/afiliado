@@ -1,0 +1,124 @@
+{
+  "name": "Ballys · Auto-resposta",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ballys",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "13962046-f53f-4a23-929e-b9f0a9030726",
+      "name": "Webhook Ballys",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "251ad7ee-5124-47a7-8706-59501989fcad"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "09e242ad-3162-4412-b7a9-a4ce511fdaa2",
+              "leftValue": "={{ $json.body.event === 'messages.upsert' && $json.body.data.type === 'notify' && !$json.body.data.fromMe && !$json.body.data.isGroup && !!$json.body.data.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0b10c6b4-00d2-4975-b96d-5d5ee9d56953",
+      "name": "É mensagem de cliente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://baileys-interno:3000/api/instances/{{ $('Webhook Ballys').item.json.body.instance }}/messages/text",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Webhook Ballys').item.json.body.data.replyTo, text: 'Olá' + ($('Webhook Ballys').item.json.body.data.pushName ? ', ' + $('Webhook Ballys').item.json.body.data.pushName : '') + '! Recebi sua mensagem e já te respondo.' }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "08015820-f45e-43a2-bfad-6b17e1c63102",
+      "name": "Responder no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Auto-resposta\nResponde toda mensagem nova de cliente (ignora grupos, mensagens do próprio número e mídia sem legenda).\n\n## Antes de ativar\n1. **Webhook Ballys** › Credential: crie um *Header Auth* com nome `x-webhook-token` e valor = `WEBHOOK_TOKEN` do Ballys.\n2. Nos nós HTTP, crie um *Header Auth* com nome `apikey` e valor = `API_KEY` do Ballys.\n3. Ative o fluxo, copie a **Production URL** do webhook e cole no painel do Ballys (Webhook da conexão) ou em `WEBHOOK_URL`.\n\nFora do Swarm, troque `http://baileys-interno:3000` pela URL pública do Ballys.",
+        "height": 380,
+        "width": 520
+      },
+      "id": "9a0f1f0e-fa9c-4736-815f-c58d62723c5a",
+      "name": "Nota e102",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -420
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Ballys": {
+      "main": [
+        [
+          {
+            "node": "É mensagem de cliente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É mensagem de cliente?": {
+      "main": [
+        [
+          {
+            "node": "Responder no WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

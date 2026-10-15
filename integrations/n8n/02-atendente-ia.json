@@ -1,0 +1,208 @@
+{
+  "name": "Ballys · Atendente com IA",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ballys-ia",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "541e112b-3798-4d61-9513-78fa3ad8d306",
+      "name": "Webhook Ballys",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "17ea6bc7-ce48-4869-9290-c94e815401d8"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "bd89892b-d4da-4638-850b-4c56132602e9",
+              "leftValue": "={{ $json.body.event === 'messages.upsert' && $json.body.data.type === 'notify' && !$json.body.data.fromMe && !$json.body.data.isGroup && !!$json.body.data.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b5a27869-5636-4fac-8d3f-53927e183538",
+      "name": "É mensagem de cliente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.data.text }}",
+        "options": {
+          "systemMessage": "Você é o atendente virtual da empresa no WhatsApp. Responda em português do Brasil, de forma curta e simpática (no máximo 3 frases), sem markdown. Se não souber, diga que um atendente humano vai continuar a conversa."
+        }
+      },
+      "id": "7b82866e-c8a8-47dd-9c73-56fd3e49e7d8",
+      "name": "Agente de IA",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        460,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "id": "9f942e33-3b1d-4214-8ad0-b88f3a49fbdd",
+      "name": "Modelo OpenAI",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Webhook Ballys').item.json.body.instance + ':' + $('Webhook Ballys').item.json.body.data.replyTo }}",
+        "contextWindowLength": 10
+      },
+      "id": "942f7e72-1df0-4c41-9ae9-66701b0a1ffd",
+      "name": "Memória da conversa",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://baileys-interno:3000/api/instances/{{ $('Webhook Ballys').item.json.body.instance }}/messages/text",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Webhook Ballys').item.json.body.data.replyTo, text: $json.output }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "23528a00-d867-41d3-8855-809da0162aa5",
+      "name": "Responder no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        820,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Atendente com IA\nCada cliente tem a própria memória (últimas 10 trocas), separada por conexão + número.\nEdite o prompt em **Agente de IA** › System Message. Troque o modelo por Claude, Gemini etc. se preferir.\n\n## Antes de ativar\n1. **Webhook Ballys** › Credential: crie um *Header Auth* com nome `x-webhook-token` e valor = `WEBHOOK_TOKEN` do Ballys.\n2. Nos nós HTTP, crie um *Header Auth* com nome `apikey` e valor = `API_KEY` do Ballys.\n3. Ative o fluxo, copie a **Production URL** do webhook e cole no painel do Ballys (Webhook da conexão) ou em `WEBHOOK_URL`.\n\nFora do Swarm, troque `http://baileys-interno:3000` pela URL pública do Ballys.\n\nNo **Modelo OpenAI**, escolha sua credencial da OpenAI.",
+        "height": 440,
+        "width": 560
+      },
+      "id": "dc185aba-fed7-4592-a820-9d70d7275dce",
+      "name": "Nota 0089",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -480
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Ballys": {
+      "main": [
+        [
+          {
+            "node": "É mensagem de cliente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É mensagem de cliente?": {
+      "main": [
+        [
+          {
+            "node": "Agente de IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente de IA": {
+      "main": [
+        [
+          {
+            "node": "Responder no WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo OpenAI": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente de IA",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memória da conversa": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente de IA",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

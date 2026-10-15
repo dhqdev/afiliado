@@ -43,6 +43,7 @@ export function apiRouter(manager) {
     res.json({
       browserName: config.browserName,
       storeMessages: config.storeMessages,
+      messagesRetentionDays: config.messagesRetentionDays,
       syncFullHistory: config.syncFullHistory,
       qrMaxAttempts: config.qrMaxAttempts,
       webhook: { global: !!config.webhookUrl, tokenSet: !!config.webhookToken, events: config.webhookEvents },
@@ -171,6 +172,18 @@ export function apiRouter(manager) {
       params
     )
     res.json(rows)
+  })
+
+  // baixa a mídia de uma mensagem recebida/enviada (o webhook manda esse link em data.mediaUrl)
+  // padrão: o arquivo em si; ?format=base64 devolve JSON (útil para Typebot, IA, Chatwoot)
+  r.get('/instances/:name/messages/:id/media', async (req, res) => {
+    const media = await load(req).downloadMedia(req.params.id)
+    if (req.query.format === 'base64') {
+      return res.json({ mimetype: media.mimetype, fileName: media.fileName, mediaType: media.mediaType, base64: media.buffer.toString('base64') })
+    }
+    res.set('content-type', media.mimetype.split(';')[0])
+    if (media.fileName) res.attachment(media.fileName)
+    res.send(media.buffer)
   })
 
   r.post('/instances/:name/chats/read', async (req, res) => {

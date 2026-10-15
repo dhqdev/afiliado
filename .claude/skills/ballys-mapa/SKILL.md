@@ -18,9 +18,11 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `src/db.js` | pool `pg`, migrações versionadas, `waitForDb` | `ballys-sessao-banco` |
 | `src/routes/api.js` | API REST em `/api`, autenticação por `apikey`, envio de texto/mídia, consulta de números | `ballys-envio-mensagens` |
 | `src/webhook.js` | entrega de eventos (global + por conexão), 3 tentativas | `ballys-webhooks` |
-| `src/utils.js` | `toJid`, `messageText`, `messageType`, `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
+| `src/utils.js` | `toJid`, `messageText`, `messageType`, `summarizeMessage` (campos achatados do webhook), `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
 | `public/` | painel em HTML + JS puro, sem build | `ballys-painel` |
 | `Dockerfile`, `deploy/baileys-stack.yml`, `.github/workflows/docker-publish.yml` | imagem multi-arch, stack Swarm + Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
+| `integrations/n8n/` | fluxos do n8n prontos para importar (guia em `docs/integracoes.md`) | `ballys-webhooks` |
+| `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |
 
 Situações transversais:

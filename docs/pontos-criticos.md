@@ -1,0 +1,33 @@
+# Pontos críticos
+
+Revisão do Ballys em 15/10/2026: o que podia dar problema em produção, o que já foi resolvido e o que ainda vale fazer, do mais importante para o menos.
+
+## Resolvidos
+
+| # | Problema | O que mudou |
+| --- | --- | --- |
+| 1 | **Webhook difícil de usar em automações.** No Baileys 7 o WhatsApp troca o número por um LID (`…@lid`) em muitas conversas; para responder ou achar o cliente no CRM era preciso cavar `message.key` e saber quando usar `remoteJidAlt` | `messages.upsert` agora traz campos prontos: `replyTo` (para onde responder), `phone`, `pushName`, `text`, `fromMe`, `isGroup`, `hasMedia`, `mediaType`, `quotedId`, `timestamp`. Os campos antigos continuam lá |
+| 2 | **Mídia recebida inacessível.** O webhook avisava que chegou um áudio ou uma foto, mas não havia como baixar o arquivo (vem criptografado do WhatsApp) | Rota `GET /api/instances/:name/messages/:id/media` (arquivo ou `?format=base64`) e `data.mediaUrl` no webhook. Abre caminho para transcrever áudio, ler imagem com IA e anexar no Chatwoot |
+| 3 | **Webhook sem prova de origem.** Só o token em texto no cabeçalho | Assinatura `x-ballys-signature: sha256=<HMAC do corpo>` com o `WEBHOOK_TOKEN`, mais `x-ballys-event` e `user-agent: Ballys-Webhook` |
+| 4 | **Banco crescendo sem fim.** Toda mensagem (com o payload completo) fica para sempre; com `SYNC_FULL_HISTORY` isso explode | `MESSAGES_RETENTION_DAYS`: apaga mensagens mais antigas que N dias, no boot e a cada 6 h. Padrão `0` (não apaga nada) para não mudar o comportamento de quem já usa; recomendado `90` |
+| 5 | **Integração sem exemplo.** Ninguém sabia por onde começar no n8n | 5 fluxos prontos em [`integrations/n8n`](../integrations/n8n) e o guia [integracoes.md](integracoes.md) (n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs) |
+
+## Ainda em aberto
+
+| # | Risco | Impacto | Sugestão |
+| --- | --- | --- | --- |
+| 6 | **Webhook sem fila persistente.** 3 tentativas em ~3 s; se o n8n estiver reiniciando, o evento se perde | mensagem de cliente sem resposta | tabela `webhook_outbox` com reentrega por até algumas horas e botão "reenviar" no painel. Enquanto isso, quem precisa de garantia consulta `GET /messages` |
+| 7 | **Envio síncrono.** A API só responde depois de enviar (digitando + fila + ritmo). Com a fila cheia, passa do timeout de quem chamou, que pode reenviar e duplicar | mensagens em dobro em disparos maiores | opção `"async": true` que responde `202` com um id e avisa o resultado por webhook (`send.done`/`send.failed`). Hoje: timeout de 120 s e no máximo um envio por vez por conexão no n8n |
+| 8 | **Uma chave para tudo.** A mesma `API_KEY` abre o painel, a API e todas as conexões | vazou em um fluxo do n8n = acesso total | chaves por integração com escopo (só enviar, só uma conexão) e possibilidade de revogar |
+| 9 | **Contadores anti-ban em memória.** O limite de contatos novos por dia e o ritmo zeram quando o container reinicia | um restart no meio do dia libera mais 30 contatos novos | gravar os contadores no Postgres |
+| 10 | **Um processo para todos os números.** Uma falha derruba todas as conexões ao mesmo tempo (elas voltam sozinhas em segundos) | indisponibilidade curta | para muitos números, distribuir conexões entre réplicas (cada réplica com o seu conjunto), nunca a mesma conexão em duas |
+| 11 | **Baileys não é oficial e está em RC.** O WhatsApp muda o protocolo e o Baileys corrige em versões novas | número que não conecta depois de uma mudança do WhatsApp | acompanhar os releases do Baileys e testar a atualização com um número de teste antes de ir para a `main` |
+| 12 | **Backup manual.** Tudo (sessões e mensagens) está num volume só | perder o volume = ler o QR de todos os números de novo | `pg_dump` diário agendado (cron na VM ou serviço na stack) mandando para outro lugar |
+| 13 | **Login do painel sem limite de tentativas** | baixo com uma chave de 64 caracteres, mas aparece em varredura | middleware `ratelimit` do Traefik na rota do Ballys |
+| 14 | **Teste de webhook aceita qualquer URL** | quem tem a `API_KEY` consegue fazer o servidor chamar endereços internos | aceitável enquanto há uma chave só; com chaves por integração (item 8), restringir |
+
+## Fora do código, mas decide se o número sobrevive
+
+- **Mensagens para quem não conhece o número** são o principal motivo de banimento, mais do que qualquer detalhe técnico. Ver [anti-banimento.md](anti-banimento.md).
+- **Número novo precisa aquecer:** semanas de conversa normal antes de automatizar.
+- **Um bot por número:** dois fluxos respondendo a mesma conexão parecem robô e irritam o cliente.

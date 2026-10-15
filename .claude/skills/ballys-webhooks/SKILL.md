@@ -19,7 +19,7 @@ A mesma URL não recebe duas vezes. Sem destino, nada é feito.
 ## Entrega
 
 - `POST` JSON, `content-type: application/json`, timeout de 10 s.
-- Se `WEBHOOK_TOKEN` existir, vai no cabeçalho `x-webhook-token` (o n8n deve conferir).
+- Cabeçalhos em `webhookHeaders()`: `x-ballys-event` sempre; com `WEBHOOK_TOKEN`, também `x-webhook-token` (o n8n confere com Header Auth) e `x-ballys-signature: sha256=<HMAC-SHA256 do corpo>`.
 - 3 tentativas com espera de 1 s e 2 s; depois só um `warn` no log (`falha ao entregar webhook`). **Não há fila persistente**: se o destino ficar fora do ar, eventos se perdem. Quem precisa de garantia consulta `GET /api/instances/:name/messages`.
 - É disparado sem `await`: não atrasa o processamento de eventos do Baileys.
 
@@ -33,10 +33,13 @@ A mesma URL não recebe duas vezes. Sem destino, nada é feito.
 | --- | --- | --- |
 | `connection.update` | toda mudança de status | `{ status, phone, reason? }` |
 | `qrcode.updated` | cada QR novo | `{ qr, image (data URL), pairingCode, attempt }` |
-| `messages.upsert` | mensagem nova (`type` `notify` ou `append`) | `{ type, text, messageType, message }` (`message` = `WebMessageInfo` completo via `toPlain`) |
+| `messages.upsert` | mensagem nova (`type` `notify` ou `append`) | `{ type, ...summarizeMessage(msg), mediaUrl, message }`: campos achatados (`id`, `chat`, `replyTo`, `isGroup`, `fromMe`, `sender`, `phone`, `pushName`, `text`, `messageType`, `mediaType`, `hasMedia`, `quotedId`, `timestamp`) + `message` = `WebMessageInfo` completo via `toPlain` |
 | `messages.update` | entregue/lida/apagada/editada | `{ key, update }` |
 
-Dicas para quem consome (n8n):
+Dicas para quem consome (n8n; guia completo em `docs/integracoes.md`, fluxos em `integrations/n8n/`):
+
+- Responda para `data.replyTo` (já resolve LID → número via `remoteJidAlt`/`participantAlt`). Novos campos achatados entram em `summarizeMessage()` em `src/utils.js`, com teste.
+- `data.mediaUrl` = `PUBLIC_URL` + `/api/instances/:name/messages/:id/media` (rota que baixa e descriptografa com `downloadMediaMessage`).
 
 - Ignore `message.key.fromMe === true` se quiser só o que o cliente mandou (mensagens enviadas pelo próprio número, inclusive pelo celular, também chegam).
 - `message.key.remoteJid` termina em `@g.us` para grupos; em grupos o autor está em `message.key.participant`.
