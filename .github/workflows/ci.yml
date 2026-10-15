@@ -66,6 +66,8 @@ jobs:
       - uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: Dockerfile
+          # avisos e erros reprovam; sugestões "info" (ex.: DL3066) só aparecem no log
+          failure-threshold: warning
       - name: docker-compose.yml é válido
         run: docker compose -f docker-compose.yml config -q
       - name: deploy/baileys-stack.yml é válido
