@@ -2,7 +2,7 @@
 
 Servidor de conexões WhatsApp baseado no [Baileys](https://github.com/WhiskeySockets/Baileys), com:
 
-- **painel web** para criar conexões, ler o QR code (ou usar código de pareamento), ver status, pausar, reiniciar, deslogar e excluir;
+- **painel web** minimalista e instalável no celular (PWA) para criar conexões, ler o QR code (ou usar código de pareamento), ver status, pausar, reiniciar, deslogar e excluir, com um **Guia** que explica cada recurso e **Ajustes** de aparência (tema, cor, densidade, dicas);
 - **API REST** para enviar mensagens e gerenciar conexões (para usar no n8n, por exemplo);
 - **webhooks** com as mensagens recebidas e mudanças de status;
 - **Postgres próprio** guardando sessões (o "login" do WhatsApp), conexões e mensagens. Reiniciou o container? As conexões voltam sozinhas, sem ler QR de novo;
@@ -131,6 +131,8 @@ curl -X POST https://baileys.tekvosoft.com/api/instances/vendas/messages/text \
 ```
 
 ### Webhooks
+
+No painel, em Mais ações › Webhook, dá para escolher os eventos e usar **Testar** (envia um evento `webhook.test` e mostra o HTTP de resposta). Pela API: `POST /api/instances/:name/webhook/test` (aceita `{ "url" }` opcional). `GET /api/info` devolve a configuração global sem segredos.
 
 Cada evento é um `POST` JSON:
 

@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { config } from '../config.js'
 import { query } from '../db.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
+import { testWebhook } from '../webhook.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 
@@ -40,6 +41,17 @@ export function apiRouter(manager) {
     return result.jid
   }
 
+  // configuração global (sem segredos), para o painel explicar o que está ativo
+  r.get('/info', (req, res) => {
+    res.json({
+      browserName: config.browserName,
+      storeMessages: config.storeMessages,
+      syncFullHistory: config.syncFullHistory,
+      qrMaxAttempts: config.qrMaxAttempts,
+      webhook: { global: !!config.webhookUrl, tokenSet: !!config.webhookToken, events: config.webhookEvents }
+    })
+  })
+
   // --- conexões ---
 
   r.get('/instances', (req, res) => {
@@ -61,6 +73,14 @@ export function apiRouter(manager) {
   r.patch('/instances/:name', async (req, res) => {
     const { webhookUrl, webhookEvents } = req.body || {}
     res.json(await manager.update(load(req), { webhookUrl, webhookEvents }))
+  })
+
+  r.post('/instances/:name/webhook/test', async (req, res) => {
+    const inst = load(req)
+    const url = req.body?.url || inst.webhookUrl || config.webhookUrl
+    if (!url) throw httpError(400, 'nenhum webhook configurado para testar')
+    if (!/^https?:\/\//i.test(url)) throw httpError(400, 'a URL do webhook deve começar com http:// ou https://')
+    res.json({ url, ...(await testWebhook(url, inst.name)) })
   })
 
   r.get('/instances/:name/qr', async (req, res) => {

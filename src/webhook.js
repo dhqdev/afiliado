@@ -34,3 +34,17 @@ async function send(url, body, event, instanceName) {
     }
   }
 }
+
+/** Envia um evento "webhook.test" uma única vez e devolve o resultado (usado pelo botão "Testar" do painel). */
+export async function testWebhook(url, instanceName) {
+  const headers = { 'content-type': 'application/json' }
+  if (config.webhookToken) headers['x-webhook-token'] = config.webhookToken
+  const body = JSON.stringify({ event: 'webhook.test', instance: instanceName, data: { message: 'teste enviado pelo painel Ballys' }, date_time: new Date().toISOString() })
+  const started = Date.now()
+  try {
+    const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) })
+    return { ok: res.ok, status: res.status, ms: Date.now() - started }
+  } catch (err) {
+    return { ok: false, error: err.cause?.code || err.message, ms: Date.now() - started }
+  }
+}

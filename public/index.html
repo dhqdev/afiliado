@@ -2,25 +2,53 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ballys · Conexões WhatsApp</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%23128c7e%27/%3E%3C/svg%3E">
+  <meta name="description" content="Painel das conexões WhatsApp do Ballys">
+  <meta name="theme-color" content="#128c7e">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ballys">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // aplica tema/cor/densidade antes de pintar a tela (evita "piscar" ao abrir)
+    try {
+      const p = JSON.parse(localStorage.getItem('ballys.prefs') || '{}')
+      const d = document.documentElement
+      if (p.theme && p.theme !== 'auto') d.dataset.theme = p.theme
+      if (p.accent) d.style.setProperty('--accent', p.accent)
+      if (p.density) d.dataset.density = p.density
+      if (p.hints === false) d.dataset.hints = 'off'
+    } catch {}
+  </script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="dot"></span> Ballys <small>conexões WhatsApp</small></div>
+    <div class="brand"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Ballys</span></div>
+    <nav class="tabs" id="tabs" hidden>
+      <button data-view="connections" class="tab active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><span>Conexões</span></button>
+      <button data-view="guide" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg><span>Guia</span></button>
+      <button data-view="settings" class="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
+    </nav>
     <div class="top-actions">
-      <button id="btn-refresh" class="ghost" hidden>Atualizar</button>
-      <button id="btn-logout-panel" class="ghost" hidden>Sair</button>
+      <button id="btn-install" class="ghost small" hidden>Instalar app</button>
     </div>
   </header>
 
+  <div id="offline" class="offline" hidden>Sem internet. Os dados voltam a atualizar quando a conexão voltar.</div>
+
   <main>
     <!-- login -->
-    <section id="login" class="card narrow" hidden>
+    <section id="login" class="login" hidden>
+      <img src="icons/icon.svg" alt="" width="56" height="56">
       <h1>Entrar no painel</h1>
-      <p class="muted">Use a <code>API_KEY</code> definida na stack.</p>
+      <p class="muted">Use a <code>API_KEY</code> definida na stack. Ela fica salva só neste aparelho.</p>
       <form id="login-form">
         <input id="login-key" type="password" placeholder="API key" autocomplete="current-password" required>
         <button type="submit">Entrar</button>
@@ -28,34 +56,44 @@
       </form>
     </section>
 
-    <!-- painel -->
-    <section id="panel" hidden>
-      <div class="card">
-        <h2>Nova conexão</h2>
-        <form id="create-form" class="grid">
-          <label>Nome<input name="name" placeholder="ex: vendas" pattern="[A-Za-z0-9_-]{1,64}" required></label>
-          <label>Webhook (opcional)<input name="webhookUrl" type="url" placeholder="https://auto.tekvosoft.com/webhook/..."></label>
-          <label>Celular p/ código de pareamento (opcional)<input name="pairingPhone" placeholder="5511999990000"></label>
-          <div class="form-actions"><button type="submit">Criar e conectar</button></div>
-        </form>
+    <!-- conexões -->
+    <section id="view-connections" class="view" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Conexões</h1>
+          <p id="summary" class="muted"></p>
+        </div>
+        <button id="btn-new">+ Nova</button>
       </div>
-
-      <div class="list-header">
-        <h2>Conexões</h2>
-        <span id="summary" class="muted"></span>
-      </div>
+      <p class="hint">Cada conexão é um número de WhatsApp ligado ao Ballys como "aparelho conectado". Toque numa conexão para ver tudo o que dá para fazer com ela.</p>
       <div id="instances" class="instances"></div>
-      <p id="empty" class="muted center" hidden>Nenhuma conexão ainda. Crie a primeira acima.</p>
+      <div id="empty" class="empty" hidden>
+        <p><strong>Nenhuma conexão ainda.</strong></p>
+        <p class="muted">Crie a primeira, leia o QR code com o celular e pronto.</p>
+        <button id="btn-new-empty">Criar conexão</button>
+      </div>
+    </section>
+
+    <!-- guia -->
+    <section id="view-guide" class="view" hidden>
+      <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys.</p></div></div>
+      <div id="guide" class="guide"></div>
+    </section>
+
+    <!-- ajustes -->
+    <section id="view-settings" class="view" hidden>
+      <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Personalize o painel. Fica salvo só neste aparelho.</p></div></div>
+      <div id="settings" class="settings"></div>
     </section>
   </main>
 
-  <!-- modal genérico -->
+  <!-- modal / folha inferior no celular -->
   <dialog id="modal">
-    <div class="modal-head"><h3 id="modal-title"></h3><button class="ghost" id="modal-close" aria-label="Fechar">✕</button></div>
+    <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="Fechar">✕</button></div>
     <div id="modal-body"></div>
   </dialog>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="app.js"></script>
 </body>
 </html>
