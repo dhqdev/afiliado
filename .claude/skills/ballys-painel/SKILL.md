@@ -15,6 +15,8 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 - `card(i)` mostra status e uma ação principal; o resto fica em `openActions()`. Um único listener em `#instances` trata tudo via `runAction()`.
 - `hint(texto)` gera as explicações cinza; somem com `data-hints="off"` (Ajustes).
 - `GET /api/info` alimenta Ajustes › Este servidor (webhook global, anti-ban, limites) e o aviso do modal de webhook. Nunca devolva segredos ali.
+- **Bia**, a personagem: `bia(humor, tamanho)` desenha o balão (humores `oi`, `feliz`, `pensando`, `alerta`) em SVG inline com `var(--accent)`. `biaSays()` escolhe o aviso no topo das Conexões pelo estado das conexões (deslogada > fora do ar > esperando QR > tudo certo). Aparece também no login, na lista vazia, no QR conectado e no Guia. O ícone do app é o rosto dela. Fala em primeira pessoa, curta, dizendo o que fazer.
+- Ícones de linha em `ICON` + `icon(nome)`; nada de emoji na interface.
 - `style.css` — tokens em `:root`, tema escuro por `prefers-color-scheme` e `data-theme`, `--accent` personalizável. `[hidden]` tem `display:none !important` porque várias seções usam `display:flex`.
 
 ## Regras

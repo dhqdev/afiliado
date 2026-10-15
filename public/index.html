@@ -46,9 +46,9 @@
   <main>
     <!-- login -->
     <section id="login" class="login" hidden>
-      <img src="icons/icon.svg" alt="" width="56" height="56">
-      <h1>Entrar no painel</h1>
-      <p class="muted">Use a <code>API_KEY</code> definida na stack. Ela fica salva só neste aparelho.</p>
+      <div id="login-bia" class="bia-hero"></div>
+      <h1>Oi, eu sou a Bia</h1>
+      <p class="muted">Cuido dos seus números de WhatsApp aqui no Ballys. Para entrar, use a <code>API_KEY</code> definida na stack; ela fica salva só neste aparelho.</p>
       <form id="login-form">
         <input id="login-key" type="password" placeholder="API key" autocomplete="current-password" required>
         <button type="submit">Entrar</button>
@@ -63,20 +63,21 @@
           <h1>Conexões</h1>
           <p id="summary" class="muted"></p>
         </div>
-        <button id="btn-new">+ Nova</button>
+        <button id="btn-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nova conexão</button>
       </div>
-      <p class="hint">Cada conexão é um número de WhatsApp ligado ao Ballys como "aparelho conectado". Toque numa conexão para ver tudo o que dá para fazer com ela.</p>
+      <div id="bia-say" class="bia-say" hidden></div>
       <div id="instances" class="instances"></div>
       <div id="empty" class="empty" hidden>
-        <p><strong>Nenhuma conexão ainda.</strong></p>
-        <p class="muted">Crie a primeira, leia o QR code com o celular e pronto.</p>
+        <div id="empty-bia"></div>
+        <p><strong>Vamos ligar o primeiro número?</strong></p>
+        <p class="muted">Crie uma conexão, leia o QR code com o celular e eu cuido do resto: mensagens chegando, webhooks e reconexão.</p>
         <button id="btn-new-empty">Criar conexão</button>
       </div>
     </section>
 
     <!-- guia -->
     <section id="view-guide" class="view" hidden>
-      <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys.</p></div></div>
+      <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pela Bia.</p></div></div>
       <div id="guide" class="guide"></div>
     </section>
 
@@ -89,7 +90,7 @@
 
   <!-- modal / folha inferior no celular -->
   <dialog id="modal">
-    <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="Fechar">✕</button></div>
+    <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div id="modal-body"></div>
   </dialog>
 
