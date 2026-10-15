@@ -2,7 +2,7 @@
 
 Servidor de conexões WhatsApp baseado no [Baileys](https://github.com/WhiskeySockets/Baileys), com:
 
-- **painel web** para criar conexões, ler o QR code (ou usar código de pareamento), ver status, pausar, reiniciar, deslogar e excluir;
+- **painel web** minimalista e instalável no celular (PWA) para criar conexões, ler o QR code (ou usar código de pareamento), ver status, pausar, reiniciar, deslogar e excluir, com um **Guia** que explica cada recurso e **Ajustes** de aparência (tema, cor, densidade, dicas);
 - **API REST** para enviar mensagens e gerenciar conexões (para usar no n8n, por exemplo);
 - **webhooks** com as mensagens recebidas e mudanças de status;
 - **Postgres próprio** guardando sessões (o "login" do WhatsApp), conexões e mensagens. Reiniciou o container? As conexões voltam sozinhas, sem ler QR de novo;
@@ -128,9 +128,13 @@ De dentro do Swarm (ex.: n8n), use `http://baileys-interno:3000`; de fora, `http
 | POST | `/api/instances/:name/logout` | remove o aparelho do WhatsApp e apaga a sessão |
 | DELETE | `/api/instances/:name` | desloga e apaga a conexão e as mensagens |
 | POST | `/api/instances/:name/messages/text` | `{ "number": "5511999990000", "text": "oi" }` |
-| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64", "caption"?, "fileName"?, "mimetype"?, "ptt"? }` |
+| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64", "caption"?, "fileName"?, "mimetype"?, "ptt"?, "seconds"? }` |
+| POST | `/api/instances/:name/chats/read` | `{ "number" }` → marca como lidas as mensagens recebidas dessa conversa |
+| POST | `/api/instances/:name/presence` | `{ "presence": "available\|unavailable\|composing\|recording\|paused", "number"? }` |
 | GET | `/api/instances/:name/messages` | últimas mensagens salvas (`?number=`, `?limit=`, `?full=true`) |
-| POST | `/api/instances/:name/check-numbers` | `{ "numbers": ["5511..."] }` → quais têm WhatsApp |
+| POST | `/api/instances/:name/check-numbers` | `{ "numbers": ["5511..."] }` → quais têm WhatsApp (até 50 por chamada) |
+
+As rotas de envio também aceitam `"presence": false` (envia sem "digitando..."), `"delay"` (ms extras antes de começar) e `"typingMs"` (duração exata do "digitando..."). Por padrão, cada envio passa pela fila da conexão e imita uma pessoa: veja [Proteção contra banimento](docs/anti-banimento.md). Por isso a resposta da API leva alguns segundos; se a fila passar de 100 mensagens, ela responde `429`.
 
 `number` pode ter máscara (`+55 (11) 99999-0000`); o servidor confere no WhatsApp e corrige o 9º dígito. Para grupos, mande o JID completo (`...@g.us`).
 
@@ -143,6 +147,8 @@ curl -X POST https://baileys.tekvosoft.com/api/instances/vendas/messages/text \
 ```
 
 ### Webhooks
+
+No painel, em Mais ações › Webhook, dá para escolher os eventos e usar **Testar** (envia um evento `webhook.test` e mostra o HTTP de resposta). Pela API: `POST /api/instances/:name/webhook/test` (aceita `{ "url" }` opcional). `GET /api/info` devolve a configuração global sem segredos.
 
 Cada evento é um `POST` JSON:
 
@@ -160,11 +166,12 @@ Eventos: `connection.update`, `qrcode.updated`, `messages.upsert`, `messages.upd
 | --- | --- | --- |
 | `API_KEY` | (obrigatória) | protege painel e API; mínimo 16 caracteres |
 | `POSTGRES_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | `localhost` / `5432` / `baileys` / `baileys` / `baileys` | banco (ou `DATABASE_URL`) |
-| `BROWSER_NAME` | `Ballys` | nome em "Aparelhos conectados" |
+| `BROWSER_NAME` | `Chrome` | nome em "Aparelhos conectados" |
 | `STORE_MESSAGES` | `true` | grava mensagens no banco (também usado nos reenvios do WhatsApp) |
 | `SYNC_FULL_HISTORY` | `false` | pede o histórico completo ao conectar |
 | `WEBHOOK_URL` / `WEBHOOK_TOKEN` / `WEBHOOK_EVENTS` | vazio | webhook global |
 | `QR_MAX_ATTEMPTS` | `6` | quantos QR gerar antes de pausar a conexão |
+| `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `LOG_LEVEL` / `BAILEYS_LOG_LEVEL` | `info` / `warn` | logs |
 
 ## Rodar localmente
