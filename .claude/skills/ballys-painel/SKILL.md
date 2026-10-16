@@ -1,36 +1,38 @@
 ---
 name: ballys-painel
-description: Painel web do Ballys em public/ (HTML + JS puro, sem build): login por API key, cards de conexão, QR, envio de teste, mensagens e webhook. Use ao alterar a interface, adicionar telas ou transformar o painel em PWA.
+description: Painel web do Ballys em public/ (HTML + JS puro, sem build), no desenho do manager da Evolution: lista de instâncias com token, página da instância com abas Dashboard, Configurações, Eventos, Integrações e Chat, PWA. Use ao alterar a interface, adicionar uma aba ou campo, ou mexer no PWA.
 ---
 
 # Painel web
 
-Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não há build**: nada de bundler, framework ou npm no front. Qualquer arquivo novo em `public/` já vai para a imagem (o `Dockerfile` copia a pasta toda).
+Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não há build**: nada de bundler, framework ou npm no front. Tudo que está em `public/` vai para a imagem.
 
-## Como funciona
+## Estrutura
 
-- `index.html` — `#login`, três abas (`#view-connections`, `#view-guide`, `#view-settings`) na `nav#tabs` (no celular vira barra inferior), um `<dialog id="modal">` genérico (no celular, folha que sobe de baixo) e o `#toast`. Um script inline aplica tema/cor/densidade antes de pintar.
-- `app.js` — helper `$`, função `api(path, opts)` que chama `/api` com o cabeçalho `apikey` e volta para o login em 401. A chave fica em `localStorage` (`ballys.apikey`); preferências em `ballys.prefs` (tema, cor, densidade, dicas, intervalo, nome).
-- Tabelas de texto: `STATUS` (rótulo + explicação), `ACTIONS` (ícone, rótulo, para que serve), `EVENTS` (eventos de webhook). Guia, cards e folha de ações saem delas: mude o texto num lugar só.
-- `card(i)` mostra status e uma ação principal; o resto fica em `openActions()`. Um único listener em `#instances` trata tudo via `runAction()`.
-- `openGroups(name)` — tela Grupos: interruptor `#gr-only` (`onlyWatchedGroups`), busca, ID com botão de copiar (`data-copy`) e interruptor Acompanhar (`data-watch`, PUT/DELETE em `/groups/watched/:jid`). Desconectada, mostra só os acompanhados.
-- `hint(texto)` gera as explicações cinza; somem com `data-hints="off"` (Ajustes).
-- `GET /api/info` alimenta Ajustes › Este servidor (webhook global, anti-ban, limites) e o aviso do modal de webhook. Nunca devolva segredos ali.
-- **Bia**, a personagem: `bia(humor, tamanho)` desenha o balão (humores `oi`, `feliz`, `pensando`, `alerta`) em SVG inline com `var(--accent)`. `biaSays()` escolhe o aviso no topo das Conexões pelo estado das conexões (deslogada > fora do ar > esperando QR > tudo certo). Aparece também no login, na lista vazia, no QR conectado e no Guia. O ícone do app é o rosto dela. Fala em primeira pessoa, curta, dizendo o que fazer.
+- `index.html`: topo com `nav#tabs` (Instâncias, Guia, Ajustes; no celular vira barra inferior), `#login`, `#view` (onde as telas são desenhadas), `<dialog id="modal">` (no celular, folha que sobe de baixo) e `#toast`. Um script inline aplica tema/cor/densidade antes de pintar.
+- `app.js`: roteador por `location.hash`:
+  - `#/` lista de instâncias (busca, filtro de status, cards com token mascarado + olho + copiar, avatar, contatos/conversas, status, Conectar, Excluir);
+  - `#/i/<nome>/<aba>[/<sub>]` página da instância; `TABS` define o menu lateral (grupos Configurações, Eventos, Integrações, Conversas) e `TAB_RENDER` liga cada aba à função que a desenha (`tabDashboard`, `tabComportamento`, `tabProxy`, `tabEvents(kind)`, `tabBots(type)`, `tabChatwoot`, `tabChat`, `tabGroups`). `sub` é o id do bot (`novo` para criar) ou o JID aberto no Chat;
+  - `#/guia` e `#/ajustes`.
+- `api(path, opts)` chama `/api` com o cabeçalho `apikey` e volta ao login em 401. A chave (API key global **ou token de uma instância**) fica em `localStorage` (`ballys.apikey`); preferências em `ballys.prefs`.
+- `GET /api/info` é carregado no login e guarda os catálogos que montam as telas: `events` (nome → explicação), `defaultEvents`, `bots` (`types` com `fields`, `options`, `defaults`, `triggerTypes`, `triggerOperators`), `chatwootFields`, `proxyProtocols`, `rabbitmq`, `websocket`, `auth` (`global`/`instance`). **Campo novo de bot ou do Chatwoot entra no catálogo do backend** (`src/chatbots/engine.js`, `src/chatwoot.js`) e aparece sozinho no painel, com a ajuda (`help`) embaixo.
+- Formulários: `fieldHtml(f, valor)` (tipos `text`, `number`, `textarea`, `list`, `select`, `toggle`, `secret`, `creds`), `readFields(form, fields)`, `toggleRow()` (chave liga/desliga com explicação), `onSubmit(form, fn)` (desabilita o botão e mostra erro em toast). Segredos voltam vazios da API com `hasSecret`/`hasToken`/`hasPassword`; campo vazio ao salvar = manter.
+- Atualização periódica (`tick`, intervalo em Ajustes): só mexe em status (lista, cabeçalho lateral, Dashboard). **Nunca redesenhe um formulário no tick**: apagaria o que a pessoa está digitando. `paneTimer` é da aba aberta (QR, mensagens do Chat) e é limpo a cada troca de rota.
+- **Bia**: `bia(humor, tamanho)` e `biaBox(humor, html)`; humores `oi`, `feliz`, `pensando`, `alerta`. `biaSays()` escolhe o aviso da lista. Fala em primeira pessoa, curta, dizendo o que fazer.
+- Aba **Conversas › Grupos** (`tabGroups`): interruptor `onlyWatchedGroups` (PATCH na instância), busca, ID com botão de copiar (`data-copy`) e interruptor Acompanhar (`data-watch`, PUT/DELETE em `/groups/watched/:jid`). Desconectada, mostra só os acompanhados.
 - Ícones de linha em `ICON` + `icon(nome)`; nada de emoji na interface.
-- `style.css` — tokens em `:root`, tema escuro por `prefers-color-scheme` e `data-theme`, `--accent` personalizável. `[hidden]` tem `display:none !important` porque várias seções usam `display:flex`.
 
 ## Regras
 
-- Todo texto vindo da API passa por `esc()` antes de entrar em `innerHTML` (nomes, mensagens, push names vêm de terceiros: risco de XSS).
-- Textos em português do Brasil.
-- Chamadas sempre por `api()`, para herdar a chave e o tratamento de 401.
-- Ação destrutiva (deslogar, excluir) pede `confirm()`.
-- Funcionalidade nova na API → reflita aqui e explique para que serve na própria tela (texto curto de ajuda), especialmente webhooks e eventos.
+- Todo texto vindo da API passa por `esc()` antes de entrar em `innerHTML` (nomes, mensagens, push names e URLs vêm de terceiros: XSS).
+- Português do Brasil; todo campo novo ganha uma frase de "para que serve" (`hint`/`help`), com aviso quando afeta o risco de banimento (ex.: Sempre online).
+- Com token de instância (`info.auth === 'instance'`), esconda o que exige a chave global: criar, excluir, gerar token.
+- Ação destrutiva (deslogar, excluir, gerar token) pede `confirm()`.
+- Nova aba: acrescente em `TABS` e `TAB_RENDER`, e explique no Guia (`renderGuide`).
 
-## PWA
+## Celular e PWA
 
-- `manifest.webmanifest`, ícones em `public/icons/` (192, 512, maskable, apple-touch, SVG) e `sw.js` registrado no fim do `app.js`.
-- `sw.js`: rede primeiro, cache só como reserva offline. **Nunca** coloque `/api` ou `/health` em cache: status e QR precisam ser frescos, e cache guardaria dados autenticados. Ao mudar a lista `SHELL`, suba a versão em `CACHE`.
-- No celular, o cabeçalho não pode ter `backdrop-filter`: ele vira o bloco de contenção da barra de abas `position: fixed` e ela some do rodapé.
-- Pensar primeiro no celular: botões grandes, inputs com 16px (sem zoom no iOS), `env(safe-area-inset-*)`.
+- Até 860px o menu lateral vira faixa de abas rolável; até 720px a lista vira uma coluna, o Chat mostra lista **ou** conversa (`.chat.has-open`) e os botões do formulário de bot ficam presos acima da barra inferior.
+- Inputs com 16px (sem zoom no iOS), `env(safe-area-inset-*)`, o cabeçalho não pode ter `backdrop-filter` no celular (prenderia a barra fixa).
+- `sw.js`: rede primeiro, cache só como reserva offline. **Nunca** coloque `/api`, `/health` ou as rotas da Evolution em cache. Ao mudar o painel, suba a versão em `CACHE`.
+- Para conferir visualmente: suba o servidor e tire prints com Playwright em 1366px e 390px (lista, Dashboard, Webhook, um bot, Chat).

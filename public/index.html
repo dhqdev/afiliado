@@ -30,11 +30,11 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Ballys</span></div>
+    <a class="brand" href="#/"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Ballys</span></a>
     <nav class="tabs" id="tabs" hidden>
-      <button data-view="connections" class="tab active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><span>Conexões</span></button>
-      <button data-view="guide" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg><span>Guia</span></button>
-      <button data-view="settings" class="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
+      <a href="#/" data-view="instances" class="tab"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span>Instâncias</span></a>
+      <a href="#/guia" data-view="guide" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg><span>Guia</span></a>
+      <a href="#/ajustes" data-view="settings" class="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></a>
     </nav>
     <div class="top-actions">
       <button id="btn-install" class="ghost small" hidden>Instalar app</button>
@@ -43,49 +43,18 @@
 
   <div id="offline" class="offline" hidden>Sem internet. Os dados voltam a atualizar quando a conexão voltar.</div>
 
-  <main>
-    <!-- login -->
+  <main id="main">
     <section id="login" class="login" hidden>
       <div id="login-bia" class="bia-hero"></div>
       <h1>Oi, eu sou a Bia</h1>
-      <p class="muted">Cuido dos seus números de WhatsApp aqui no Ballys. Para entrar, use a <code>API_KEY</code> definida na stack; ela fica salva só neste aparelho.</p>
+      <p class="muted">Cuido dos seus números de WhatsApp aqui no Ballys. Entre com a <code>API_KEY</code> da stack (vê tudo) ou com o token de uma instância (vê só ela). Fica salvo só neste aparelho.</p>
       <form id="login-form">
-        <input id="login-key" type="password" placeholder="API key" autocomplete="current-password" required>
+        <input id="login-key" type="password" placeholder="API key ou token da instância" autocomplete="current-password" required>
         <button type="submit">Entrar</button>
         <p id="login-error" class="error" hidden></p>
       </form>
     </section>
-
-    <!-- conexões -->
-    <section id="view-connections" class="view" hidden>
-      <div class="view-head">
-        <div>
-          <h1>Conexões</h1>
-          <p id="summary" class="muted"></p>
-        </div>
-        <button id="btn-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nova conexão</button>
-      </div>
-      <div id="bia-say" class="bia-say" hidden></div>
-      <div id="instances" class="instances"></div>
-      <div id="empty" class="empty" hidden>
-        <div id="empty-bia"></div>
-        <p><strong>Vamos ligar o primeiro número?</strong></p>
-        <p class="muted">Crie uma conexão, leia o QR code com o celular e eu cuido do resto: mensagens chegando, webhooks e reconexão.</p>
-        <button id="btn-new-empty">Criar conexão</button>
-      </div>
-    </section>
-
-    <!-- guia -->
-    <section id="view-guide" class="view" hidden>
-      <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pela Bia.</p></div></div>
-      <div id="guide" class="guide"></div>
-    </section>
-
-    <!-- ajustes -->
-    <section id="view-settings" class="view" hidden>
-      <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Personalize o painel. Fica salvo só neste aparelho.</p></div></div>
-      <div id="settings" class="settings"></div>
-    </section>
+    <div id="view"></div>
   </main>
 
   <!-- modal / folha inferior no celular -->

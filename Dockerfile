@@ -1,8 +1,13 @@
 # Imagem multi-arch (amd64 e arm64). Na Oracle Always Free (Ampere/arm64) o Docker puxa a variante arm64 sozinho.
-FROM node:22-alpine AS deps
+# As dependências são instaladas na arquitetura de quem builda (sem emulação QEMU, onde o npm
+# trava com "Illegal instruction") e o npm baixa os binários da arquitetura de destino.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS deps
+ARG TARGETARCH
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN CPU=$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH") \
+ && npm ci --omit=dev --ignore-scripts --os=linux --cpu=$CPU --libc=musl \
+ && npm cache clean --force
 
 FROM node:22-alpine
 ENV NODE_ENV=production \

@@ -33,7 +33,7 @@ Nas variáveis do serviço Ballys:
 1. Conecte o número **leitor** e entre nos grupos de ofertas.
 2. Abra a conexão › **Grupos**. Aparecem todos os grupos com nome, ID e participantes. Toque no ID para copiar.
 3. Ligue **Acompanhar** nos grupos de onde quer capturar.
-4. Ligue **Mandar ao webhook só os grupos acompanhados**. Conversas privadas e os outros grupos continuam gravados, mas não disparam o n8n.
+4. Ligue **Mandar aos eventos só os grupos acompanhados**. Conversas privadas e os outros grupos continuam gravados, mas não disparam o n8n.
 
 As mensagens dos grupos acompanhados chegam com `"watched": true` no webhook. Pela API: `GET /api/instances/:name/groups`, `PUT`/`DELETE /api/instances/:name/groups/watched/:jid` e `PATCH /api/instances/:name { "onlyWatchedGroups": true }`.
 
@@ -48,7 +48,7 @@ No n8n, crie duas credenciais:
 | Ballys API | Header Auth | `apikey` | a `API_KEY` do Ballys |
 | Ballys Webhook | Header Auth | `x-webhook-token` | o `WEBHOOK_TOKEN` do Ballys |
 
-Abra o fluxo, preencha o nó **CONFIG** (endereço do Ballys, conexões leitora e postadora, ID do seu grupo, tags de afiliado) e ative. Copie a *Production URL* do webhook e cole no Webhook da conexão **leitora** (painel › conexão › Webhook), só com o evento `messages.upsert`.
+Abra o fluxo, preencha o nó **CONFIG** (endereço do Ballys, conexões leitora e postadora, ID do seu grupo, tags de afiliado) e ative. Copie a *Production URL* do webhook e cole no Webhook da conexão **leitora** (painel › instância › Eventos › Webhook), só com o evento `MESSAGES_UPSERT`.
 
 ## Como a foto é repostada
 

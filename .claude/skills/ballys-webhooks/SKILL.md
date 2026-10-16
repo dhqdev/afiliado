@@ -1,59 +1,41 @@
 ---
 name: ballys-webhooks
-description: Webhooks do Ballys (eventos connection.update, qrcode.updated, messages.upsert, messages.update), formato do payload, webhook global vs. por conexão, token e tentativas. Use ao mexer em src/webhook.js, criar um evento novo ou integrar com o n8n.
+description: Eventos do Ballys no formato da Evolution (25 eventos, MESSAGES_UPSERT etc.) e seus destinos: webhook global e por instância (por eventos, base64, cabeçalhos), WebSocket em /ws e RabbitMQ. Use ao mexer em src/events.js, src/webhook.js, src/transports/, criar um evento ou integrar com o n8n.
 ---
 
-# Webhooks
+# Eventos: webhook, WebSocket e RabbitMQ
 
-Código em `src/webhook.js`; os disparos acontecem em `src/instance-manager.js`.
+- `src/events.js`: catálogo `EVENTS` (chave em MAIÚSCULAS → explicação que o painel mostra), `DEFAULT_EVENTS`, `toEventKey` (`messages.upsert`/`messages-upsert` → `MESSAGES_UPSERT`), `toEventName` (`MESSAGES_UPSERT` → `messages.upsert`; `GROUP_PARTICIPANTS_UPDATE` → `group-participants.update`, igual à Evolution) e `emitEvent(instance, KEY, data)`.
+- `src/webhook.js`: `deliverWebhook` (POST, 10 s, 3 tentativas), `webhookUrlFor` (por eventos: URL + `/messages-upsert`), `webhookHeaders` (`x-ballys-event`; com `WEBHOOK_TOKEN`, `x-webhook-token` e `x-ballys-signature: sha256=<HMAC do corpo>`), `testWebhook`.
+- `src/transports/websocket.js`: `/ws?apikey=&instance=`; a API key global sem `instance` ouve todas. `src/transports/rabbitmq.js`: exchange topic `RABBITMQ_EXCHANGE` (padrão `ballys`), routing key `<instância>.<evento>`.
+- Disparo: `inst.emit('KEY', data)` em `src/instance-manager.js` (nunca lança; falha vira log).
 
 ## Destinos
 
-`dispatchWebhook(instance, event, data)` monta a lista de URLs:
+1. **Global**: `WEBHOOK_URL` com `WEBHOOK_EVENTS` (aceita os dois formatos de nome) e `WEBHOOK_BY_EVENTS`.
+2. **Por instância**: `instances.events` (JSONB) = `{ webhook: { enabled, url, byEvents, base64, headers, events }, websocket: { enabled, events }, rabbitmq: { enabled, events } }`. Lista vazia = `DEFAULT_EVENTS`. Normalizado por `normalizeEventsConfig` (valida a URL quando ligado). Configurado no painel (Eventos), em `PUT /api/instances/:name/events` ou em `POST /webhook/set/:instance` (formato Evolution).
 
-1. **Global** — `WEBHOOK_URL`, se o evento estiver em `WEBHOOK_EVENTS`. Recebe de todas as conexões.
-2. **Da conexão** — `instances.webhook_url`, filtrado por `webhook_events` da conexão (ou, se vazio, por `WEBHOOK_EVENTS`). Configurado no painel (botão Webhook) ou em `PATCH /api/instances/:name`.
-
-A mesma URL não recebe duas vezes. Sem destino, nada é feito.
+A mesma URL não recebe duas vezes. A migração 3 converteu o antigo `webhook_url`/`webhook_events` em `events.webhook`; `PATCH /api/instances/:name` com `webhookUrl` continua funcionando.
 
 ## Só grupos acompanhados
 
-Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na tela Grupos do painel), `messages.upsert` e `messages.update` só disparam o webhook para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. `connection.update` e `qrcode.updated` saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`.
-
-## Entrega
-
-- `POST` JSON, `content-type: application/json`, timeout de 10 s.
-- Cabeçalhos em `webhookHeaders()`: `x-ballys-event` sempre; com `WEBHOOK_TOKEN`, também `x-webhook-token` (o n8n confere com Header Auth) e `x-ballys-signature: sha256=<HMAC-SHA256 do corpo>`.
-- 3 tentativas com espera de 1 s e 2 s; depois só um `warn` no log (`falha ao entregar webhook`). **Não há fila persistente**: se o destino ficar fora do ar, eventos se perdem. Quem precisa de garantia consulta `GET /api/instances/:name/messages`.
-- É disparado sem `await`: não atrasa o processamento de eventos do Baileys.
+Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na aba Grupos do painel), `MESSAGES_UPSERT` e `MESSAGES_UPDATE`/`MESSAGES_DELETE` só saem (webhook, WebSocket, RabbitMQ) para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. Os outros eventos saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`. Os bots e o Chatwoot continuam recebendo tudo.
 
 ## Formato
 
 ```json
-{ "event": "messages.upsert", "instance": "vendas", "data": { ... }, "date_time": "2026-10-15T13:00:00.000Z" }
+{ "event": "messages.upsert", "instance": "vendas", "data": { ... }, "destination": "https://...", "date_time": "...", "sender": "5511...@s.whatsapp.net", "server_url": "https://baileys.tekvosoft.com" }
 ```
 
-| Evento | Quando | `data` |
-| --- | --- | --- |
-| `connection.update` | toda mudança de status | `{ status, phone, reason? }` |
-| `qrcode.updated` | cada QR novo | `{ qr, image (data URL), pairingCode, attempt }` |
-| `messages.upsert` | mensagem nova (`type` `notify` ou `append`) | `{ type, ...summarizeMessage(msg), mediaUrl, message }`: campos achatados (`id`, `chat`, `replyTo`, `isGroup`, `fromMe`, `sender`, `phone`, `pushName`, `text`, `messageType`, `mediaType`, `hasMedia`, `quotedId`, `timestamp`) + `watched` (grupo marcado em `watched_groups`) + `message` = `WebMessageInfo` completo via `toPlain` |
-| `messages.update` | entregue/lida/apagada/editada | `{ key, update }` |
+`MESSAGES_UPSERT`/`SEND_MESSAGE` vêm de `messageEventData()`: campos da Evolution (`key`, `pushName`, `message`, `messageType`, `messageTimestamp`, `instanceId`, `source`) mais os atalhos do Ballys de `summarizeMessage()` (`replyTo`, `phone`, `text`, `fromMe`, `isGroup`, `hasMedia`, `mediaType`, `mediaUrl`...) e `watched` (grupo marcado em `watched_groups`). Com **Webhook Base64**, `data.message.base64` leva a mídia. `CONNECTION_UPDATE` tem `state` (`open`/`connecting`/`close`) e `status` do Ballys.
 
-Dicas para quem consome (n8n; guia completo em `docs/integracoes.md`, fluxos em `integrations/n8n/`):
+Os fluxos em `integrations/n8n/` leem `body.data.text/replyTo/pushName/fromMe`: não renomeie esses campos.
 
-- Responda para `data.replyTo` (já resolve LID → número via `remoteJidAlt`/`participantAlt`). Novos campos achatados entram em `summarizeMessage()` em `src/utils.js`, com teste.
-- `data.mediaUrl` = `PUBLIC_URL` + `/api/instances/:name/messages/:id/media` (rota que baixa e descriptografa com `downloadMediaMessage`).
-
-- Ignore `message.key.fromMe === true` se quiser só o que o cliente mandou (mensagens enviadas pelo próprio número, inclusive pelo celular, também chegam).
-- `message.key.remoteJid` termina em `@g.us` para grupos; em grupos o autor está em `message.key.participant`.
-- `text` já resolve legenda de mídia, resposta de botão/lista e reação; para mídia use `messageType` (`imageMessage`, `audioMessage`...).
-- `messages.update` com `update.status` 4 = lida, 3 = entregue.
+Dicas para quem consome: responda para `data.replyTo`; ignore `fromMe: true` para o bot não falar sozinho; grupos terminam em `@g.us`; `messages.update` com status 4 = lida.
 
 ## Adicionar um evento
 
-1. Dispare com `dispatchWebhook(this, 'nome.evento', dados)` no handler do `Instance`.
-2. Inclua o nome no padrão de `WEBHOOK_EVENTS` em `src/config.js` só se ele deve ir por padrão, e no placeholder do campo "Eventos" do modal de webhook do painel (`public/app.js`).
-3. Documente na seção Webhooks do `README.md` e nesta skill.
-4. Passe objetos do Baileys por `toPlain()` antes de mandar (Buffers e Longs não viram JSON sozinhos).
-5. Nunca mande credenciais ou chaves em um webhook.
+1. Acrescente a chave e a explicação em `EVENTS` (o painel e o Guia mostram sozinhos).
+2. Dispare com `this.emit('CHAVE', toPlain(dados))` no handler do `Instance`.
+3. Só entre em `DEFAULT_EVENTS` se for essencial (cada evento padrão é uma chamada a mais em todo webhook).
+4. Documente no README (Webhooks) e nesta skill; nunca mande credenciais em evento.

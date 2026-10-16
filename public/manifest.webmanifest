@@ -18,7 +18,7 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
   ],
   "shortcuts": [
-    { "name": "Nova conexão", "url": "/?acao=nova", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Guia", "url": "/?aba=guide", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Nova instância", "url": "/?acao=nova", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Guia", "url": "/#/guia", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

@@ -49,6 +49,12 @@ services:
       # recomendado: openssl rand -hex 24 (vai em x-webhook-token e assina o corpo em x-ballys-signature)
       - WEBHOOK_TOKEN=
       - WEBHOOK_EVENTS=connection.update,qrcode.updated,messages.upsert,messages.update
+      # true = cada evento vai para WEBHOOK_URL/<evento>, ex.: .../messages-upsert (igual "Webhook by Events" da Evolution)
+      - WEBHOOK_BY_EVENTS=false
+      # --- RabbitMQ (opcional): ligue por instância em Eventos › RabbitMQ no painel ---
+      # ex.: amqp://usuario:senha@rabbitmq:5672 (vazio = desligado)
+      - RABBITMQ_URI=
+      - RABBITMQ_EXCHANGE=ballys
       # --- Geral ---
       - TZ=America/Sao_Paulo
       - LOG_LEVEL=info

@@ -1,35 +1,42 @@
-import { timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
+import { authMiddleware, canAccess, requireGlobal } from '../auth.js'
+import {
+  BOT_TYPES,
+  OPTIONS,
+  TRIGGER_OPERATORS,
+  TRIGGER_TYPES,
+  changeSessionStatus,
+  defaultOptions,
+  deleteBot,
+  listBots,
+  listSessions,
+  saveBot,
+  startBot
+} from '../chatbots/engine.js'
+import { CHATWOOT_FIELDS, publicChatwoot, setChatwoot } from '../chatwoot.js'
 import { config } from '../config.js'
 import { query } from '../db.js'
+import { DEFAULT_EVENTS, EVENTS } from '../events.js'
+import { mediaContent } from '../messages.js'
+import { findChats, findMessages, stats } from '../operations.js'
+import { PROXY_PROTOCOLS, publicProxy, testProxy } from '../proxy.js'
+import { rabbitStatus } from '../transports/rabbitmq.js'
+import { wsClients } from '../transports/websocket.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
 import { testWebhook } from '../webhook.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 
-function safeEqual(a, b) {
-  const ba = Buffer.from(String(a))
-  const bb = Buffer.from(String(b))
-  return ba.length === bb.length && timingSafeEqual(ba, bb)
-}
-
-/** Aceita a chave em "apikey: <chave>" ou "Authorization: Bearer <chave>". */
-function requireApiKey(req, res, next) {
-  const bearer = req.get('authorization')?.replace(/^Bearer\s+/i, '')
-  const key = req.get('apikey') || bearer
-  if (!key || !safeEqual(key, config.apiKey)) return res.status(401).json({ error: 'API key inválida' })
-  next()
-}
-
 export function apiRouter(manager) {
   const r = Router()
-  r.use(requireApiKey)
+  r.use(authMiddleware(manager))
 
   const load = req => {
     const inst = manager.get(req.params.name)
-    if (!inst) throw httpError(404, `conexão "${req.params.name}" não encontrada`)
+    if (!inst || !canAccess(req, req.params.name)) throw httpError(404, `conexão "${req.params.name}" não encontrada`)
     return inst
   }
+  const view = inst => inst.view({ token: true })
 
   /** Opções de envio aceitas em qualquer rota de mensagem (veja Instance.send). */
   const sendOpts = body => ({
@@ -38,9 +45,18 @@ export function apiRouter(manager) {
     typingMs: body.typingMs
   })
 
-  // configuração global (sem segredos), para o painel explicar o que está ativo
+  // configuração global (sem segredos) e os catálogos que o painel usa para montar e explicar as telas
   r.get('/info', (req, res) => {
     res.json({
+      auth: req.auth.global ? 'global' : 'instance',
+      publicUrl: config.publicUrl,
+      events: EVENTS,
+      defaultEvents: DEFAULT_EVENTS,
+      bots: { types: BOT_TYPES, options: OPTIONS, defaults: defaultOptions(), triggerTypes: TRIGGER_TYPES, triggerOperators: TRIGGER_OPERATORS },
+      chatwootFields: CHATWOOT_FIELDS,
+      proxyProtocols: PROXY_PROTOCOLS,
+      rabbitmq: rabbitStatus(),
+      websocket: { path: '/ws', clients: wsClients() },
       browserName: config.browserName,
       storeMessages: config.storeMessages,
       messagesRetentionDays: config.messagesRetentionDays,
@@ -55,32 +71,108 @@ export function apiRouter(manager) {
   // --- conexões ---
 
   r.get('/instances', (req, res) => {
-    res.json(manager.list())
+    res.json(manager.list().filter(i => canAccess(req, i.name)).map(view))
   })
 
   r.post('/instances', async (req, res) => {
-    const { name, webhookUrl, webhookEvents, connect = true, pairingPhone } = req.body || {}
+    requireGlobal(req)
+    const { name, webhookUrl, webhookEvents, connect = true, pairingPhone, token, settings, events, proxy } = req.body || {}
     if (!INSTANCE_NAME_RE.test(name || '')) throw httpError(400, 'nome inválido: use letras, números, "-" ou "_" (até 64)')
-    const inst = await manager.create(name, { webhookUrl, webhookEvents })
+    const inst = await manager.create(name, { webhookUrl, webhookEvents, token, settings, events, proxy })
     if (connect) await inst.connect({ pairingPhone })
-    res.status(201).json(inst)
+    res.status(201).json(view(inst))
   })
 
   r.get('/instances/:name', (req, res) => {
-    res.json(load(req))
+    res.json(view(load(req)))
   })
 
   r.patch('/instances/:name', async (req, res) => {
     const { webhookUrl, webhookEvents, onlyWatchedGroups } = req.body || {}
-    res.json(await manager.update(load(req), { webhookUrl, webhookEvents, onlyWatchedGroups }))
+    res.json(view(await manager.update(load(req), { webhookUrl, webhookEvents, onlyWatchedGroups })))
   })
+
+  r.post('/instances/:name/token', async (req, res) => {
+    requireGlobal(req)
+    res.json({ token: await manager.regenerateToken(load(req)) })
+  })
+
+  r.get('/instances/:name/stats', async (req, res) => res.json(await stats(load(req))))
+
+  // --- configurações (aba Configurações › Comportamento) ---
+  r.get('/instances/:name/settings', (req, res) => res.json(load(req).settings))
+  r.put('/instances/:name/settings', async (req, res) => res.json(await manager.setSettings(load(req), req.body || {})))
+
+  // --- eventos: webhook, WebSocket, RabbitMQ ---
+  r.get('/instances/:name/events', (req, res) => res.json(load(req).events))
+  r.put('/instances/:name/events', async (req, res) => res.json(await manager.setEvents(load(req), req.body || {})))
 
   r.post('/instances/:name/webhook/test', async (req, res) => {
     const inst = load(req)
     const url = req.body?.url || inst.webhookUrl || config.webhookUrl
     if (!url) throw httpError(400, 'nenhum webhook configurado para testar')
     if (!/^https?:\/\//i.test(url)) throw httpError(400, 'a URL do webhook deve começar com http:// ou https://')
-    res.json({ url, ...(await testWebhook(url, inst.name)) })
+    res.json({ url, ...(await testWebhook(url, inst.name, req.body?.headers || inst.events.webhook?.headers)) })
+  })
+
+  // --- proxy ---
+  r.get('/instances/:name/proxy', (req, res) => res.json(publicProxy(load(req).proxy)))
+  r.put('/instances/:name/proxy', async (req, res) => res.json(publicProxy(await manager.setProxy(load(req), req.body || {}))))
+  r.post('/instances/:name/proxy/test', async (req, res) => {
+    const inst = load(req)
+    const input = { ...inst.proxy, ...(req.body || {}) }
+    if (!req.body?.password) input.password = inst.proxy.password
+    res.json(await testProxy(input))
+  })
+
+  // --- Chatwoot ---
+  r.get('/instances/:name/chatwoot', (req, res) => {
+    const inst = load(req)
+    res.json(publicChatwoot(inst.chatwoot, inst))
+  })
+  r.put('/instances/:name/chatwoot', async (req, res) => res.json(await setChatwoot(load(req), req.body || {})))
+
+  // --- chatbots ---
+  r.get('/instances/:name/bots', async (req, res) => res.json(await listBots(load(req).name, req.query.type)))
+  r.post('/instances/:name/bots', async (req, res) => res.status(201).json(await saveBot(load(req).name, req.body || {})))
+  r.put('/instances/:name/bots/:id', async (req, res) => res.json(await saveBot(load(req).name, req.body || {}, Number(req.params.id))))
+  r.delete('/instances/:name/bots/:id', async (req, res) => {
+    await deleteBot(load(req).name, Number(req.params.id))
+    res.status(204).end()
+  })
+  r.get('/instances/:name/bot-sessions', async (req, res) => res.json(await listSessions(load(req).name, Number(req.query.botId) || null)))
+  r.post('/instances/:name/bot-sessions', async (req, res) => {
+    res.json(await changeSessionStatus(load(req).name, toJid(req.body?.remoteJid), req.body?.status))
+  })
+  r.post('/instances/:name/bots/:id/start', async (req, res) => {
+    const inst = load(req)
+    const jid = await inst.resolveRecipient(req.body?.number || req.body?.remoteJid)
+    res.status(201).json(await startBot(inst, Number(req.params.id), jid, req.body?.text || ''))
+  })
+
+  r.get('/instances/:name/openai-creds', async (req, res) => {
+    const { rows } = await query('SELECT id, name, created_at FROM openai_creds WHERE instance_name = $1 ORDER BY id', [load(req).name])
+    res.json(rows)
+  })
+  r.post('/instances/:name/openai-creds', async (req, res) => {
+    const inst = load(req)
+    const { name, apiKey } = req.body || {}
+    if (!name || !apiKey) throw httpError(400, 'informe um nome e a chave')
+    const { rows } = await query('INSERT INTO openai_creds (instance_name, name, api_key) VALUES ($1, $2, $3) RETURNING id, name, created_at', [inst.name, name, apiKey])
+    res.status(201).json(rows[0])
+  })
+  r.delete('/instances/:name/openai-creds/:id', async (req, res) => {
+    const inst = load(req)
+    const { rows } = await query("SELECT 1 FROM bots WHERE instance_name = $1 AND type = 'openai' AND (config->>'credsId')::int = $2 LIMIT 1", [inst.name, Number(req.params.id)])
+    if (rows.length) throw httpError(409, 'essa credencial está em uso por um bot')
+    await query('DELETE FROM openai_creds WHERE id = $1 AND instance_name = $2', [Number(req.params.id), inst.name])
+    res.status(204).end()
+  })
+
+  // --- conversas (aba Chat) ---
+  r.get('/instances/:name/chats', async (req, res) => res.json(await findChats(load(req), req.query)))
+  r.get('/instances/:name/chats/:jid/messages', async (req, res) => {
+    res.json(await findMessages(load(req), { jid: req.params.jid, limit: req.query.limit, offset: req.query.offset }))
   })
 
   r.get('/instances/:name/qr', async (req, res) => {
@@ -91,26 +183,26 @@ export function apiRouter(manager) {
   r.post('/instances/:name/connect', async (req, res) => {
     const inst = load(req)
     await inst.connect({ pairingPhone: req.body?.pairingPhone })
-    res.json(inst)
+    res.json(view(inst))
   })
 
   r.post('/instances/:name/disconnect', async (req, res) => {
     const inst = load(req)
     await inst.stop()
-    res.json(inst)
+    res.json(view(inst))
   })
 
   r.post('/instances/:name/restart', async (req, res) => {
     const inst = load(req)
     await inst.stop()
     await inst.connect()
-    res.json(inst)
+    res.json(view(inst))
   })
 
   r.post('/instances/:name/logout', async (req, res) => {
     const inst = load(req)
     await inst.logout()
-    res.json(inst)
+    res.json(view(inst))
   })
 
   r.delete('/instances/:name', async (req, res) => {
@@ -133,39 +225,28 @@ export function apiRouter(manager) {
   r.post('/instances/:name/messages/media', async (req, res) => {
     const inst = load(req)
     inst.requireOpen()
-    const { number, url, base64, caption, fileName, ptt, seconds, mediaMessageId, mediaInstance } = req.body || {}
-    let { mediatype = 'image', mimetype } = req.body || {}
-    let media
-    let storedName = null
+    const { number, url, base64, mediaMessageId, mediaInstance } = req.body || {}
+    let content
     if (mediaMessageId) {
       // reaproveita a mídia de uma mensagem gravada (ex.: a foto de uma oferta recebida em outro grupo),
       // inclusive de outra conexão: a automação não precisa baixar nem guardar o arquivo
+      if (mediaInstance && mediaInstance !== req.params.name) requireGlobal(req)
       const source = manager.get(mediaInstance || req.params.name)
       if (!source) throw httpError(404, `conexão "${mediaInstance}" não encontrada`)
       const stored = await source.downloadMedia(mediaMessageId)
       if (!['image', 'video', 'audio', 'document'].includes(stored.mediaType)) throw httpError(400, `a mídia da mensagem é ${stored.mediaType}, não dá para reenviar`)
-      media = stored.buffer
-      mediatype = stored.mediaType
-      mimetype = mimetype || stored.mimetype
-      storedName = stored.fileName
+      content = mediaContent({
+        ...req.body,
+        url: undefined,
+        base64: undefined,
+        media: stored.buffer,
+        mediatype: stored.mediaType,
+        mimetype: req.body.mimetype || stored.mimetype,
+        fileName: req.body.fileName || stored.fileName
+      })
     } else {
       if (!url && !base64) throw httpError(400, 'informe "url", "base64" ou "mediaMessageId"')
-      media = url ? { url } : Buffer.from(base64, 'base64')
-    }
-    if (!['image', 'video', 'audio', 'document'].includes(mediatype)) throw httpError(400, 'mediatype deve ser image, video, audio ou document')
-    const content = { [mediatype]: media }
-    if (caption && mediatype !== 'audio') content.caption = caption
-    if (mimetype) content.mimetype = mimetype
-    if (mediatype === 'document') {
-      content.fileName = fileName || storedName || 'arquivo'
-      content.mimetype = mimetype || 'application/octet-stream'
-    }
-    if (mediatype === 'audio') {
-      // áudio de voz (ptt) só toca como "gravado na hora" se for OGG/Opus; por padrão, OGG vira ptt
-      const isOgg = /ogg|opus/i.test(mimetype || '') || /\.(ogg|opus)(\?|$)/i.test(url || '')
-      content.ptt = ptt === undefined ? isOgg : !!ptt
-      content.mimetype = mimetype || (content.ptt || isOgg ? 'audio/ogg; codecs=opus' : 'audio/mp4')
-      if (Number(seconds) > 0) content.seconds = Math.round(Number(seconds))
+      content = mediaContent(req.body)
     }
     const jid = await inst.resolveRecipient(number)
     const sent = await inst.send(jid, content, sendOpts(req.body))
