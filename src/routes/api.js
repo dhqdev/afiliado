@@ -88,8 +88,8 @@ export function apiRouter(manager) {
   })
 
   r.patch('/instances/:name', async (req, res) => {
-    const { webhookUrl, webhookEvents } = req.body || {}
-    res.json(view(await manager.update(load(req), { webhookUrl, webhookEvents })))
+    const { webhookUrl, webhookEvents, onlyWatchedGroups } = req.body || {}
+    res.json(view(await manager.update(load(req), { webhookUrl, webhookEvents, onlyWatchedGroups })))
   })
 
   r.post('/instances/:name/token', async (req, res) => {
@@ -225,9 +225,29 @@ export function apiRouter(manager) {
   r.post('/instances/:name/messages/media', async (req, res) => {
     const inst = load(req)
     inst.requireOpen()
-    const { number, url, base64 } = req.body || {}
-    if (!url && !base64) throw httpError(400, 'informe "url" ou "base64"')
-    const content = mediaContent(req.body)
+    const { number, url, base64, mediaMessageId, mediaInstance } = req.body || {}
+    let content
+    if (mediaMessageId) {
+      // reaproveita a mídia de uma mensagem gravada (ex.: a foto de uma oferta recebida em outro grupo),
+      // inclusive de outra conexão: a automação não precisa baixar nem guardar o arquivo
+      if (mediaInstance && mediaInstance !== req.params.name) requireGlobal(req)
+      const source = manager.get(mediaInstance || req.params.name)
+      if (!source) throw httpError(404, `conexão "${mediaInstance}" não encontrada`)
+      const stored = await source.downloadMedia(mediaMessageId)
+      if (!['image', 'video', 'audio', 'document'].includes(stored.mediaType)) throw httpError(400, `a mídia da mensagem é ${stored.mediaType}, não dá para reenviar`)
+      content = mediaContent({
+        ...req.body,
+        url: undefined,
+        base64: undefined,
+        media: stored.buffer,
+        mediatype: stored.mediaType,
+        mimetype: req.body.mimetype || stored.mimetype,
+        fileName: req.body.fileName || stored.fileName
+      })
+    } else {
+      if (!url && !base64) throw httpError(400, 'informe "url", "base64" ou "mediaMessageId"')
+      content = mediaContent(req.body)
+    }
     const jid = await inst.resolveRecipient(number)
     const sent = await inst.send(jid, content, sendOpts(req.body))
     res.status(201).json({ id: sent?.key?.id, to: jid })
@@ -285,6 +305,28 @@ export function apiRouter(manager) {
     const jid = await inst.resolveRecipient(number)
     await sock.sendPresenceUpdate(presence, jid)
     res.json({ presence, to: jid })
+  })
+
+  // grupos de que o número participa (id para usar em "number", nome, se é admin e se pode mandar)
+  r.get('/instances/:name/groups', async (req, res) => {
+    res.json(await load(req).listGroups({ refresh: req.query.refresh === 'true' }))
+  })
+
+  // grupos acompanhados (fontes de oferta etc.); funciona mesmo com a conexão desligada
+  r.get('/instances/:name/groups/watched', (req, res) => {
+    const inst = load(req)
+    res.json([...inst.watchedGroups].map(([id, subject]) => ({ id, subject })))
+  })
+
+  r.put('/instances/:name/groups/watched/:jid', async (req, res) => {
+    const inst = load(req)
+    await inst.watchGroup(req.params.jid, req.body?.subject)
+    res.json({ id: req.params.jid, subject: inst.watchedGroups.get(req.params.jid), watched: true })
+  })
+
+  r.delete('/instances/:name/groups/watched/:jid', async (req, res) => {
+    await load(req).unwatchGroup(req.params.jid)
+    res.status(204).end()
   })
 
   r.post('/instances/:name/check-numbers', async (req, res) => {

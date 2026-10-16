@@ -337,3 +337,18 @@ dialog::backdrop { background: rgba(9,9,11,.45); backdrop-filter: blur(3px); }
 }
 @media (display-mode: standalone) { .topbar #btn-install { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* --- grupos (aba Conversas › Grupos) --- */
+.groups { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: auto; max-height: 60dvh; }
+.groups > p { padding: 12px; margin: 0; }
+.group { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.group + .group { border-top: 1px solid var(--border); }
+.group-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.group-name { font-weight: 500; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.group .tag { font-size: 11px; font-weight: 500; color: var(--muted); background: var(--surface-2); border-radius: 6px; padding: 1px 6px; }
+.group-id { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; max-width: 100%; background: transparent; color: var(--muted); border: 0; padding: 0; font-size: 12px; white-space: normal; text-align: left; box-shadow: none; }
+.group-id:hover { color: var(--text); filter: none; background: transparent; }
+.group-id svg { width: 13px; height: 13px; flex: none; }
+.group-id code { overflow-wrap: anywhere; }
+.group-watch { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; cursor: pointer; font-weight: 400; }
+.group-watch small { font-size: 11px; color: var(--muted); }

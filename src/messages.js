@@ -4,6 +4,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 
 /** URL (http/https) ou base64 (com ou sem "data:...;base64,") -> o que o Baileys aceita */
 export function mediaSource(value) {
+  if (Buffer.isBuffer(value)) return value
   const v = String(value || '').trim()
   if (!v) throw httpError(400, 'informe a mídia (URL ou base64)')
   if (/^https?:\/\//i.test(v)) return { url: v }

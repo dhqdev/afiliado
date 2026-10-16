@@ -116,12 +116,19 @@ Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Be
 | Método | Rota | Corpo / parâmetros |
 | --- | --- | --- |
 | POST | `/api/instances/:name/messages/text` | `{ "number", "text" }` |
-| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64", "caption"?, "fileName"?, "mimetype"?, "ptt"?, "seconds"? }` |
+| POST | `/api/instances/:name/messages/media` | `{ "number", "mediatype": "image\|video\|audio\|document", "url" ou "base64" ou "mediaMessageId", "caption"?, "fileName"?, "mimetype"?, "ptt"?, "seconds"? }` |
 | GET | `/api/instances/:name/messages` | `?number=`, `?limit=` (até 500), `?full=true` |
 | GET | `/api/instances/:name/messages/:id/media` | baixa a mídia de uma mensagem; `?format=base64` devolve JSON |
 | POST | `/api/instances/:name/chats/read` | `{ "number" }`: marca a conversa como lida |
 | POST | `/api/instances/:name/presence` | `{ "presence": "available\|unavailable\|composing\|recording\|paused", "number"? }` |
 | POST | `/api/instances/:name/check-numbers` | `{ "numbers": [...] }`: quais têm WhatsApp (até 50) |
+| GET | `/api/instances/:name/groups` | grupos de que o número participa: `id` (use em `number`), `subject`, `size`, `isAdmin`, `canSend`, `watched`; `?refresh=true` ignora o cache de 10 min |
+| GET | `/api/instances/:name/groups/watched` | grupos marcados como "acompanhados" |
+| PUT / DELETE | `/api/instances/:name/groups/watched/:jid` | marca / desmarca um grupo como acompanhado; o PUT aceita `{ "subject"? }` |
+
+`mediaMessageId` reenvia a mídia de uma mensagem já gravada (o `id` que chegou no webhook), com legenda nova, sem a automação baixar o arquivo. A mensagem pode ser de outra conexão: passe `"mediaInstance": "<conexão>"`. O tipo (`image`, `video`...) vem da mensagem original. Uso típico: repostar a foto de uma oferta no seu grupo (veja [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md)).
+
+Grupos **acompanhados** são os que a sua automação lê (por exemplo, grupos de ofertas). No painel, abra a conexão › *Grupos* para ver todos os grupos com o ID e ligar *Acompanhar*. As mensagens desses grupos chegam no webhook com `"watched": true`. Com `onlyWatchedGroups: true` na conexão, só elas disparam o webhook (conversas privadas também ficam de fora); o resto continua gravado no banco.
 
 `number` aceita máscara (`+55 (11) 99999-0000`), o `replyTo` do webhook ou um grupo (`...@g.us`); o Ballys confere no WhatsApp e corrige o 9º dígito. Os envios aceitam também `"presence": false` (sem "digitando..."), `"delay"` (ms extras) e `"typingMs"` (duração exata do "digitando...").
 
@@ -134,7 +141,7 @@ Cada envio entra na fila da conexão e imita uma pessoa, então a resposta leva 
 | GET | `/health` | saúde (sem chave) |
 | GET | `/api/info` | configuração ativa, sem segredos |
 | GET / POST | `/api/instances` | lista / cria `{ "name", "webhookUrl"?, "webhookEvents"?, "pairingPhone"?, "connect"?: true }` |
-| GET / PATCH / DELETE | `/api/instances/:name` | status / altera `webhookUrl` e `webhookEvents` / apaga tudo |
+| GET / PATCH / DELETE | `/api/instances/:name` | status / altera `webhookUrl`, `webhookEvents` e `onlyWatchedGroups` / apaga tudo |
 | GET | `/api/instances/:name/qr` | `{ status, qr, image, pairingCode }` |
 | POST | `/api/instances/:name/connect` | conecta (gera QR); aceita `{ "pairingPhone" }` |
 | POST | `/api/instances/:name/disconnect` \| `restart` \| `logout` | pausa sem deslogar / reconecta / remove o aparelho |
@@ -213,6 +220,7 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | Documento | Assunto |
 | --- | --- |
 | [docs/integracoes.md](docs/integracoes.md) | n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs; formato do webhook; mídia |
+| [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | capturar ofertas de outros grupos e repostar com seu link de afiliado (Ballys + n8n) |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |
 | [docs/como-funciona.md](docs/como-funciona.md) | como o Baileys funciona e as decisões do projeto |
 | [docs/pontos-criticos.md](docs/pontos-criticos.md) | riscos conhecidos, o que já foi resolvido e o que vem a seguir |

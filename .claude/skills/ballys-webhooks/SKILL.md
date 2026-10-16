@@ -15,7 +15,11 @@ description: Eventos do Ballys no formato da Evolution (25 eventos, MESSAGES_UPS
 1. **Global**: `WEBHOOK_URL` com `WEBHOOK_EVENTS` (aceita os dois formatos de nome) e `WEBHOOK_BY_EVENTS`.
 2. **Por instância**: `instances.events` (JSONB) = `{ webhook: { enabled, url, byEvents, base64, headers, events }, websocket: { enabled, events }, rabbitmq: { enabled, events } }`. Lista vazia = `DEFAULT_EVENTS`. Normalizado por `normalizeEventsConfig` (valida a URL quando ligado). Configurado no painel (Eventos), em `PUT /api/instances/:name/events` ou em `POST /webhook/set/:instance` (formato Evolution).
 
-A mesma URL não recebe duas vezes. A migração 2 converteu o antigo `webhook_url`/`webhook_events` em `events.webhook`; `PATCH /api/instances/:name` com `webhookUrl` continua funcionando.
+A mesma URL não recebe duas vezes. A migração 3 converteu o antigo `webhook_url`/`webhook_events` em `events.webhook`; `PATCH /api/instances/:name` com `webhookUrl` continua funcionando.
+
+## Só grupos acompanhados
+
+Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na aba Grupos do painel), `MESSAGES_UPSERT` e `MESSAGES_UPDATE`/`MESSAGES_DELETE` só saem (webhook, WebSocket, RabbitMQ) para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. Os outros eventos saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`. Os bots e o Chatwoot continuam recebendo tudo.
 
 ## Formato
 
@@ -23,7 +27,7 @@ A mesma URL não recebe duas vezes. A migração 2 converteu o antigo `webhook_u
 { "event": "messages.upsert", "instance": "vendas", "data": { ... }, "destination": "https://...", "date_time": "...", "sender": "5511...@s.whatsapp.net", "server_url": "https://baileys.tekvosoft.com" }
 ```
 
-`MESSAGES_UPSERT`/`SEND_MESSAGE` vêm de `messageEventData()`: campos da Evolution (`key`, `pushName`, `message`, `messageType`, `messageTimestamp`, `instanceId`, `source`) mais os atalhos do Ballys de `summarizeMessage()` (`replyTo`, `phone`, `text`, `fromMe`, `isGroup`, `hasMedia`, `mediaType`, `mediaUrl`...). Com **Webhook Base64**, `data.message.base64` leva a mídia. `CONNECTION_UPDATE` tem `state` (`open`/`connecting`/`close`) e `status` do Ballys.
+`MESSAGES_UPSERT`/`SEND_MESSAGE` vêm de `messageEventData()`: campos da Evolution (`key`, `pushName`, `message`, `messageType`, `messageTimestamp`, `instanceId`, `source`) mais os atalhos do Ballys de `summarizeMessage()` (`replyTo`, `phone`, `text`, `fromMe`, `isGroup`, `hasMedia`, `mediaType`, `mediaUrl`...) e `watched` (grupo marcado em `watched_groups`). Com **Webhook Base64**, `data.message.base64` leva a mídia. `CONNECTION_UPDATE` tem `state` (`open`/`connecting`/`close`) e `status` do Ballys.
 
 Os fluxos em `integrations/n8n/` leem `body.data.text/replyTo/pushName/fromMe`: não renomeie esses campos.
 

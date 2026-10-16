@@ -50,7 +50,19 @@ const migrations = [
   CREATE INDEX IF NOT EXISTS messages_instance_ts_idx ON messages (instance_name, message_timestamp DESC);
   CREATE INDEX IF NOT EXISTS messages_instance_id_idx ON messages (instance_name, id);
   `,
-  // 2: v2 no estilo Evolution: token por conexão, configurações, eventos, proxy, Chatwoot,
+  // 2: grupos acompanhados (ex.: grupos de ofertas de onde a automação captura) e filtro do webhook
+  `
+  CREATE TABLE IF NOT EXISTS watched_groups (
+    instance_name TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    group_jid     TEXT NOT NULL,
+    subject       TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (instance_name, group_jid)
+  );
+  -- true: messages.upsert só vai para o webhook quando vem de um grupo acompanhado
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS only_watched_groups BOOLEAN NOT NULL DEFAULT false;
+  `,
+  // 3: v2 no estilo Evolution: token por conexão, configurações, eventos, proxy, Chatwoot,
   // contatos/conversas e integrações de chatbot
   `
   ALTER TABLE instances

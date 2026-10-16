@@ -489,7 +489,7 @@ const TABS = [
     items: [['typebot', 'Typebot', 'flow'], ['chatwoot', 'Chatwoot', 'headset'], ['openai', 'OpenAI', 'spark'], ['dify', 'Dify', 'cube'],
       ['flowise', 'Flowise', 'flow'], ['n8n', 'n8n', 'zap'], ['evolutionBot', 'Bot HTTP', 'code']]
   },
-  { group: 'Conversas', items: [['chat', 'Chat', 'chat']] }
+  { group: 'Conversas', items: [['chat', 'Chat', 'chat'], ['grupos', 'Grupos', 'users']] }
 ]
 
 async function renderInstance(prev) {
@@ -1247,6 +1247,91 @@ async function tabChat(inst, pane) {
   paneTimer = setInterval(() => document.hidden || loadMsgs().catch(() => {}), Math.max(prefs.poll || 5, 3) * 1000)
 }
 
+// --- Conversas › Grupos: IDs e grupos acompanhados ---
+
+async function tabGroups(inst, pane) {
+  const name = inst.name
+  pane.innerHTML = `
+    ${paneHead('Grupos', '<b>Acompanhar</b> marca o grupo como fonte (ex.: grupo de ofertas de onde a automação captura). Os eventos das mensagens desses grupos levam <code>watched: true</code>. Toque no ID para copiar.',
+      '<button type="button" class="ghost" id="gr-refresh">Atualizar lista</button>')}
+    <div class="card">
+      ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o n8n.', inst.onlyWatchedGroups)}
+      <input id="gr-search" type="search" placeholder="Buscar grupo pelo nome ou ID" autocomplete="off">
+      <div class="groups" id="gr-list"><p class="muted">Carregando grupos...</p></div>
+    </div>`
+  let groups = []
+  const render = () => {
+    const q = ($('#gr-search')?.value || '').trim().toLowerCase()
+    const list = groups.filter(g => !q || String(g.subject || '').toLowerCase().includes(q) || g.id.includes(q))
+    const box = $('#gr-list')
+    if (!box) return
+    box.innerHTML = list.length
+      ? list.map(g => `<div class="group">
+          <div class="group-info">
+            <div class="group-name">${esc(g.subject || '(sem nome)')}${g.isAdmin ? '<span class="tag">admin</span>' : ''}${g.canSend === false ? '<span class="tag">só admins postam</span>' : ''}</div>
+            <button type="button" class="group-id" data-copy="${esc(g.id)}" title="Copiar ID">${icon('copy')}<code>${esc(g.id)}</code></button>
+            ${g.size ? `<div class="hint">${g.size} participantes</div>` : ''}
+          </div>
+          <label class="group-watch" title="Acompanhar"><input type="checkbox" class="switch" data-watch="${esc(g.id)}" ${g.watched ? 'checked' : ''}><small>Acompanhar</small></label>
+        </div>`).join('')
+      : `<p class="muted">${groups.length ? 'Nenhum grupo com esse nome.' : 'Nenhum grupo encontrado.'}</p>`
+  }
+  const load = async refresh => {
+    try {
+      const watched = await api(`/instances/${enc(name)}/groups/watched`)
+      if (inst.status === 'open') {
+        groups = await api(`/instances/${enc(name)}/groups${refresh ? '?refresh=true' : ''}`)
+        // acompanhados de que o número saiu continuam na lista, para dar para desmarcar
+        for (const w of watched) if (!groups.some(g => g.id === w.id)) groups.push({ ...w, watched: true, gone: true })
+      } else {
+        groups = watched.map(w => ({ ...w, watched: true }))
+        toast('Conexão desligada: mostrando só os grupos acompanhados')
+      }
+      render()
+    } catch (err) {
+      const box = $('#gr-list')
+      if (box) box.innerHTML = `<p class="error">${esc(err.message)}</p>`
+    }
+  }
+  $('#gr-search').addEventListener('input', render)
+  $('#gr-refresh').addEventListener('click', () => load(true))
+  pane.querySelector('input[name="onlyWatchedGroups"]').addEventListener('change', async e => {
+    try {
+      await api(`/instances/${enc(name)}`, { method: 'PATCH', body: { onlyWatchedGroups: e.target.checked } })
+      inst.onlyWatchedGroups = e.target.checked
+      toast(e.target.checked ? 'Eventos só com os grupos acompanhados' : 'Eventos com todas as conversas')
+    } catch (err) {
+      e.target.checked = !e.target.checked
+      toast(err.message)
+    }
+  })
+  $('#gr-list').addEventListener('click', async e => {
+    const b = e.target.closest('[data-copy]')
+    if (!b) return
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy)
+      toast('ID copiado')
+    } catch {
+      toast(b.dataset.copy)
+    }
+  })
+  $('#gr-list').addEventListener('change', async e => {
+    const jid = e.target.dataset.watch
+    if (!jid) return
+    const g = groups.find(x => x.id === jid)
+    try {
+      if (e.target.checked) await api(`/instances/${enc(name)}/groups/watched/${enc(jid)}`, { method: 'PUT', body: { subject: g?.subject } })
+      else await api(`/instances/${enc(name)}/groups/watched/${enc(jid)}`, { method: 'DELETE' })
+      if (g) g.watched = e.target.checked
+      toast(e.target.checked ? `Acompanhando "${g?.subject || jid}"` : 'Grupo desmarcado')
+    } catch (err) {
+      e.target.checked = !e.target.checked
+      toast(err.message)
+    }
+  })
+  load(false)
+}
+
 const TAB_RENDER = {
   dashboard: tabDashboard,
   comportamento: tabComportamento,
@@ -1256,6 +1341,7 @@ const TAB_RENDER = {
   rabbitmq: (i, p) => tabEvents('rabbitmq', i, p),
   chatwoot: tabChatwoot,
   chat: tabChat,
+  grupos: tabGroups,
   ...Object.fromEntries(['typebot', 'openai', 'dify', 'flowise', 'n8n', 'evolutionBot'].map(t => [t, (i, p) => tabBots(t, i, p)]))
 }
 
