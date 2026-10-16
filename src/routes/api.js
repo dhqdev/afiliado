@@ -71,8 +71,8 @@ export function apiRouter(manager) {
   })
 
   r.patch('/instances/:name', async (req, res) => {
-    const { webhookUrl, webhookEvents } = req.body || {}
-    res.json(await manager.update(load(req), { webhookUrl, webhookEvents }))
+    const { webhookUrl, webhookEvents, onlyWatchedGroups } = req.body || {}
+    res.json(await manager.update(load(req), { webhookUrl, webhookEvents, onlyWatchedGroups }))
   })
 
   r.post('/instances/:name/webhook/test', async (req, res) => {
@@ -133,15 +133,31 @@ export function apiRouter(manager) {
   r.post('/instances/:name/messages/media', async (req, res) => {
     const inst = load(req)
     inst.requireOpen()
-    const { number, mediatype = 'image', url, base64, caption, fileName, mimetype, ptt, seconds } = req.body || {}
+    const { number, url, base64, caption, fileName, ptt, seconds, mediaMessageId, mediaInstance } = req.body || {}
+    let { mediatype = 'image', mimetype } = req.body || {}
+    let media
+    let storedName = null
+    if (mediaMessageId) {
+      // reaproveita a mídia de uma mensagem gravada (ex.: a foto de uma oferta recebida em outro grupo),
+      // inclusive de outra conexão: a automação não precisa baixar nem guardar o arquivo
+      const source = manager.get(mediaInstance || req.params.name)
+      if (!source) throw httpError(404, `conexão "${mediaInstance}" não encontrada`)
+      const stored = await source.downloadMedia(mediaMessageId)
+      if (!['image', 'video', 'audio', 'document'].includes(stored.mediaType)) throw httpError(400, `a mídia da mensagem é ${stored.mediaType}, não dá para reenviar`)
+      media = stored.buffer
+      mediatype = stored.mediaType
+      mimetype = mimetype || stored.mimetype
+      storedName = stored.fileName
+    } else {
+      if (!url && !base64) throw httpError(400, 'informe "url", "base64" ou "mediaMessageId"')
+      media = url ? { url } : Buffer.from(base64, 'base64')
+    }
     if (!['image', 'video', 'audio', 'document'].includes(mediatype)) throw httpError(400, 'mediatype deve ser image, video, audio ou document')
-    if (!url && !base64) throw httpError(400, 'informe "url" ou "base64"')
-    const media = url ? { url } : Buffer.from(base64, 'base64')
     const content = { [mediatype]: media }
     if (caption && mediatype !== 'audio') content.caption = caption
     if (mimetype) content.mimetype = mimetype
     if (mediatype === 'document') {
-      content.fileName = fileName || 'arquivo'
+      content.fileName = fileName || storedName || 'arquivo'
       content.mimetype = mimetype || 'application/octet-stream'
     }
     if (mediatype === 'audio') {
@@ -208,6 +224,28 @@ export function apiRouter(manager) {
     const jid = await inst.resolveRecipient(number)
     await sock.sendPresenceUpdate(presence, jid)
     res.json({ presence, to: jid })
+  })
+
+  // grupos de que o número participa (id para usar em "number", nome, se é admin e se pode mandar)
+  r.get('/instances/:name/groups', async (req, res) => {
+    res.json(await load(req).listGroups({ refresh: req.query.refresh === 'true' }))
+  })
+
+  // grupos acompanhados (fontes de oferta etc.); funciona mesmo com a conexão desligada
+  r.get('/instances/:name/groups/watched', (req, res) => {
+    const inst = load(req)
+    res.json([...inst.watchedGroups].map(([id, subject]) => ({ id, subject })))
+  })
+
+  r.put('/instances/:name/groups/watched/:jid', async (req, res) => {
+    const inst = load(req)
+    await inst.watchGroup(req.params.jid, req.body?.subject)
+    res.json({ id: req.params.jid, subject: inst.watchedGroups.get(req.params.jid), watched: true })
+  })
+
+  r.delete('/instances/:name/groups/watched/:jid', async (req, res) => {
+    await load(req).unwatchGroup(req.params.jid)
+    res.status(204).end()
   })
 
   r.post('/instances/:name/check-numbers', async (req, res) => {

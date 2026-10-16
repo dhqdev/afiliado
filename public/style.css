@@ -136,6 +136,21 @@ form { display: flex; flex-direction: column; gap: 16px; }
 .result { font-size: 13px; padding: 9px 12px; border-radius: 10px; background: var(--surface-2); }
 .result.ok { color: var(--ok); } .result.bad { color: var(--danger); }
 
+/* lista de grupos */
+.groups { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: auto; max-height: 52dvh; }
+.groups > p { padding: 12px; margin: 0; }
+.group { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.group + .group { border-top: 1px solid var(--border); }
+.group-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.group-name { font-weight: 500; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.tag { font-size: 11px; font-weight: 500; color: var(--muted); background: var(--surface-2); border-radius: 6px; padding: 1px 6px; }
+.group-id { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; max-width: 100%; background: transparent; color: var(--muted); border: 0; padding: 0; font-size: 12px; white-space: normal; text-align: left; }
+.group-id:hover { color: var(--text); filter: none; }
+.group-id svg { width: 13px; height: 13px; flex: none; }
+.group-id code { overflow-wrap: anywhere; }
+.group-watch { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; cursor: pointer; font-weight: 400; }
+.group-watch small { font-size: 11px; color: var(--muted); }
+
 /* --- guia e ajustes --- */
 .guide, .settings { display: flex; flex-direction: column; gap: 10px; }
 .guide details { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0 18px; box-shadow: var(--shadow); }
@@ -163,6 +178,7 @@ form { display: flex; flex-direction: column; gap: 16px; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
 .switch:checked { background: var(--accent); }
 .switch:checked::after { transform: translateX(16px); }
+.check input.switch { width: 38px; height: 22px; margin: 0; }
 
 /* --- modal: no celular vira folha que sobe de baixo --- */
 dialog { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);

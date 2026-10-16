@@ -5,16 +5,17 @@ description: Postgres do Ballys, tabelas instances/auth_state/messages, migraç�
 
 # Sessão e banco de dados
 
-## Tabelas (`src/db.js`, migração 1)
+## Tabelas (`src/db.js`, migrações 1 e 2)
 
 | Tabela | Chave | Guarda |
 | --- | --- | --- |
-| `instances` | `name` | conexão: `webhook_url`, `webhook_events[]`, `status`, `phone`, `profile_name` |
+| `instances` | `name` | conexão: `webhook_url`, `webhook_events[]`, `status`, `phone`, `profile_name`, `only_watched_groups` |
+| `watched_groups` | `(instance_name, group_jid)` | grupos acompanhados (fonte da automação), com `subject` |
 | `auth_state` | `(instance_name, type, id)` | credenciais (`type='creds'`, `id='creds'`) e chaves Signal (pre-keys, sessions, sender-keys, app-state-sync-key...) em JSON com `BufferJSON` |
 | `messages` | `(instance_name, remote_jid, id)` | mensagens recebidas e enviadas: tipo, texto, status de entrega, `payload` JSONB completo |
 | `schema_migrations` | `version` | controle das migrações |
 
-`auth_state` e `messages` têm `ON DELETE CASCADE` para `instances`: apagar a conexão apaga tudo dela.
+`auth_state`, `messages` e `watched_groups` têm `ON DELETE CASCADE` para `instances`: apagar a conexão apaga tudo dela.
 
 ## Migrações
 

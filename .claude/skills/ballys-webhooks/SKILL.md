@@ -16,6 +16,10 @@ Código em `src/webhook.js`; os disparos acontecem em `src/instance-manager.js`.
 
 A mesma URL não recebe duas vezes. Sem destino, nada é feito.
 
+## Só grupos acompanhados
+
+Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na tela Grupos do painel), `messages.upsert` e `messages.update` só disparam o webhook para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. `connection.update` e `qrcode.updated` saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`.
+
 ## Entrega
 
 - `POST` JSON, `content-type: application/json`, timeout de 10 s.
@@ -33,7 +37,7 @@ A mesma URL não recebe duas vezes. Sem destino, nada é feito.
 | --- | --- | --- |
 | `connection.update` | toda mudança de status | `{ status, phone, reason? }` |
 | `qrcode.updated` | cada QR novo | `{ qr, image (data URL), pairingCode, attempt }` |
-| `messages.upsert` | mensagem nova (`type` `notify` ou `append`) | `{ type, ...summarizeMessage(msg), mediaUrl, message }`: campos achatados (`id`, `chat`, `replyTo`, `isGroup`, `fromMe`, `sender`, `phone`, `pushName`, `text`, `messageType`, `mediaType`, `hasMedia`, `quotedId`, `timestamp`) + `message` = `WebMessageInfo` completo via `toPlain` |
+| `messages.upsert` | mensagem nova (`type` `notify` ou `append`) | `{ type, ...summarizeMessage(msg), mediaUrl, message }`: campos achatados (`id`, `chat`, `replyTo`, `isGroup`, `fromMe`, `sender`, `phone`, `pushName`, `text`, `messageType`, `mediaType`, `hasMedia`, `quotedId`, `timestamp`) + `watched` (grupo marcado em `watched_groups`) + `message` = `WebMessageInfo` completo via `toPlain` |
 | `messages.update` | entregue/lida/apagada/editada | `{ key, update }` |
 
 Dicas para quem consome (n8n; guia completo em `docs/integracoes.md`, fluxos em `integrations/n8n/`):

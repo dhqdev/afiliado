@@ -13,6 +13,7 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 - `app.js` — helper `$`, função `api(path, opts)` que chama `/api` com o cabeçalho `apikey` e volta para o login em 401. A chave fica em `localStorage` (`ballys.apikey`); preferências em `ballys.prefs` (tema, cor, densidade, dicas, intervalo, nome).
 - Tabelas de texto: `STATUS` (rótulo + explicação), `ACTIONS` (ícone, rótulo, para que serve), `EVENTS` (eventos de webhook). Guia, cards e folha de ações saem delas: mude o texto num lugar só.
 - `card(i)` mostra status e uma ação principal; o resto fica em `openActions()`. Um único listener em `#instances` trata tudo via `runAction()`.
+- `openGroups(name)` — tela Grupos: interruptor `#gr-only` (`onlyWatchedGroups`), busca, ID com botão de copiar (`data-copy`) e interruptor Acompanhar (`data-watch`, PUT/DELETE em `/groups/watched/:jid`). Desconectada, mostra só os acompanhados.
 - `hint(texto)` gera as explicações cinza; somem com `data-hints="off"` (Ajustes).
 - `GET /api/info` alimenta Ajustes › Este servidor (webhook global, anti-ban, limites) e o aviso do modal de webhook. Nunca devolva segredos ali.
 - **Bia**, a personagem: `bia(humor, tamanho)` desenha o balão (humores `oi`, `feliz`, `pensando`, `alerta`) em SVG inline com `var(--accent)`. `biaSays()` escolhe o aviso no topo das Conexões pelo estado das conexões (deslogada > fora do ar > esperando QR > tudo certo). Aparece também no login, na lista vazia, no QR conectado e no Guia. O ícone do app é o rosto dela. Fala em primeira pessoa, curta, dizendo o que fazer.
