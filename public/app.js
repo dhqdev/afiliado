@@ -69,7 +69,9 @@ const ICON = {
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
   chevron: 'm9 6 6 6-6 6',
-  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'
+  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1'
 }
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`
 
@@ -254,6 +256,7 @@ const ACTIONS = {
   send: { ic: 'send', label: 'Enviar mensagem de teste', desc: 'Manda um texto para conferir se o envio está funcionando.' },
   messages: { ic: 'chat', label: 'Últimas mensagens', desc: 'As 50 mensagens mais recentes salvas no banco, recebidas e enviadas.' },
   webhook: { ic: 'link', label: 'Webhook', desc: 'Para onde o Ballys avisa as mensagens e mudanças desta conexão (ex.: n8n).' },
+  groups: { ic: 'users', label: 'Grupos', desc: 'Os grupos do número com o ID de cada um, e quais acompanhar (ex.: de onde capturar ofertas).' },
   restart: { ic: 'restart', label: 'Reiniciar', desc: 'Fecha e reabre a conexão sem deslogar. Resolve a maioria das travadas.' },
   disconnect: { ic: 'pause', label: 'Pausar', desc: 'Para de receber e enviar, mas mantém o aparelho pareado. Volta com Conectar.' },
   logout: { ic: 'logout', label: 'Deslogar', desc: 'Remove o aparelho do WhatsApp. Para voltar, precisa ler um QR novo.', danger: true },
@@ -268,6 +271,7 @@ function availableActions(i) {
     busy && 'qr',
     connected && 'send',
     'messages',
+    'groups',
     'webhook',
     (connected || busy) && 'restart',
     (connected || busy) && 'disconnect',
@@ -310,6 +314,7 @@ async function runAction(name, act, btn) {
     else if (act === 'send') openSend(name)
     else if (act === 'messages') openMessages(name)
     else if (act === 'webhook') openWebhook(name)
+    else if (act === 'groups') openGroups(name)
     else if (act === 'restart') {
       await api(`/instances/${n}/restart`, { method: 'POST' })
       toast('Reiniciando conexão')
@@ -563,6 +568,89 @@ async function openWebhook(name) {
       toast(err.message)
     }
   })
+}
+
+async function openGroups(name) {
+  const inst = instances.find(x => x.name === name) || {}
+  openModal(`Grupos de "${name}"`, `
+    ${hint('<b>Acompanhar</b> marca o grupo como fonte (ex.: grupo de ofertas de onde a automação captura). O webhook recebe <code>watched: true</code> nas mensagens desses grupos. Toque no ID para copiar.')}
+    <label class="check" style="border:1px solid var(--border);border-radius:10px">
+      <input type="checkbox" class="switch" id="gr-only" ${inst.onlyWatchedGroups ? 'checked' : ''}>
+      <span><b style="font:inherit;font-weight:500">Mandar ao webhook só os grupos acompanhados</b><small>Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o n8n.</small></span>
+    </label>
+    <input id="gr-search" type="search" placeholder="Buscar grupo pelo nome ou ID" autocomplete="off" style="margin:12px 0 8px">
+    <div class="groups" id="gr-list"><p class="muted">Carregando grupos...</p></div>
+    <div class="row" style="margin-top:12px"><button type="button" class="ghost" id="gr-refresh">Atualizar lista</button></div>`)
+  let groups = []
+  const render = () => {
+    const q = ($('#gr-search')?.value || '').trim().toLowerCase()
+    const list = groups.filter(g => !q || String(g.subject || '').toLowerCase().includes(q) || g.id.includes(q))
+    const box = $('#gr-list')
+    if (!box) return
+    box.innerHTML = list.length
+      ? list.map(g => `<div class="group">
+          <div class="group-info">
+            <div class="group-name">${esc(g.subject || '(sem nome)')}${g.isAdmin ? '<span class="tag">admin</span>' : ''}${g.canSend === false ? '<span class="tag">só admins postam</span>' : ''}</div>
+            <button type="button" class="group-id" data-copy="${esc(g.id)}" title="Copiar ID">${icon('copy')}<code>${esc(g.id)}</code></button>
+            ${g.size ? `<div class="hint">${g.size} participantes</div>` : ''}
+          </div>
+          <label class="group-watch" title="Acompanhar"><input type="checkbox" class="switch" data-watch="${esc(g.id)}" ${g.watched ? 'checked' : ''}><small>Acompanhar</small></label>
+        </div>`).join('')
+      : `<p class="muted">${groups.length ? 'Nenhum grupo com esse nome.' : 'Nenhum grupo encontrado.'}</p>`
+  }
+  const load = async refresh => {
+    try {
+      const watched = await api(`/instances/${enc(name)}/groups/watched`)
+      if (inst.status === 'open') {
+        groups = await api(`/instances/${enc(name)}/groups${refresh ? '?refresh=true' : ''}`)
+        // acompanhados de que o número saiu continuam na lista, para dar para desmarcar
+        for (const w of watched) if (!groups.some(g => g.id === w.id)) groups.push({ ...w, watched: true, gone: true })
+      } else {
+        groups = watched.map(w => ({ ...w, watched: true }))
+        toast('Conexão desligada: mostrando só os grupos acompanhados')
+      }
+      render()
+    } catch (err) {
+      $('#gr-list').innerHTML = `<p class="error">${esc(err.message)}</p>`
+    }
+  }
+  $('#gr-search').addEventListener('input', render)
+  $('#gr-refresh').addEventListener('click', () => load(true))
+  $('#gr-only').addEventListener('change', async e => {
+    try {
+      await api(`/instances/${enc(name)}`, { method: 'PATCH', body: { onlyWatchedGroups: e.target.checked } })
+      inst.onlyWatchedGroups = e.target.checked
+      toast(e.target.checked ? 'Webhook só com os grupos acompanhados' : 'Webhook com todas as conversas')
+    } catch (err) {
+      e.target.checked = !e.target.checked
+      toast(err.message)
+    }
+  })
+  $('#gr-list').addEventListener('click', async e => {
+    const b = e.target.closest('[data-copy]')
+    if (!b) return
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy)
+      toast('ID copiado')
+    } catch {
+      toast(b.dataset.copy)
+    }
+  })
+  $('#gr-list').addEventListener('change', async e => {
+    const jid = e.target.dataset.watch
+    if (!jid) return
+    const g = groups.find(x => x.id === jid)
+    try {
+      if (e.target.checked) await api(`/instances/${enc(name)}/groups/watched/${enc(jid)}`, { method: 'PUT', body: { subject: g?.subject } })
+      else await api(`/instances/${enc(name)}/groups/watched/${enc(jid)}`, { method: 'DELETE' })
+      if (g) g.watched = e.target.checked
+      toast(e.target.checked ? `Acompanhando "${g?.subject || jid}"` : 'Grupo desmarcado')
+    } catch (err) {
+      e.target.checked = !e.target.checked
+      toast(err.message)
+    }
+  })
+  load(false)
 }
 
 // --- guia ---

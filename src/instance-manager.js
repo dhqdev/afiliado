@@ -52,6 +52,9 @@ export class Instance {
     this.name = row.name
     this.webhookUrl = row.webhook_url || null
     this.webhookEvents = row.webhook_events || null
+    // grupos acompanhados: jid -> nome (carregados do banco pelo InstanceManager)
+    this.watchedGroups = new Map()
+    this.onlyWatchedGroups = !!row.only_watched_groups
     this.status = row.status === 'open' ? 'close' : row.status || 'close'
     this.phone = row.phone || null
     this.profileName = row.profile_name || null
@@ -74,6 +77,9 @@ export class Instance {
     this.subscribed = new Set()
     this.offlineTimer = null
     this.online = false
+    // lista de grupos de que o número participa (cache curto: buscar a cada chamada é sinal de robô)
+    this.groupList = null
+    this.groupListAt = 0
   }
 
   toJSON() {
@@ -84,6 +90,8 @@ export class Instance {
       profileName: this.profileName,
       webhookUrl: this.webhookUrl,
       webhookEvents: this.webhookEvents,
+      onlyWatchedGroups: this.onlyWatchedGroups,
+      watchedGroups: this.watchedGroups.size,
       hasQr: !!this.qr,
       pairingCode: this.pairingCode,
       lastError: this.lastError,
@@ -161,6 +169,11 @@ export class Instance {
         if (events['messages.update']) await this.onMessagesUpdate(events['messages.update'])
         if (events['groups.update']) {
           for (const g of events['groups.update']) if (g.id) groupCache.del(g.id)
+          this.groupList = null
+        }
+        if (events['group-participants.update']) {
+          groupCache.del(events['group-participants.update'].id)
+          this.groupList = null
         }
       } catch (err) {
         logger.error({ err, instance: this.name }, 'erro processando eventos do Baileys')
@@ -249,12 +262,15 @@ export class Instance {
       if (type === 'notify') this.trackIncoming(msg)
       if (type === 'notify' || type === 'append') {
         const summary = summarizeMessage(msg)
+        const watched = summary.isGroup && this.watchedGroups.has(summary.chat)
+        // conexão que só lê grupos acompanhados: o resto não incomoda o webhook (fica só no banco)
+        if (this.onlyWatchedGroups && !watched) continue
         // mídia recebida: o webhook leva o link para baixar o arquivo pela API (precisa de STORE_MESSAGES)
         const mediaUrl =
           summary.hasMedia && config.storeMessages
             ? `${config.publicUrl.replace(/\/$/, '')}/api/instances/${encodeURIComponent(this.name)}/messages/${encodeURIComponent(summary.id)}/media`
             : null
-        dispatchWebhook(this, 'messages.upsert', { type, ...summary, mediaUrl, message: toPlain(msg) })
+        dispatchWebhook(this, 'messages.upsert', { type, ...summary, watched, mediaUrl, message: toPlain(msg) })
       }
     }
   }
@@ -269,6 +285,7 @@ export class Instance {
           update.status
         ])
       }
+      if (this.onlyWatchedGroups && !this.watchedGroups.has(key.remoteJid)) continue
       dispatchWebhook(this, 'messages.update', toPlain({ key, update }))
     }
   }
@@ -389,6 +406,70 @@ export class Instance {
     return result.jid
   }
 
+  /**
+   * Metadados do grupo (participantes), guardados no cache que o Baileys usa ao enviar.
+   * Sem isso o Baileys consulta o WhatsApp a cada mensagem enviada ao grupo.
+   */
+  async groupMetadata(jid) {
+    let meta = groupCache.get(jid)
+    if (!meta) {
+      meta = await this.requireOpen().groupMetadata(jid)
+      groupCache.set(jid, meta)
+    }
+    return meta
+  }
+
+  /** O próprio número entre os participantes do grupo (o grupo pode identificar por número ou por LID). */
+  selfIn(meta, sock) {
+    const me = [sock.user?.id, sock.user?.lid].filter(Boolean).map(jidNormalizedUser)
+    return meta.participants?.find(p => [p.id, p.lid, p.phoneNumber].some(id => id && me.includes(jidNormalizedUser(id))))
+  }
+
+  /** Grupos de que o número participa, com o essencial para escolher origem e destino das automações. */
+  async listGroups({ refresh = false } = {}) {
+    const sock = this.requireOpen()
+    if (refresh || !this.groupList || Date.now() - this.groupListAt > 10 * 60_000) {
+      const all = await sock.groupFetchAllParticipating()
+      for (const meta of Object.values(all)) groupCache.set(meta.id, meta)
+      this.groupList = Object.values(all)
+      this.groupListAt = Date.now()
+    }
+    return this.groupList
+      .map(g => {
+        const self = this.selfIn(g, sock)
+        return {
+          id: g.id,
+          subject: g.subject,
+          size: g.size ?? g.participants?.length ?? null,
+          // announce = só admins mandam mensagem
+          announce: !!g.announce,
+          isAdmin: !!self?.admin,
+          canSend: !g.announce || !!self?.admin,
+          isCommunity: !!g.isCommunity,
+          watched: this.watchedGroups.has(g.id),
+          creation: g.creation ? new Date(g.creation * 1000).toISOString() : null
+        }
+      })
+      .sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
+  }
+
+  /** Passa a acompanhar um grupo (ex.: fonte de ofertas). */
+  async watchGroup(jid, subject) {
+    if (!/^[\d-]+@g\.us$/.test(jid || '')) throw httpError(400, 'informe o id do grupo (termina em @g.us)')
+    subject = subject || groupCache.get(jid)?.subject || this.groupList?.find(g => g.id === jid)?.subject || null
+    await query(
+      `INSERT INTO watched_groups (instance_name, group_jid, subject) VALUES ($1, $2, $3)
+       ON CONFLICT (instance_name, group_jid) DO UPDATE SET subject = COALESCE(EXCLUDED.subject, watched_groups.subject)`,
+      [this.name, jid, subject]
+    )
+    this.watchedGroups.set(jid, subject || this.watchedGroups.get(jid) || null)
+  }
+
+  async unwatchGroup(jid) {
+    await query('DELETE FROM watched_groups WHERE instance_name = $1 AND group_jid = $2', [this.name, jid])
+    this.watchedGroups.delete(jid)
+  }
+
   /** Já houve conversa com esse contato (mensagem recebida ou enviada)? */
   async isKnownChat(jid) {
     if (this.knownChats.has(jid) || !jid.endsWith('@s.whatsapp.net')) return true
@@ -422,6 +503,11 @@ export class Instance {
       if (cold && this.newContacts.today() >= limit) throw httpError(429, `limite de ${limit} contatos novos por dia atingido nesta conexão`)
       await this.limiter.acquire()
       const sock = this.requireOpen()
+      if (jid.endsWith('@g.us')) {
+        const meta = await this.groupMetadata(jid)
+        const self = this.selfIn(meta, sock)
+        if (meta.announce && self && !self.admin) throw httpError(403, `só admins podem mandar mensagem no grupo "${meta.subject}"`)
+      }
       const h = config.humanize
       const humanize = opts.presence ?? h.enabled
       if (humanize) {
@@ -527,8 +613,10 @@ export class InstanceManager {
       "SELECT instance_name FROM auth_state WHERE type = 'creds' AND (value::jsonb -> 'me') IS NOT NULL"
     )
     const withSession = new Set(logged.map(r => r.instance_name))
+    const { rows: watched } = await query('SELECT instance_name, group_jid, subject FROM watched_groups')
     for (const row of rows) {
       const inst = new Instance(this, row)
+      for (const w of watched) if (w.instance_name === inst.name) inst.watchedGroups.set(w.group_jid, w.subject)
       this.instances.set(inst.name, inst)
       if (withSession.has(inst.name)) {
         // religa sozinho as conexões que já estavam autenticadas antes do restart
@@ -564,13 +652,15 @@ export class InstanceManager {
     return inst
   }
 
-  async update(inst, { webhookUrl, webhookEvents }) {
+  async update(inst, { webhookUrl, webhookEvents, onlyWatchedGroups }) {
     if (webhookUrl !== undefined) inst.webhookUrl = webhookUrl || null
     if (webhookEvents !== undefined) inst.webhookEvents = webhookEvents?.length ? webhookEvents : null
-    await query('UPDATE instances SET webhook_url = $2, webhook_events = $3, updated_at = now() WHERE name = $1', [
+    if (onlyWatchedGroups !== undefined) inst.onlyWatchedGroups = !!onlyWatchedGroups
+    await query('UPDATE instances SET webhook_url = $2, webhook_events = $3, only_watched_groups = $4, updated_at = now() WHERE name = $1', [
       inst.name,
       inst.webhookUrl,
-      inst.webhookEvents
+      inst.webhookEvents,
+      inst.onlyWatchedGroups
     ])
     return inst
   }
