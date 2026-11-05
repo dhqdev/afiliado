@@ -1,6 +1,7 @@
 # Pipeline único do Ballys:
 #   PR     -> lint, testes (Node 20/22/24), validação de Dockerfile/stacks e smoke test da imagem
 #   main   -> tudo acima + publica a imagem multi-arch (amd64/arm64) no GHCR como :latest
+#             e cria um GitHub Release com versão nova (patch; [minor]/[major] no commit sobem mais)
 #   tag v* -> tudo acima + publica :1.2.3 e :1.2
 # Opcional: com o secret PORTAINER_WEBHOOK_URL definido, avisa o Portainer para atualizar o serviço após publicar na main.
 name: CI
@@ -205,3 +206,75 @@ jobs:
       - name: Sem webhook configurado
         if: env.PORTAINER_WEBHOOK_URL == ''
         run: echo "Secret PORTAINER_WEBHOOK_URL não definido; atualize o serviço manualmente (veja o README)."
+
+  release:
+    name: Cria release
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # um release por vez, na ordem dos pushes, para dois pushes seguidos não pegarem o mesmo número
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Calcula a próxima versão
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+          if [ -z "$last" ]; then
+            # primeiro release: usa a versão do package.json
+            next="v$(jq -r .version package.json)"
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            # [major] ou [minor] em alguma mensagem de commit do push escolhe o tipo de salto; o padrão é patch
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              msgs=$(git log --format=%B "$BEFORE..$GITHUB_SHA")
+            else
+              msgs=$(git log --format=%B -1 "$GITHUB_SHA")
+            fi
+            if grep -qi '\[major\]' <<< "$msgs"; then
+              next="v$((major + 1)).0.0"
+            elif grep -qi '\[minor\]' <<< "$msgs"; then
+              next="v$major.$((minor + 1)).0"
+            else
+              next="v$major.$minor.$((patch + 1))"
+            fi
+          fi
+          echo "Versão: $last -> $next"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Cria a tag e o release (notas geradas dos commits)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            --notes "Imagem: \`$IMAGE:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      # tags criadas com o GITHUB_TOKEN não disparam o CI de novo, então a imagem já publicada ganha as tags da versão aqui
+      - name: Marca a imagem com a versão
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          ver=${TAG#v}
+          docker buildx imagetools create \
+            -t "$IMAGE:$ver" -t "$IMAGE:${ver%.*}" \
+            "$IMAGE:sha-${GITHUB_SHA::7}"

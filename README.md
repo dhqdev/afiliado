@@ -202,6 +202,8 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 
 **CI:** pull requests rodam lint, testes no Node 20/22/24, auditoria, validação do Dockerfile e da stack e um smoke test com Postgres. A imagem só é publicada (`latest`, `sha-<commit>` e, em tags `v1.2.3`, `1.2.3`/`1.2`) se tudo passar.
 
+**Releases:** cada push na `main` que passa no CI vira um GitHub Release automático (`v0.1.0`, `v0.1.1`, ...), com notas geradas a partir dos commits e a imagem marcada com a versão (`0.1.1` e `0.1`). O padrão é subir o patch; escreva `[minor]` ou `[major]` na mensagem do commit para subir mais.
+
 ## Variáveis de ambiente
 
 | Variável | Padrão | Para quê |
