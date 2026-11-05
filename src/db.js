@@ -162,6 +162,10 @@ const migrations = [
   // 5: conexões passam a parear como macOS com histórico sincronizado
   `
   UPDATE instances SET settings = settings || '{"syncFullHistory": true}'::jsonb;
+  `,
+  // 6: a lista de conversas deixa de ser gravada (a aba Chat saiu do painel)
+  `
+  DROP TABLE IF EXISTS chats;
   `
 ]
 

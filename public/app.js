@@ -388,7 +388,6 @@ function card(i) {
     </a>
     <footer>
       <span class="pill" title="Contatos">${icon('users')}${fmtNum(i.counts?.contacts)}</span>
-      <span class="pill" title="Conversas">${icon('chat')}${fmtNum(i.counts?.chats)}</span>
       <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
       <span class="grow"></span>
       ${primary}
@@ -506,7 +505,7 @@ const TABS = [
     items: [['typebot', 'Typebot', 'flow'], ['chatwoot', 'Chatwoot', 'headset'], ['openai', 'OpenAI', 'spark'], ['dify', 'Dify', 'cube'],
       ['flowise', 'Flowise', 'flow'], ['n8n', 'n8n', 'zap'], ['evolutionBot', 'Bot HTTP', 'code']]
   },
-  { group: 'Conversas', items: [['chat', 'Chat', 'chat'], ['status', 'Status', 'story'], ['grupos', 'Grupos', 'users']] }
+  { group: 'WhatsApp', items: [['status', 'Status', 'story'], ['grupos', 'Grupos', 'users']] }
 ]
 
 async function renderInstance(prev) {
@@ -623,7 +622,8 @@ async function tabDashboard(inst, pane) {
   pane.innerHTML = `
     ${paneHead('Dashboard', 'Estado do número, QR code e os dados para usar a API.')}
     <div class="card" id="dash-status"></div>
-    <div class="stats" id="dash-stats">${['Contatos', 'Conversas', 'Mensagens', 'Últimas 24h', 'Bots ativos'].map(l => `<div class="stat"><b>–</b><small>${l}</small></div>`).join('')}</div>
+    <div class="stats" id="dash-stats">${['Contatos', 'Mensagens', 'Últimas 24h', 'Bots ativos'].map(l => `<div class="stat"><b>–</b><small>${l}</small></div>`).join('')}</div>
+    <div class="cols-2">
     <div class="card">
       <div class="card-title">${icon('key')}<b>Token da instância</b></div>
       ${hint('Use no cabeçalho <code>apikey</code> das chamadas desta instância (rotas no formato da Evolution). Ele só dá acesso a este número.')}
@@ -640,12 +640,13 @@ async function tabDashboard(inst, pane) {
       </div>
       <div class="row-end"><button type="submit">${icon('send')}Enviar</button></div>
     </form>
+    </div>
     ${isGlobal() ? `<div class="card danger-zone"><div class="card-title"><b>Zona de perigo</b></div>
       ${hint('Excluir desloga o número e apaga a instância com mensagens, contatos e bots.')}
       <div class="row-end"><button class="danger" id="btn-delete">${icon('trash')}Excluir instância</button></div></div>` : ''}`
   updateDashboard(inst)
   api(`/instances/${enc(inst.name)}/stats`).then(s => {
-    const vals = [s.contacts, s.chats, s.messages, s.messages24h, s.botSessions]
+    const vals = [s.contacts, s.messages, s.messages24h, s.botSessions]
     $$('#dash-stats .stat b').forEach((b, i) => (b.textContent = fmtNum(vals[i])))
   }).catch(() => {})
   pane.querySelector('.token-row')?.addEventListener('click', e => {
@@ -773,7 +774,7 @@ const SETTINGS_INFO = [
   ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
   ['readStatus', 'Ver status dos contatos', 'Marca como vistos os status (stories) dos contatos, alguns segundos ou minutos depois de saírem, como quem passa pelos stories. Desligado é mais discreto.'],
   ['statusEnabled', 'Postar status', 'Libera a aba <b>Status</b> e a rota <code>/message/sendStatus</code> para postar stories neste número. Poste com moderação: poucos por dia.'],
-  ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, o celular manda as conversas antigas para o banco (o aparelho aparece como macOS). Vale no próximo pareamento.']
+  ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, o aparelho aparece como macOS e o celular manda o histórico. Só os contatos são guardados; as conversas antigas não vão para o banco. Vale no próximo pareamento.']
 ]
 
 // ritmo humano: os mesmos cálculos do servidor (src/humanizer.js), só para mostrar a estimativa
@@ -796,6 +797,7 @@ async function tabComportamento(inst, pane) {
   pane.innerHTML = `
     ${paneHead('Comportamento', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
     <form id="set-form" class="stack">
+      <div class="cols-2 top">
       <div class="card">
         <div class="card-title">${icon('sliders')}<b>Configurações</b></div>
         ${SETTINGS_INFO.map(([k, label, help, kind]) => kind === 'text'
@@ -817,6 +819,7 @@ async function tabComportamento(inst, pane) {
             ${f.help ? hint(esc(f.help)) : ''}</label>`).join('')}</div>
           <div class="row-end"><button type="button" class="ghost small" id="timing-clear">Limpar ajustes</button></div>
         </details>
+      </div>
       </div>
       <div class="row-end sticky-actions"><button type="submit">Salvar</button></div>
     </form>
@@ -1234,91 +1237,7 @@ async function tabChatwoot(inst, pane) {
   })
 }
 
-// --- Conversas › Chat ---
-
-async function tabChat(inst, pane) {
-  const n = enc(inst.name)
-  const jid = route.sub
-  pane.innerHTML = `
-    <div class="chat ${jid ? 'has-open' : ''}">
-      <div class="chat-list">
-        <label class="search">${icon('search')}<input id="chat-q" type="search" placeholder="Pesquisar conversa" aria-label="Pesquisar conversa"></label>
-        <div id="chats" class="chats"><p class="muted pad">Carregando…</p></div>
-      </div>
-      <div class="chat-view" id="chat-view">${jid ? '' : `<div class="chat-empty">${momo('oi', 56)}<p class="muted">Escolha uma conversa. As mensagens vêm do banco (<code>STORE_MESSAGES</code>).</p></div>`}</div>
-    </div>`
-  const loadChats = async () => {
-    const q = $('#chat-q')?.value.trim() || ''
-    const chats = await api(`/instances/${n}/chats?limit=100${q ? `&search=${enc(q)}` : ''}`)
-    const box = $('#chats')
-    if (!box) return
-    box.innerHTML = chats.length ? chats.map(c => `
-      <a class="chat-item ${c.remoteJid === jid ? 'active' : ''}" href="${href(inst.name, 'chat', c.remoteJid)}">
-        <span class="avatar sm"><span>${initials(c.name || c.remoteJid)}</span></span>
-        <span class="grow"><b>${esc(c.name || c.remoteJid.split('@')[0])}</b><small>${esc(c.lastText || '')}</small></span>
-        <span class="chat-meta"><small>${fmtTime(c.lastMessageAt)}</small>${c.unreadCount > 0 ? `<span class="badge">${c.unreadCount}</span>` : ''}</span>
-      </a>`).join('') : '<p class="muted pad">Nenhuma conversa ainda.</p>'
-  }
-  let qTimer
-  $('#chat-q').addEventListener('input', () => {
-    clearTimeout(qTimer)
-    qTimer = setTimeout(() => loadChats().catch(() => {}), 300)
-  })
-  await loadChats().catch(err => toast(err.message))
-  if (!jid) return
-  const view = $('#chat-view')
-  view.innerHTML = `
-    <div class="chat-top"><a class="icon-btn only-sm" href="${href(inst.name, 'chat')}" aria-label="Voltar">${icon('back')}</a>
-      <span class="avatar sm"><span>${initials(jid)}</span></span><b class="grow">${esc(jid.split('@')[0])}</b></div>
-    <div class="msgs" id="msgs"></div>
-    <form class="composer" id="composer">
-      <textarea name="text" rows="1" placeholder="Mensagem" required aria-label="Mensagem"></textarea>
-      <button type="submit" aria-label="Enviar">${icon('send')}</button>
-    </form>`
-  let lastKey = ''
-  const loadMsgs = async () => {
-    const rows = (await api(`/instances/${n}/chats/${enc(jid)}/messages?limit=80`)).reverse()
-    const box = $('#msgs')
-    if (!box) return
-    const key = rows.map(m => `${m.id}${m.status}`).join()
-    if (key === lastKey) return
-    lastKey = key
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80
-    box.innerHTML = rows.length ? rows.map(m => `<div class="msg ${m.from_me ? 'me' : ''}">
-        ${!m.from_me && jid.endsWith('@g.us') && m.push_name ? `<div class="meta">${esc(m.push_name)}</div>` : ''}
-        <div class="txt">${esc(m.text || `[${(m.message_type || 'mensagem').replace(/Message$/, '')}]`)}</div>
-        <div class="meta">${fmtTime(m.message_timestamp)}</div></div>`).join('')
-      : '<p class="muted pad">Nenhuma mensagem salva nesta conversa.</p>'
-    if (atBottom || !box.dataset.loaded) box.scrollTop = box.scrollHeight
-    box.dataset.loaded = '1'
-  }
-  await loadMsgs().catch(err => toast(err.message))
-  const form = $('#composer')
-  const ta = form.text
-  ta.addEventListener('input', () => {
-    ta.style.height = 'auto'
-    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`
-  })
-  ta.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
-      e.preventDefault()
-      form.requestSubmit()
-    }
-  })
-  onSubmit(form, async () => {
-    const text = ta.value.trim()
-    if (!text) return
-    toast('Enviando no ritmo humano…')
-    await api(`/instances/${n}/messages/text`, { method: 'POST', body: { number: jid, text } })
-    ta.value = ''
-    ta.style.height = 'auto'
-    await loadMsgs()
-    loadChats().catch(() => {})
-  })
-  paneTimer = setInterval(() => document.hidden || loadMsgs().catch(() => {}), Math.max(prefs.poll || 5, 3) * 1000)
-}
-
-// --- Conversas › Grupos: IDs e grupos acompanhados ---
+// --- WhatsApp › Grupos: IDs e grupos acompanhados ---
 
 async function tabGroups(inst, pane) {
   const name = inst.name
@@ -1403,7 +1322,7 @@ async function tabGroups(inst, pane) {
   load(false)
 }
 
-// --- Conversas › Status (stories) ---
+// --- WhatsApp › Status (stories) ---
 
 const STATUS_COLORS = ['#128c7e', '#075e54', '#25d366', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#334155', '#111827']
 const STATUS_FONTS = [[0, 'Padrão'], [1, 'Serifa'], [2, 'Cursiva'], [3, 'À mão'], [4, 'Condensada'], [5, 'Pesada']]
@@ -1533,7 +1452,6 @@ const TAB_RENDER = {
   websocket: (i, p) => tabEvents('websocket', i, p),
   rabbitmq: (i, p) => tabEvents('rabbitmq', i, p),
   chatwoot: tabChatwoot,
-  chat: tabChat,
   grupos: tabGroups,
   status: tabStatus,
   ...Object.fromEntries(['typebot', 'openai', 'dify', 'flowise', 'n8n', 'evolutionBot'].map(t => [t, (i, p) => tabBots(t, i, p)]))
@@ -1560,7 +1478,6 @@ function renderGuide() {
         <tr><td><b>WebSocket</b></td><td>Os mesmos eventos por uma conexão aberta em <code>/ws</code>.</td></tr>
         <tr><td><b>RabbitMQ</b></td><td>Os mesmos eventos numa fila (precisa de <code>RABBITMQ_URI</code> na stack).</td></tr>
         <tr><td><b>Integrações</b></td><td>Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP. Os bots usam o envio humano do Ballys.</td></tr>
-        <tr><td><b>Chat</b></td><td>As conversas salvas, para ler e responder pelo painel.</td></tr>
         <tr><td><b>Status</b></td><td>Posta status (stories): texto com fundo colorido, foto, vídeo ou áudio, com prévia de como fica no celular. Liga em Comportamento › Postar status.</td></tr>
         <tr><td><b>Grupos</b></td><td>Todos os grupos com o ID para copiar e a chave Acompanhar.</td></tr>
       </table>`],

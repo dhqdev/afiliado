@@ -28,8 +28,8 @@ services:
       # grava mensagens no banco (precisa ficar true para reenvios funcionarem bem)
       - STORE_MESSAGES=true
       # apaga mensagens com mais de N dias (0 = guarda para sempre)
-      - MESSAGES_RETENTION_DAYS=90
-      # conecta como macOS e sincroniza as conversas do celular (padrão das novas conexões)
+      - MESSAGES_RETENTION_DAYS=30
+      # conecta como macOS e pede o histórico ao parear (só os contatos são gravados) (padrão das novas conexões)
       - SYNC_FULL_HISTORY=true
       # --- Proteção contra banimento (veja docs/anti-banimento.md) ---
       # digitando/gravando, tempo de reação e leitura antes de responder

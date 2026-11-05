@@ -18,7 +18,7 @@ import { config } from '../config.js'
 import { query } from '../db.js'
 import { DEFAULT_EVENTS, EVENTS } from '../events.js'
 import { mediaContent } from '../messages.js'
-import { findChats, findMessages, stats } from '../operations.js'
+import { stats } from '../operations.js'
 import { PROXY_PROTOCOLS, publicProxy, testProxy } from '../proxy.js'
 import { rabbitStatus } from '../transports/rabbitmq.js'
 import { wsClients } from '../transports/websocket.js'
@@ -182,12 +182,6 @@ export function apiRouter(manager) {
     if (rows.length) throw httpError(409, 'essa credencial está em uso por um bot')
     await query('DELETE FROM openai_creds WHERE id = $1 AND instance_name = $2', [Number(req.params.id), inst.name])
     res.status(204).end()
-  })
-
-  // --- conversas (aba Chat) ---
-  r.get('/instances/:name/chats', async (req, res) => res.json(await findChats(load(req), req.query)))
-  r.get('/instances/:name/chats/:jid/messages', async (req, res) => {
-    res.json(await findMessages(load(req), { jid: req.params.jid, limit: req.query.limit, offset: req.query.offset }))
   })
 
   r.get('/instances/:name/qr', async (req, res) => {

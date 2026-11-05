@@ -5,20 +5,23 @@ import { fromPlain, toJid, toPlain } from './utils.js'
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 const page = (limit, offset, max = 500) => [Math.min(Math.max(Number(limit) || 50, 1), max), Math.max(Number(offset) || 0, 0)]
 
+/** Conversas montadas a partir das mensagens gravadas (a lista de conversas não é guardada). */
 export async function findChats(inst, { search, limit, offset } = {}) {
   const [lim, off] = page(limit, offset)
   const params = [inst.name, lim, off]
   let where = ''
   if (search) {
     params.push(`%${search}%`)
-    where = `AND (c.jid ILIKE $4 OR c.name ILIKE $4 OR ct.name ILIKE $4 OR ct.push_name ILIKE $4)`
+    where = `WHERE m.remote_jid ILIKE $4 OR ct.name ILIKE $4 OR ct.push_name ILIKE $4`
   }
   const { rows } = await query(
-    `SELECT c.jid AS "remoteJid", COALESCE(c.name, ct.name, ct.push_name, ct.verified_name) AS name,
-            c.unread_count AS "unreadCount", c.archived, c.last_message_at AS "lastMessageAt", c.last_text AS "lastText"
-     FROM chats c LEFT JOIN contacts ct ON ct.instance_name = c.instance_name AND ct.jid = c.jid
-     WHERE c.instance_name = $1 ${where}
-     ORDER BY c.last_message_at DESC NULLS LAST LIMIT $2 OFFSET $3`,
+    `SELECT m.remote_jid AS "remoteJid", COALESCE(ct.name, ct.push_name, ct.verified_name) AS name,
+            0 AS "unreadCount", false AS archived, m.message_timestamp AS "lastMessageAt", m.text AS "lastText"
+     FROM (SELECT DISTINCT ON (remote_jid) remote_jid, message_timestamp, text FROM messages
+           WHERE instance_name = $1 ORDER BY remote_jid, message_timestamp DESC NULLS LAST) m
+     LEFT JOIN contacts ct ON ct.instance_name = $1 AND ct.jid = m.remote_jid
+     ${where}
+     ORDER BY m.message_timestamp DESC NULLS LAST LIMIT $2 OFFSET $3`,
     params
   )
   return rows
@@ -70,9 +73,6 @@ export async function markRead(inst, keys) {
   const sock = inst.requireOpen()
   if (!Array.isArray(keys) || !keys.length) throw httpError(400, 'informe readMessages: [{ remoteJid, fromMe, id }]')
   await sock.readMessages(keys.map(k => ({ remoteJid: k.remoteJid, fromMe: !!k.fromMe, id: k.id, ...(k.participant ? { participant: k.participant } : {}) })))
-  for (const jid of new Set(keys.map(k => k.remoteJid))) {
-    await query('UPDATE chats SET unread_count = 0 WHERE instance_name = $1 AND jid = $2', [inst.name, jid])
-  }
   return { message: 'lidas', read: keys.length }
 }
 
@@ -85,7 +85,6 @@ export async function archiveChat(inst, jid, archive = true) {
   if (!rows[0]) throw httpError(400, 'arquivar precisa da última mensagem da conversa (STORE_MESSAGES=true)')
   const last = fromPlain(rows[0].payload)
   await sock.chatModify({ archive: !!archive, lastMessages: [{ key: last.key, messageTimestamp: last.messageTimestamp }] }, jid)
-  await query('UPDATE chats SET archived = $3 WHERE instance_name = $1 AND jid = $2', [inst.name, jid, !!archive])
   return { chatId: jid, archived: !!archive }
 }
 
@@ -115,12 +114,11 @@ export async function blockStatus(inst, number, status) {
 export async function stats(inst) {
   const { rows } = await query(
     `SELECT (SELECT count(*) FROM contacts WHERE instance_name = $1)::int AS contacts,
-            (SELECT count(*) FROM chats WHERE instance_name = $1)::int AS chats,
             (SELECT count(*) FROM messages WHERE instance_name = $1)::int AS messages,
             (SELECT count(*) FROM messages WHERE instance_name = $1 AND created_at > now() - interval '24 hours')::int AS "messages24h",
             (SELECT count(*) FROM bot_sessions WHERE instance_name = $1 AND status = 'opened')::int AS "botSessions"`,
     [inst.name]
   )
-  inst.counts = { contacts: rows[0].contacts, chats: rows[0].chats }
+  inst.counts = { contacts: rows[0].contacts }
   return rows[0]
 }

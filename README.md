@@ -79,11 +79,10 @@ Cada instância tem as mesmas abas da Evolution, cada campo com a explicação d
 | **Eventos › Webhook** | URL, "por eventos", Base64, cabeçalhos extras, marcar/desmarcar todos os 25 eventos, botão de teste |
 | **Eventos › WebSocket / RabbitMQ** | os mesmos eventos em `/ws` ou numa exchange do RabbitMQ |
 | **Integrações** | Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP: bots com gatilho, opções e sessões |
-| **Chat** | conversas salvas, para ler e responder pelo painel |
 | **Status** | posta status (stories) com prévia no formato do celular e histórico dos últimos 30; desligado por padrão (liga em Comportamento) |
 | **Grupos** | grupos do número com ID para copiar e a chave Acompanhar |
 
-No celular, o menu vira uma faixa de abas e o Chat abre em tela cheia; instale como app em **Guia › Instalar no celular**.
+No celular, o menu vira uma faixa de abas; instale como app em **Guia › Instalar no celular**.
 
 ## Integrações
 
@@ -214,8 +213,8 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | `WEBHOOK_URL` / `WEBHOOK_TOKEN` / `WEBHOOK_EVENTS` | vazio / vazio / padrão | webhook global, token/assinatura e eventos |
 | `WEBHOOK_BY_EVENTS` | `false` | webhook global com uma URL por evento (`…/messages-upsert`) |
 | `RABBITMQ_URI` / `RABBITMQ_EXCHANGE` | vazio / `ballys` | liga o RabbitMQ (cada instância escolhe em Eventos › RabbitMQ) |
-| `STORE_MESSAGES` | `true` | grava mensagens (necessário para reenvios, mídia e histórico) |
-| `MESSAGES_RETENTION_DAYS` | `0` | apaga mensagens com mais de N dias (`0` = nunca); recomendado `90` |
+| `STORE_MESSAGES` | `true` | grava as mensagens novas (necessário para reenvios, mídia e repost). O histórico antigo e a lista de conversas não são gravados |
+| `MESSAGES_RETENTION_DAYS` | `30` | apaga mensagens com mais de N dias (`0` = nunca) |
 | `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar (o aparelho sempre aparece como macOS) |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |

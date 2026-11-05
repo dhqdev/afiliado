@@ -10,7 +10,7 @@ description: Postgres do Ballys, tabelas instances/auth_state/messages, migraç�
 | Tabela | Chave | Guarda |
 | --- | --- | --- |
 | `instances` | `name` | instância: `token` (único), `settings`, `events`, `proxy`, `chatwoot` (JSONB), `status`, `phone`, `profile_name`, `profile_pic_url`, `only_watched_groups`; `webhook_url`/`webhook_events` são da v1 (migrados para `events.webhook`) |
-| `contacts` / `chats` | `(instance_name, jid)` | contatos e conversas (não lidas, última mensagem) para o Chat e as rotas `findContacts`/`findChats` |
+| `contacts` | `(instance_name, jid)` | contatos (rota `findContacts` e status para "todos"). A tabela `chats` foi removida na migração 6: `findChats` é montado a partir de `messages`, e o histórico do pareamento não é gravado |
 | `bots` / `bot_sessions` / `openai_creds` | `id` | integrações; uma sessão não fechada por conversa (índice único parcial) |
 | `watched_groups` | `(instance_name, group_jid)` | grupos acompanhados (fonte da automação), com `subject` |
 | `status_posts` | `id` | status postados: `message_id`, `type`, `text`, `media_url`, `background_color`, `recipients`, `created_at` (aba Status e `GET /status`) |

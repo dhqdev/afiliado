@@ -16,10 +16,10 @@ export const config = {
     `postgres://${encodeURIComponent(env.POSTGRES_USER || 'baileys')}:${encodeURIComponent(env.POSTGRES_PASSWORD || 'baileys')}@${env.POSTGRES_HOST || 'localhost'}:${env.POSTGRES_PORT || 5432}/${env.POSTGRES_DB || 'baileys'}`,
   // como aparece em "Aparelhos conectados": sempre macOS (desktop), que é o que recebe o histórico
   browserName: 'macOS',
-  // grava as mensagens recebidas/enviadas no Postgres (necessário para reenvio/retry e para a listagem)
+  // grava as mensagens recebidas/enviadas no Postgres (necessário para reenvio/retry, mídia do webhook e repost)
   storeMessages: bool(env.STORE_MESSAGES, true),
   // apaga mensagens gravadas há mais de N dias (0 = guarda para sempre). Evita o banco crescer sem fim
-  messagesRetentionDays: int(env.MESSAGES_RETENTION_DAYS, 0),
+  messagesRetentionDays: int(env.MESSAGES_RETENTION_DAYS, 30),
   // padrão das novas conexões: pede ao WhatsApp o histórico completo ao conectar
   syncFullHistory: bool(env.SYNC_FULL_HISTORY, true),
   // webhook global: recebe eventos de todas as conexões (além do webhook de cada conexão)

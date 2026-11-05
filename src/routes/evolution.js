@@ -60,7 +60,7 @@ function evoInstance(inst, withToken) {
     disconnectionObject: inst.lastError,
     createdAt: inst.createdAt,
     Setting: inst.settings,
-    _count: { Contact: inst.counts.contacts, Chat: inst.counts.chats }
+    _count: { Contact: inst.counts.contacts, Chat: 0 }
   }
 }
 

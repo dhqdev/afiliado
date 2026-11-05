@@ -154,7 +154,7 @@ export class Instance {
     this.online = false
     // ids das mensagens que saíram pela API/bots: separa do que foi digitado no celular
     this.sentIds = new Set()
-    this.counts = { contacts: 0, chats: 0 }
+    this.counts = { contacts: 0 }
     // lista de grupos de que o número participa (cache curto: buscar a cada chamada é sinal de robô)
     this.groupList = null
     this.groupListAt = 0
@@ -206,8 +206,7 @@ export class Instance {
 
   async refreshCounts() {
     const { rows } = await query(
-      `SELECT (SELECT count(*) FROM contacts WHERE instance_name = $1)::int AS contacts,
-              (SELECT count(*) FROM chats WHERE instance_name = $1)::int AS chats`,
+      'SELECT (SELECT count(*) FROM contacts WHERE instance_name = $1)::int AS contacts',
       [this.name]
     )
     this.counts = rows[0]
@@ -291,12 +290,10 @@ export class Instance {
         if (events['messages.delete']) this.emit('MESSAGES_DELETE', toPlain(events['messages.delete']))
         if (events['contacts.upsert']) await this.onContacts(events['contacts.upsert'], 'CONTACTS_UPSERT')
         if (events['contacts.update']) await this.onContacts(events['contacts.update'], 'CONTACTS_UPDATE')
-        if (events['chats.upsert']) await this.onChats(events['chats.upsert'], 'CHATS_UPSERT')
-        if (events['chats.update']) await this.onChats(events['chats.update'], 'CHATS_UPDATE')
-        if (events['chats.delete']) {
-          await query('DELETE FROM chats WHERE instance_name = $1 AND jid = ANY($2::text[])', [this.name, events['chats.delete']])
-          this.emit('CHATS_DELETE', events['chats.delete'])
-        }
+        // a lista de conversas não é gravada: só repassa os eventos
+        if (events['chats.upsert']) this.emit('CHATS_UPSERT', toPlain(events['chats.upsert']))
+        if (events['chats.update']) this.emit('CHATS_UPDATE', toPlain(events['chats.update']))
+        if (events['chats.delete']) this.emit('CHATS_DELETE', events['chats.delete'])
         if (events['presence.update']) this.emit('PRESENCE_UPDATE', toPlain(events['presence.update']))
         if (events['groups.upsert']) this.emit('GROUPS_UPSERT', toPlain(events['groups.upsert']))
         if (events['groups.update']) {
@@ -419,7 +416,7 @@ export class Instance {
         continue
       }
       if (config.storeMessages) await this.storeMessage(msg)
-      await this.touchChat(msg, type === 'notify' && !msg.key.fromMe).catch(err => logger.debug({ err: err.message }, 'falha ao atualizar conversa'))
+      await this.touchContact(msg, type === 'notify' && !msg.key.fromMe).catch(err => logger.debug({ err: err.message }, 'falha ao atualizar contato'))
       if (type === 'notify') this.trackIncoming(msg)
       if (type !== 'notify' && type !== 'append') continue
       // o que saiu pela API já foi avisado como SEND_MESSAGE
@@ -472,20 +469,9 @@ export class Instance {
     return data
   }
 
-  /** Atualiza a conversa (última mensagem, não lidas) e o nome do contato. */
-  async touchChat(msg, incoming) {
+  /** Guarda o nome de quem escreveu (contatos alimentam o status para "todos"). */
+  async touchContact(msg, incoming) {
     const jid = msg.key.remoteJid
-    const ts = toDate(msg.messageTimestamp) || new Date()
-    const text = messageText(msg) || (messageType(msg) ? `[${messageType(msg).replace(/Message$/, '')}]` : null)
-    await query(
-      `INSERT INTO chats (instance_name, jid, unread_count, last_message_at, last_text) VALUES ($1, $2, COALESCE($3::int, 0), $4, $5)
-       ON CONFLICT (instance_name, jid) DO UPDATE SET
-         unread_count = CASE WHEN $3::int IS NULL THEN chats.unread_count WHEN $3::int = 0 THEN 0 ELSE chats.unread_count + $3::int END,
-         last_message_at = GREATEST(chats.last_message_at, EXCLUDED.last_message_at),
-         last_text = CASE WHEN chats.last_message_at IS NULL OR EXCLUDED.last_message_at >= chats.last_message_at THEN EXCLUDED.last_text ELSE chats.last_text END,
-         updated_at = now()`,
-      [this.name, jid, incoming ? 1 : msg.key.fromMe ? 0 : null, ts, text?.slice(0, 300) || null]
-    )
     if (incoming && msg.pushName && !jid.endsWith('@g.us')) {
       await query(
         `INSERT INTO contacts (instance_name, jid, push_name, phone) VALUES ($1, $2, $3, $4)
@@ -509,28 +495,12 @@ export class Instance {
     if (key) this.emit(key, toPlain(list))
   }
 
-  async onChats(list, key) {
-    for (const c of list) {
-      if (!c.id || c.id === 'status@broadcast') continue
-      const ts = toDate(c.conversationTimestamp)
-      await query(
-        `INSERT INTO chats (instance_name, jid, name, unread_count, archived, last_message_at) VALUES ($1, $2, $3, COALESCE($4, 0), COALESCE($5, false), $6)
-         ON CONFLICT (instance_name, jid) DO UPDATE SET
-           name = COALESCE(EXCLUDED.name, chats.name),
-           unread_count = COALESCE($4, chats.unread_count),
-           archived = COALESCE($5, chats.archived),
-           last_message_at = GREATEST(chats.last_message_at, EXCLUDED.last_message_at), updated_at = now()`,
-        [this.name, c.id, c.name || null, typeof c.unreadCount === 'number' ? Math.max(0, c.unreadCount) : null, typeof c.archived === 'boolean' ? c.archived : null, ts]
-      )
-    }
-    if (key) this.emit(key, toPlain(list))
-  }
-
-  /** Histórico que chega ao conectar: conversas, contatos e (com STORE_MESSAGES) mensagens. */
+  /**
+   * Histórico que chega ao conectar: só os contatos vão para o banco. Conversas e mensagens antigas
+   * não são gravadas (ocupariam o banco à toa); seguem apenas nos eventos.
+   */
   async onHistory({ chats = [], contacts = [], messages = [] }) {
     await this.onContacts(contacts, null)
-    await this.onChats(chats, null)
-    if (config.storeMessages) for (const m of messages) if (m.message && m.key?.remoteJid) await this.storeMessage(m)
     // o histórico pode ser enorme: os eventos levam no máximo 500 itens por lote
     if (contacts.length) this.emit('CONTACTS_SET', toPlain(contacts.slice(0, 500)))
     if (chats.length) this.emit('CHATS_SET', toPlain(chats.slice(0, 500)))

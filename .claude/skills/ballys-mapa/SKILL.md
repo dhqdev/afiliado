@@ -16,7 +16,7 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `src/instance-manager.js` | ciclo de vida de cada instância: socket, QR, pareamento, reconexão, logout, configurações, gravação de mensagens/contatos/conversas, disparo de eventos, hooks de bots e Chatwoot | `ballys-conexao` |
 | `src/auth-state.js` | credenciais e chaves Signal no Postgres (o "login" do WhatsApp) | `ballys-sessao-banco` |
 | `src/db.js` | pool `pg`, migrações versionadas, `waitForDb` | `ballys-sessao-banco` |
-| `src/routes/api.js` | API REST em `/api` (a que o painel usa): instâncias, configurações, eventos, proxy, bots, chats, envio | `ballys-envio-mensagens` |
+| `src/routes/api.js` | API REST em `/api` (a que o painel usa): instâncias, configurações, eventos, proxy, bots, envio | `ballys-envio-mensagens` |
 | `src/routes/evolution.js` | rotas no formato da Evolution v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`, bots...) | `ballys-integracoes` |
 | `src/auth.js` | API key global x token por instância | `ballys-integracoes` |
 | `src/events.js`, `src/webhook.js`, `src/transports/` | catálogo de eventos e entrega por webhook, WebSocket e RabbitMQ | `ballys-webhooks` |
