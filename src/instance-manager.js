@@ -828,8 +828,9 @@ export class Instance {
    * Posta um status (story). Igual ao sendStatus da Evolution: texto com cor de fundo e fonte,
    * imagem, vídeo ou áudio, para todos os contatos ou uma lista. Passa pela mesma fila e ritmo dos envios.
    */
-  async sendStatus({ type = 'text', content, caption, backgroundColor, font, allContacts, statusJidList } = {}) {
-    if (!this.settings.statusEnabled) {
+  async sendStatus({ type = 'text', content, caption, backgroundColor, font, allContacts, statusJidList } = {}, { force = false } = {}) {
+    // force: a plataforma de afiliados liga o status pela aba Automação
+    if (!this.settings.statusEnabled && !force) {
       throw httpError(403, 'postar status está desligado nesta instância: ligue em Configurações › Comportamento › Postar status')
     }
     const sock = this.requireOpen()

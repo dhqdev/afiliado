@@ -79,6 +79,7 @@ check 201 "afiliados: n8n grava oferta"           -X POST -H "apikey: $API_KEY" 
 check 200 "afiliados: mesma oferta não duplica"   -X POST -H "apikey: $API_KEY" "${J[@]}" -d "$OFERTA" "$AF/ofertas"
 check 200 "afiliados: lista ofertas"              -H "apikey: $API_KEY" "$AF/ofertas?status=pronta"
 check 200 "afiliados: sonda do n8n"               -X POST -H "apikey: $API_KEY" "$AF/tick"
+check 200 "afiliados: agenda do status"          -H "apikey: $API_KEY" "$AF/status"
 check 200 "afiliados: relatório"                  -H "apikey: $API_KEY" "$AF/relatorio"
 
 echo "Smoke test passou."

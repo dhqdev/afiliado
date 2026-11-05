@@ -85,7 +85,8 @@ As ofertas e o histórico das data tables do n8n antigo não são migrados: a fi
    - **Ritmo de postagem:** cauteloso (40/dia), normal (60/dia) ou personalizado, e o horário de funcionamento;
    - **Contas de afiliado:** tag do Mercado Livre, tag da Amazon, App ID e chave da Shopee;
    - **Cookies das contas:** cole o cookie da conta logada no Mercado Livre e na Amazon (o painel confere e mostra a validade).
-3. **Início:** o quadro **Saúde** fica todo verde quando está tudo ligado.
+3. **Status do WhatsApp (opcional):** em Automação, ligue **Postar ofertas no status** e escolha quantas por dia (sugestão: 10). O número que posta repete no status dele as ofertas com foto que já saíram no grupo, espalhadas no horário de funcionamento, para todos os contatos. Cada oferta também tem o botão **Postar no status**.
+4. **Início:** o quadro **Saúde** fica todo verde quando está tudo ligado.
 
 O n8n não precisa de nada: no primeiro acesso ele pede para criar o usuário dono, e o fluxo já está lá, publicado, com as credenciais **Ballys API** e **Ballys Webhook** criadas a partir do `.env`.
 

@@ -1,6 +1,6 @@
 // Service worker do painel: deixa o app instalável e abrindo mesmo sem rede.
 // A API (/api) e o /health nunca passam pelo cache: o status das conexões é sempre o real.
-const CACHE = 'ballys-v7'
+const CACHE = 'ballys-v8'
 const SHELL = ['/', '/style.css', '/app.js', '/afiliados.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', e => {

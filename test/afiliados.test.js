@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { confereCookie, lojaKey, validadeMercadoLivre } from '../src/afiliados/cookies.js'
-import { decide, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
+import { decide, decideStatus, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
 import { CONFIG_DEFAULT, normalizeConfig, offerInput, publicConfig } from '../src/afiliados/service.js'
 
 const TZ = 'America/Sao_Paulo'
@@ -143,4 +143,20 @@ test('oferta: erro do n8n vira só a mensagem', () => {
   assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: stack }).error, 'getaddrinfo ENOTFOUND x')
   assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: { message: 'cookie vencido' } }).error, 'cookie vencido')
   assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: 'texto simples' }).error, 'texto simples')
+})
+
+test('status: desligado, horário, limite e espaçamento ao longo do dia', () => {
+  const cfg = { statusAtivo: true, statusPorDia: 10 }
+  assert.equal(decideStatus({ agora: QUINZE_HORAS, cfg: {}, tz: TZ }).motivo, 'desligado')
+  assert.equal(decideStatus({ agora: Date.UTC(2026, 10, 5, 9, 0), cfg, tz: TZ }).motivo, 'fora do horário')
+  assert.equal(decideStatus({ agora: QUINZE_HORAS, cfg, estado: { feitosHoje: 10, ultimoMs: QUINZE_HORAS - 3600_000 }, tz: TZ }).motivo, 'limite do dia')
+  // primeiro do dia já liberado às 15h
+  assert.equal(decideStatus({ agora: QUINZE_HORAS, cfg, estado: {}, tz: TZ }).postar, true)
+  // janela 07:00–22:30 = 930 min / 10 = 93 min em média (65 a 121)
+  const ultimoMs = QUINZE_HORAS - 30 * 60_000
+  const d = decideStatus({ agora: QUINZE_HORAS, cfg, estado: { feitosHoje: 3, ultimoMs }, tz: TZ })
+  assert.equal(d.motivo, 'intervalo')
+  const espera = (d.proximoEm - ultimoMs) / 60_000
+  assert.ok(espera >= 65 && espera <= 121, `espera ${espera}`)
+  assert.equal(decideStatus({ agora: ultimoMs + 122 * 60_000, cfg, estado: { feitosHoje: 3, ultimoMs }, tz: TZ }).postar, true)
 })

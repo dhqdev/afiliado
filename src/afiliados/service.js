@@ -9,7 +9,7 @@ import { logger } from '../logger.js'
 import { mediaContent } from '../messages.js'
 import { deliverWebhook } from '../webhook.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
-import { decide, localClock } from './ritmo.js'
+import { decide, decideStatus, localClock } from './ritmo.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
@@ -28,7 +28,8 @@ export const METRICS = {
   postadas: 'Ofertas postadas',
   entradas: 'Entradas em grupos',
   saidas: 'Saídas de grupos',
-  quedas: 'Quedas de conexão'
+  quedas: 'Quedas de conexão',
+  status: 'Ofertas no status'
 }
 
 export const CONFIG_DEFAULT = {
@@ -55,12 +56,15 @@ export const CONFIG_DEFAULT = {
   // só posta ofertas capturadas há menos de N horas (oferta velha costuma ter acabado)
   idadeMaximaHoras: 12,
   // endereço do n8n que recebe as capturas; vazio = N8N_WEBHOOK_URL/afiliado-captura
-  n8nCapturaUrl: ''
+  n8nCapturaUrl: '',
+  // status do WhatsApp: repete no status do número que posta algumas ofertas já enviadas ao grupo
+  statusAtivo: false,
+  statusPorDia: 10
 }
 
 const SECRET_KEYS = ['shopeeAppSecret']
-const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras']
-const BOOL_KEYS = ['ativo', 'envioPausado']
+const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia']
+const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
 
 /** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
 export function normalizeConfig(input = {}, current = CONFIG_DEFAULT) {
@@ -81,6 +85,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT) {
   out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
   if (out.n8nCapturaUrl && !/^https?:\/\//i.test(out.n8nCapturaUrl)) throw httpError(400, 'a URL de captura do n8n deve começar com http:// ou https://')
   if (!['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
+  out.statusPorDia = Math.min(out.statusPorDia, 30)
   return out
 }
 
@@ -115,7 +120,9 @@ export function offerView(r) {
     reservadaEm: r.claimed_at,
     enviadaEm: r.sent_at,
     instanciaEnvio: r.sent_instance,
-    grupoDestino: r.target_group
+    grupoDestino: r.target_group,
+    statusEm: r.status_posted_at || null,
+    statusErro: r.status_error || null
   }
 }
 
@@ -186,6 +193,7 @@ export class Afiliados {
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
     this.timers.push(setInterval(cleanup, 3600_000))
     cleanup()
+    this.timers.push(setInterval(() => this.statusTick().catch(err => logger.warn({ err: err.message }, 'falha ao postar oferta no status')), 60_000))
     for (const t of this.timers) t.unref()
   }
 
@@ -592,6 +600,84 @@ export class Afiliados {
     return { ok: false, erro: erros.join(' | '), oferta: offerView(await this.getOffer(row.id)) }
   }
 
+  // --- status do WhatsApp ---
+
+  async statusState() {
+    const { rows } = await query(
+      `SELECT count(*) FILTER (WHERE status_error IS NULL)::int AS feitos, max(status_posted_at) AS ultimo
+       FROM aff_offers
+       WHERE status_posted_at IS NOT NULL AND (status_posted_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
+      [this.tz]
+    )
+    return { feitosHoje: rows[0].feitos, ultimoMs: rows[0].ultimo ? new Date(rows[0].ultimo).getTime() : 0 }
+  }
+
+  async statusPreview() {
+    const d = decideStatus({ cfg: this.config, estado: await this.statusState(), tz: this.tz })
+    return { ativo: !!this.config.statusAtivo, porDia: d.porDia, feitosHoje: d.feitos, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
+  }
+
+  /** Roda a cada minuto: quando é hora, posta no status a oferta enviada mais recente que ainda não foi. */
+  async statusTick() {
+    if (this.statusBusy || !this.config.statusAtivo) return null
+    if (this.sendBlocker()) return null
+    const d = decideStatus({ cfg: this.config, estado: await this.statusState(), tz: this.tz })
+    if (!d.postar) return null
+    this.statusBusy = true
+    try {
+      // só ofertas que já saíram no grupo hoje (há menos de 12 h), com foto, uma vez cada
+      const { rows } = await query(
+        `UPDATE aff_offers SET status_posted_at = now(), status_error = NULL
+         WHERE id = (
+           SELECT id FROM aff_offers
+           WHERE status = 'enviada' AND status_posted_at IS NULL AND sent_at > now() - interval '12 hours'
+             AND (media_message_id IS NOT NULL OR image_url IS NOT NULL)
+           ORDER BY sent_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
+         RETURNING *`
+      )
+      if (!rows[0]) return null
+      return await this.postStatus(rows[0])
+    } finally {
+      this.statusBusy = false
+    }
+  }
+
+  async markStatusClaim(id) {
+    await query('UPDATE aff_offers SET status_posted_at = now(), status_error = NULL WHERE id = $1', [id])
+  }
+
+  /** Posta a oferta no status do número que posta (foto original, ou a do produto, com a legenda). */
+  async postStatus(row) {
+    const inst = this.manager.get(this.config.instanciaEnvio)
+    const caption = row.caption || ''
+    const fontes = []
+    if (row.media_message_id) {
+      fontes.push(async () => {
+        const source = this.manager.get(row.media_instance || row.source_instance || this.config.instanciaEnvio)
+        if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
+        const stored = await source.downloadMedia(row.media_message_id)
+        if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
+        return { type: stored.mediaType, content: stored.buffer }
+      })
+    }
+    if (row.image_url) fontes.push(async () => ({ type: 'image', content: row.image_url }))
+    const erros = []
+    for (const fonte of fontes) {
+      try {
+        const { type, content } = await fonte()
+        const out = await inst.sendStatus({ type, content, caption, allContacts: true }, { force: true })
+        this.count(inst.name, 'status')
+        return { ok: true, oferta: row.id, recipients: out.recipients }
+      } catch (err) {
+        erros.push(err.message)
+        if (err.status === 409) break
+      }
+    }
+    // marca o erro (não conta no limite do dia) para não tentar a mesma oferta de novo
+    await query('UPDATE aff_offers SET status_error = $2 WHERE id = $1', [row.id, erros.join(' | ').slice(0, 500) || 'sem foto'])
+    return { ok: false, oferta: row.id, erro: erros.join(' | ') }
+  }
+
   async markOffer(id, status, { error = null, sent_message_id = null } = {}) {
     await query(
       `UPDATE aff_offers SET status = $2, error = $3, sent_message_id = COALESCE($4, sent_message_id),
@@ -798,6 +884,15 @@ export class Afiliados {
     add('shopee', !!(c.shopeeAppId && c.shopeeAppSecret), 'Chaves da Shopee', c.shopeeAppId && c.shopeeAppSecret ? 'Definidas' : 'Informe o App ID e o segredo da API de afiliados.', c.shopeeAppId ? 'ok' : 'aviso')
     const tags = [c.tagMercadoLivre && 'Mercado Livre', c.tagAmazon && 'Amazon'].filter(Boolean)
     add('tags', tags.length === 2, 'Tags de afiliado', tags.length ? `Definidas: ${tags.join(', ')}` : 'Informe as tags do Mercado Livre e da Amazon.', tags.length ? (tags.length === 2 ? 'ok' : 'aviso') : 'erro')
+    if (c.statusAtivo) {
+      const st = await this.statusPreview()
+      const { rows: falhas } = await query(
+        `SELECT status_error FROM aff_offers WHERE status_error IS NOT NULL AND status_posted_at > now() - interval '6 hours'
+         ORDER BY status_posted_at DESC LIMIT 1`
+      )
+      const det = `${st.feitosHoje} de ${st.porDia} hoje${falhas[0] ? ` · última falha: ${falhas[0].status_error}` : ''}`
+      add('status', !falhas[0], 'Status do WhatsApp', det, falhas[0] ? 'aviso' : 'ok')
+    }
     return items
   }
 

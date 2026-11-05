@@ -220,6 +220,12 @@ const migrations = [
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   CREATE INDEX IF NOT EXISTS group_events_idx ON group_events (instance_name, group_jid, created_at DESC);
+  `,
+  // 8: ofertas também no status do WhatsApp
+  `
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS status_posted_at TIMESTAMPTZ;
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS status_error TEXT;
+  CREATE INDEX IF NOT EXISTS aff_offers_status_posted_idx ON aff_offers (status_posted_at DESC) WHERE status_posted_at IS NOT NULL;
   `
 ]
 

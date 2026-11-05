@@ -86,6 +86,16 @@ export function afiliadosRouter(manager, af) {
     const manual = req.body?.manual === true || req.query.manual === '1'
     res.json(await af.postOffer(req.params.id, { manual }))
   })
+  // status do WhatsApp: prévia do agendamento e "postar no status agora"
+  r.get('/status', async (req, res) => res.json(await af.statusPreview()))
+  r.post('/ofertas/:id/status', async (req, res) => {
+    const row = await af.getOffer(req.params.id)
+    const bloqueio = af.sendBlocker()
+    if (bloqueio) throw Object.assign(new Error(bloqueio), { status: 409 })
+    await af.markStatusClaim(row.id)
+    const out = await af.postStatus(row)
+    res.status(out.ok ? 200 : 502).json(out)
+  })
   r.post('/ofertas/:id/descartar', async (req, res) => res.json(await af.setOfferStatus(req.params.id, 'descartada')))
   r.post('/ofertas/:id/reenfileirar', async (req, res) => res.json(await af.setOfferStatus(req.params.id, 'pronta')))
 

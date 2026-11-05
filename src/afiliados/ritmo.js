@@ -78,6 +78,37 @@ export function faixaDoMomento(R, minutos) {
 }
 
 /**
+ * Status do WhatsApp: N ofertas por dia espalhadas na janela de funcionamento.
+ * estado: { feitosHoje, ultimoMs } (status postados hoje e o último). Devolve { postar, motivo, proximoEm }.
+ */
+export function decideStatus({ agora = Date.now(), cfg = {}, estado = {}, tz = 'America/Sao_Paulo' }) {
+  const R = resolveRitmo(cfg)
+  const porDia = Math.max(1, Math.min(Number(cfg.statusPorDia) || 10, 30))
+  const feitos = Number(estado.feitosHoje) || 0
+  const ultimoMs = Number(estado.ultimoMs) || 0
+  const { minutos } = localClock(agora, tz)
+  const ini = hm(R.horaInicio)
+  const fim = hm(R.horaFim)
+  if (!cfg.statusAtivo) return { postar: false, motivo: 'desligado', proximoEm: null, porDia, feitos }
+  if (cfg.envioPausado) return { postar: false, motivo: 'pausado', proximoEm: null, porDia, feitos }
+  if (minutos < ini) return { postar: false, motivo: 'fora do horário', proximoEm: at(agora, tz, R.horaInicio), porDia, feitos }
+  if (minutos > fim || feitos >= porDia) {
+    return { postar: false, motivo: feitos >= porDia ? 'limite do dia' : 'fora do horário', proximoEm: at(agora, tz, R.horaInicio, 1), porDia, feitos }
+  }
+  // espaço médio entre um status e outro, com 30% de variação para não ficar em hora marcada
+  const espaco = Math.max(20, (fim - ini) / porDia)
+  let libera
+  if (ultimoMs && feitos > 0) {
+    libera = ultimoMs + sorteioEstavel(ultimoMs + 104_729, espaco * 0.7, espaco * 1.3) * 60_000
+  } else {
+    // primeiro do dia: um pouco depois de abrir a janela
+    libera = at(agora, tz, R.horaInicio) + sorteioEstavel(Math.floor(agora / 86_400_000), 15, Math.max(20, espaco / 2)) * 60_000
+  }
+  if (agora < libera) return { postar: false, motivo: 'intervalo', proximoEm: libera, porDia, feitos }
+  return { postar: true, motivo: 'na hora', proximoEm: agora, porDia, feitos }
+}
+
+/**
  * Decide se dá para postar agora.
  * estado: { enviadosHoje, ultimoMs } (do banco), temFila: há oferta pronta.
  * Devolve { postar, motivo, proximoEm (ms ou null), faixa, intervalo, R }.

@@ -6,6 +6,7 @@
 
 const AF_ICONS = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  story: 'M12 3a9 9 0 0 1 6.4 2.6M20.5 9.5a9 9 0 0 1 0 5M18.4 18.4A9 9 0 0 1 12 21M5.6 18.4A9 9 0 0 1 3 12M3.6 8.5A9 9 0 0 1 8.5 3.7M12 8.5v7M8.5 12h7',
   tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z',
   pulse: 'M22 12h-4l-3 9L9 3l-3 9H2',
@@ -334,11 +335,13 @@ function openOffer(o) {
         ${link('Link original', o.linkOriginal)}
         ${o.grupoOrigem ? `<div class="kv"><small>Capturada em</small><span>${esc(o.grupoOrigemNome || o.grupoOrigem)}${o.instanciaOrigem ? ` · ${esc(o.instanciaOrigem)}` : ''}</span></div>` : ''}
         ${o.enviadaEm ? `<div class="kv"><small>Postada</small><span>${new Date(o.enviadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} por ${esc(o.instanciaEnvio || '')}</span></div>` : ''}
+        ${o.statusEm ? `<div class="kv"><small>Status</small><span>${o.statusErro ? `não saiu: ${esc(o.statusErro)}` : `no status desde ${new Date(o.statusEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}</span></div>` : ''}
       </div>
       <div class="row-end">
         <button class="ghost small" data-act="copy">${icon('copy')}Copiar legenda</button>
         ${o.status !== 'descartada' && o.status !== 'postando' ? `<button class="ghost small danger" data-act="descartar">${aficon('x')}Descartar</button>` : ''}
         ${['erro_envio', 'descartada', 'sem_imagem', 'erro_afiliado'].includes(o.status) ? `<button class="ghost small" data-act="reenfileirar">${aficon('undo')}Voltar para a fila</button>` : ''}
+        ${o.status === 'enviada' && (o.imagemMensagemId || o.imagemUrl) ? `<button class="ghost small" data-act="status">${aficon('story')}Postar no status</button>` : ''}
         ${canPost ? `<button class="small" data-act="postar">${icon('send')}Postar agora</button>` : ''}
       </div>
     </div>`)
@@ -351,9 +354,15 @@ function openOffer(o) {
     const act = b.dataset.act
     if (act === 'copy') return copy(o.legenda || '', 'Legenda copiada')
     if (act === 'postar' && !confirm('Postar esta oferta agora no grupo de destino, fora do ritmo?')) return
+    if (act === 'status' && !confirm('Postar esta oferta agora no status do número que posta?')) return
     b.disabled = true
     try {
-      if (act === 'postar') {
+      if (act === 'status') {
+        b.textContent = 'Postando…'
+        const r = await api(`/afiliados/ofertas/${o.id}/status`, { method: 'POST' }).catch(err => ({ ok: false, erro: err.message }))
+        toast(r.ok ? `No status para ${r.recipients} contatos` : `Não deu: ${r.erro}`)
+        openOffer(await api(`/afiliados/ofertas/${o.id}`))
+      } else if (act === 'postar') {
         b.textContent = 'Postando…'
         const r = await api(`/afiliados/ofertas/${o.id}/postar`, { method: 'POST', body: { manual: true } })
         toast(r.ok ? `Postada (${r.via})` : `Não deu: ${r.erro}`)
@@ -474,6 +483,16 @@ async function renderAutomation() {
         </div>
 
         <div class="card">
+          <div class="card-title">${aficon('story')}<b>Status do WhatsApp</b></div>
+          ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status do número que posta algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', cfg.statusAtivo)}
+          <div class="grid-2">
+            <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(cfg.statusPorDia)}">
+              ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
+            <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
+          </div>
+        </div>
+
+        <div class="card">
           <div class="card-title">${icon('clock')}<b>Ritmo de postagem</b></div>
           ${hint('Ritmo de pessoa: intervalos sorteados, mais curtos no almoço e à noite, com pulos aleatórios. Comece no cauteloso.')}
           <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${cfg.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${cfg.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
@@ -553,6 +572,13 @@ async function renderAutomation() {
       if (cur) sel.value = cur
     }
   }
+  api('/afiliados/status').then(st => {
+    const el = $('#au-status')
+    if (!el) return
+    const quando = st.proximoEm && new Date(st.proximoEm).toDateString() !== new Date().toDateString() ? 'amanhã ' : ''
+    const prox = st.proximoEm && st.motivo !== 'desligado' ? ` · próximo ${new Date(st.proximoEm) <= new Date() ? 'em instantes' : `${quando}às ${clock(st.proximoEm)}`}` : ''
+    el.textContent = st.ativo ? `${st.feitosHoje} de ${st.porDia} postados${prox}` : 'Desligado'
+  }).catch(() => {})
   $('#au-inst').addEventListener('change', e => loadGroups(e.target.value))
   if (cfg.instanciaEnvio) loadGroups(cfg.instanciaEnvio)
   $('#au-cookies').addEventListener('click', e => {
@@ -561,9 +587,10 @@ async function renderAutomation() {
   })
   onSubmit(form, async () => {
     const f = new FormData(form)
-    const body = Object.fromEntries([...f.entries()].filter(([k]) => k !== 'ativo' && k !== 'envioPausado'))
+    const body = Object.fromEntries([...f.entries()].filter(([k]) => !['ativo', 'envioPausado', 'statusAtivo'].includes(k)))
     body.ativo = form.ativo.checked
     body.envioPausado = form.envioPausado.checked
+    body.statusAtivo = form.statusAtivo.checked
     await api('/afiliados/config', { method: 'PUT', body })
     toast('Automação salva')
   })
