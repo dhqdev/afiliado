@@ -40,6 +40,19 @@ export const config = {
   qrMaxAttempts: int(env.QR_MAX_ATTEMPTS, 6),
   tz: env.TZ || 'America/Sao_Paulo',
 
+  // --- plataforma de afiliados (Ballys + n8n) ---
+  afiliados: {
+    // onde o n8n recebe as mensagens dos grupos acompanhados (o Ballys repassa sozinho, sem webhook manual)
+    // ex.: http://n8n:5678/webhook (dentro da stack). Vazio = só o que estiver configurado no painel
+    n8nWebhookUrl: (env.N8N_WEBHOOK_URL || '').replace(/\/+$/, ''),
+    // endereço do editor do n8n, para o link no painel
+    n8nPublicUrl: (env.N8N_PUBLIC_URL || '').replace(/\/+$/, ''),
+    // banco do n8n no mesmo Postgres: o Ballys cria no boot se não existir (vazio = não cria)
+    n8nDatabase: env.N8N_DATABASE || '',
+    // ofertas e eventos de grupo guardados por N dias
+    retentionDays: int(env.AFILIADOS_RETENTION_DAYS, 60)
+  },
+
   // --- comportamento humano no envio (reduz o risco de restrição/banimento) ---
   humanize: {
     // liga/desliga digitando/gravando e o tempo de reação (o limite de ritmo vale sempre)

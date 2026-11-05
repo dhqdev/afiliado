@@ -1,0 +1,824 @@
+// Plataforma de afiliados: o Ballys guarda as ofertas, a configuração, os cookies e as métricas
+// de cada número; o n8n (um fluxo só) troca os links pelos seus e chama o Ballys para postar.
+//
+//   grupos acompanhados ──► Ballys repassa ao n8n ──► n8n gera os links ──► POST /api/afiliados/ofertas
+//   n8n a cada 2 min ──► POST /api/afiliados/tick (o Ballys decide o ritmo) ──► POST /ofertas/:id/postar
+import { config } from '../config.js'
+import { query } from '../db.js'
+import { logger } from '../logger.js'
+import { mediaContent } from '../messages.js'
+import { deliverWebhook } from '../webhook.js'
+import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
+import { decide, localClock } from './ritmo.js'
+
+const httpError = (status, message) => Object.assign(new Error(message), { status })
+const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
+
+export const STATUS = ['pronta', 'postando', 'enviada', 'sem_imagem', 'erro_afiliado', 'erro_envio', 'descartada']
+
+// status das versões antigas do fluxo (data table do n8n) -> status do Ballys
+const LEGACY_STATUS = { PRONTO: 'pronta', SEM_IMAGEM: 'sem_imagem', ERRO_AFILIADO: 'erro_afiliado', ERRO_ENVIO: 'erro_envio', ENVIADO: 'enviada' }
+
+// métricas diárias por número (tabela stats_daily)
+export const METRICS = {
+  recebidas: 'Mensagens recebidas',
+  enviadas: 'Enviadas pela plataforma',
+  enviadas_celular: 'Enviadas pelo celular',
+  capturas: 'Ofertas capturadas',
+  postadas: 'Ofertas postadas',
+  entradas: 'Entradas em grupos',
+  saidas: 'Saídas de grupos',
+  quedas: 'Quedas de conexão'
+}
+
+export const CONFIG_DEFAULT = {
+  // captura ligada: o Ballys repassa ao n8n as ofertas dos grupos acompanhados
+  ativo: true,
+  // envio pausado: captura continua, nada é postado
+  envioPausado: false,
+  instanciaEnvio: '',
+  grupoDestino: '',
+  numeroAlerta: '',
+  tagMercadoLivre: '',
+  tagAmazon: '',
+  marketplaceIdAmazon: '526970',
+  shopeeAppId: '',
+  shopeeAppSecret: '',
+  ritmo: 'cauteloso',
+  postsPorDia: 40,
+  intervaloMin: 25,
+  intervaloMax: 45,
+  picoMin: 9,
+  picoMax: 15,
+  horaInicio: '07:00',
+  horaFim: '22:30',
+  // só posta ofertas capturadas há menos de N horas (oferta velha costuma ter acabado)
+  idadeMaximaHoras: 12,
+  // endereço do n8n que recebe as capturas; vazio = N8N_WEBHOOK_URL/afiliado-captura
+  n8nCapturaUrl: ''
+}
+
+const SECRET_KEYS = ['shopeeAppSecret']
+const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras']
+const BOOL_KEYS = ['ativo', 'envioPausado']
+
+/** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
+export function normalizeConfig(input = {}, current = CONFIG_DEFAULT) {
+  const out = { ...CONFIG_DEFAULT, ...current }
+  for (const key of Object.keys(CONFIG_DEFAULT)) {
+    if (!(key in input) || input[key] === undefined) continue
+    const v = input[key]
+    if (BOOL_KEYS.includes(key)) out[key] = v === true || v === 'true' || v === 1 || v === 'on'
+    else if (NUM_KEYS.includes(key)) {
+      const n = Number(v)
+      if (Number.isFinite(n) && n > 0) out[key] = Math.min(Math.round(n), 10_000)
+    } else if (SECRET_KEYS.includes(key)) {
+      // em branco = mantém o segredo atual
+      if (v !== '' && v !== null) out[key] = String(v).trim()
+    } else out[key] = String(v ?? '').trim()
+  }
+  if (out.grupoDestino && !out.grupoDestino.includes('@')) out.grupoDestino = `${out.grupoDestino.replace(/[^\d-]/g, '')}@g.us`
+  out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
+  if (out.n8nCapturaUrl && !/^https?:\/\//i.test(out.n8nCapturaUrl)) throw httpError(400, 'a URL de captura do n8n deve começar com http:// ou https://')
+  if (!['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
+  return out
+}
+
+/** A configuração como o painel vê: segredos mascarados. */
+export function publicConfig(cfg) {
+  const out = { ...cfg }
+  for (const k of SECRET_KEYS) {
+    out[`${k}Definido`] = !!cfg[k]
+    out[k] = ''
+  }
+  return out
+}
+
+/** Oferta como sai da API (nomes em português, iguais aos do fluxo do n8n). */
+export function offerView(r) {
+  return {
+    id: Number(r.id),
+    criadaEm: r.created_at,
+    loja: r.store,
+    status: r.status,
+    produtoId: r.product_id,
+    legenda: r.caption,
+    linkOriginal: r.link_original,
+    linkAfiliado: r.link_affiliate,
+    imagemMensagemId: r.media_message_id,
+    imagemInstancia: r.media_instance,
+    imagemUrl: r.image_url,
+    instanciaOrigem: r.source_instance,
+    grupoOrigem: r.source_group,
+    grupoOrigemNome: r.source_group_name || null,
+    erro: r.error,
+    reservadaEm: r.claimed_at,
+    enviadaEm: r.sent_at,
+    instanciaEnvio: r.sent_instance,
+    grupoDestino: r.target_group
+  }
+}
+
+/** Corpo que o n8n manda em POST /ofertas (aceita os nomes antigos das data tables). */
+export function offerInput(b = {}) {
+  const store = lojaKey(b.loja || b.marketplace)
+  if (!store) throw httpError(400, 'informe a loja: mercadolivre, shopee ou amazon')
+  const statusIn = String(b.status || 'pronta')
+  const status = LEGACY_STATUS[statusIn] || statusIn.toLowerCase()
+  if (!['pronta', 'sem_imagem', 'erro_afiliado'].includes(status)) throw httpError(400, `status inválido para uma oferta nova: ${statusIn}`)
+  const dedupe = String(b.chaveDedupe || b.dedupe || '').trim()
+  if (!dedupe) throw httpError(400, 'informe "chaveDedupe" (a mesma oferta só entra uma vez por dia)')
+  const s = v => (v === undefined || v === null || v === '' ? null : String(v))
+  return {
+    store,
+    status,
+    dedupe_key: dedupe.slice(0, 300),
+    source_instance: s(b.instanciaOrigem || b.imagemInstancia),
+    source_group: s(b.grupoOrigem),
+    source_message_id: s(b.mensagemId || b.imagemMensagemId),
+    product_id: s(b.produtoId),
+    caption: s(b.legenda ?? b.legendaFinal),
+    link_original: s(b.linkOriginal),
+    link_affiliate: s(b.linkAfiliado),
+    media_message_id: s(b.imagemMensagemId),
+    media_instance: s(b.imagemInstancia),
+    image_url: s(b.imagemUrl),
+    error: s(b.erro)?.slice(0, 2000) ?? null
+  }
+}
+
+export class Afiliados {
+  constructor(manager) {
+    this.manager = manager
+    this.config = { ...CONFIG_DEFAULT }
+    this.counters = new Map()
+    this.lastStatus = new Map()
+    this.lastTickAt = null
+    this.lastDecision = null
+    this.lastCaptureAt = null
+    this.timers = []
+  }
+
+  get tz() {
+    return config.tz
+  }
+
+  async init() {
+    const { rows } = await query("SELECT value FROM aff_settings WHERE key = 'config'")
+    this.config = normalizeConfig(rows[0]?.value || {}, CONFIG_DEFAULT)
+    this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
+    this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
+    const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
+    this.timers.push(setInterval(cleanup, 3600_000))
+    cleanup()
+    for (const t of this.timers) t.unref()
+  }
+
+  async stop() {
+    for (const t of this.timers) clearInterval(t)
+    await this.flush().catch(() => {})
+  }
+
+  // --- configuração e cookies ---
+
+  async saveConfig(input) {
+    this.config = normalizeConfig(input, this.config)
+    await query(
+      `INSERT INTO aff_settings (key, value) VALUES ('config', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [this.config]
+    )
+    return this.config
+  }
+
+  async cookies() {
+    const { rows } = await query("SELECT key, value, updated_at FROM aff_settings WHERE key LIKE 'cookie:%'")
+    const out = {}
+    for (const r of rows) out[r.key.slice(7)] = { ...r.value, salvoEm: r.updated_at }
+    return out
+  }
+
+  /** Resumo dos cookies para o painel (sem o valor). */
+  async cookiesStatus() {
+    const all = await this.cookies()
+    const now = Date.now()
+    return Object.fromEntries(
+      ['mercadolivre', 'amazon'].map(loja => {
+        const c = all[loja]
+        if (!c?.valor) return [loja, { definido: false }]
+        const validadeMs = loja === 'mercadolivre' ? validadeMercadoLivre(c.valor) : null
+        return [loja, {
+          definido: true,
+          salvoEm: c.salvoEm,
+          validade: validadeMs ? new Date(validadeMs).toISOString() : null,
+          diasRestantes: validadeMs ? Math.floor((validadeMs - now) / 86_400_000) : null,
+          vencido: validadeMs ? validadeMs <= now : false
+        }]
+      })
+    )
+  }
+
+  async saveCookie(loja, cookie) {
+    const r = confereCookie(loja, cookie)
+    if (!r.ok) throw httpError(400, r.mensagem)
+    await query(
+      `INSERT INTO aff_settings (key, value) VALUES ($1, $2)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [`cookie:${r.loja}`, { valor: r.cookie }]
+    )
+    return { loja: r.loja, mensagem: r.mensagem }
+  }
+
+  async deleteCookie(loja) {
+    const key = lojaKey(loja)
+    if (!key) throw httpError(400, 'loja inválida')
+    await query('DELETE FROM aff_settings WHERE key = $1', [`cookie:${key}`])
+  }
+
+  /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
+  async automationConfig() {
+    const c = this.config
+    const cookies = await this.cookies()
+    return {
+      ativo: c.ativo,
+      tagMercadoLivre: c.tagMercadoLivre,
+      tagAmazon: c.tagAmazon,
+      marketplaceIdAmazon: c.marketplaceIdAmazon,
+      shopeeAppId: c.shopeeAppId,
+      shopeeAppSecret: c.shopeeAppSecret,
+      cookieMercadoLivre: cookies.mercadolivre?.valor || '',
+      cookieAmazon: cookies.amazon?.valor || '',
+      instanciaEnvio: c.instanciaEnvio,
+      grupoDestino: c.grupoDestino,
+      numeroAlerta: c.numeroAlerta
+    }
+  }
+
+  captureUrl() {
+    if (this.config.n8nCapturaUrl) return this.config.n8nCapturaUrl
+    return config.afiliados.n8nWebhookUrl ? `${config.afiliados.n8nWebhookUrl}/afiliado-captura` : ''
+  }
+
+  // --- eventos das conexões: métricas e captura ---
+
+  count(instance, metric, n = 1) {
+    const k = `${instance}\u0000${metric}`
+    this.counters.set(k, (this.counters.get(k) || 0) + n)
+  }
+
+  async flush() {
+    if (!this.counters.size) return
+    const batch = [...this.counters.entries()]
+    this.counters.clear()
+    const values = []
+    const params = [this.tz]
+    for (const [k, n] of batch) {
+      const [inst, metric] = k.split('\u0000')
+      params.push(inst, metric, n)
+      const i = params.length
+      values.push(`($${i - 2}, (now() AT TIME ZONE $1)::date, $${i - 1}, $${i})`)
+    }
+    try {
+      await query(
+        `INSERT INTO stats_daily (instance_name, day, metric, value) VALUES ${values.join(', ')}
+         ON CONFLICT (instance_name, day, metric) DO UPDATE SET value = stats_daily.value + EXCLUDED.value`,
+        params
+      )
+    } catch (err) {
+      // devolve para a próxima tentativa
+      for (const [k, n] of batch) this.counters.set(k, (this.counters.get(k) || 0) + n)
+      throw err
+    }
+  }
+
+  onEvent(inst, key, data) {
+    if (key === 'MESSAGES_UPSERT') {
+      if (data?.type !== 'notify') return
+      this.count(inst.name, data.fromMe ? 'enviadas_celular' : 'recebidas')
+      this.maybeCapture(inst, data)
+    } else if (key === 'SEND_MESSAGE') {
+      this.count(inst.name, 'enviadas')
+    } else if (key === 'GROUP_PARTICIPANTS_UPDATE') {
+      this.onParticipants(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao gravar evento de grupo'))
+    } else if (key === 'CONNECTION_UPDATE') {
+      const prev = this.lastStatus.get(inst.name)
+      if (prev === 'open' && data?.state === 'close') this.count(inst.name, 'quedas')
+      this.lastStatus.set(inst.name, data?.state)
+    }
+  }
+
+  async onParticipants(inst, data) {
+    const action = data?.action
+    if (!['add', 'remove', 'promote', 'demote'].includes(action) || !data?.id) return
+    const people = (data.participants || []).map(p => (typeof p === 'string' ? p : p?.phoneNumber || p?.id)).filter(Boolean)
+    if (!people.length) return
+    if (action === 'add') this.count(inst.name, 'entradas', people.length)
+    if (action === 'remove') this.count(inst.name, 'saidas', people.length)
+    const params = []
+    const values = people.slice(0, 500).map(p => {
+      params.push(inst.name, data.id, p, action)
+      const i = params.length
+      return `($${i - 3}, $${i - 2}, $${i - 1}, $${i})`
+    })
+    await query(`INSERT INTO group_events (instance_name, group_jid, participant, action) VALUES ${values.join(', ')}`, params)
+  }
+
+  maybeCapture(inst, data) {
+    const c = this.config
+    if (!c.ativo || data.fromMe || !data.isGroup || !data.watched) return
+    // o próprio grupo de destino nunca é capturado (o fluxo pegaria de volta o que postou)
+    if (c.grupoDestino && data.chat === c.grupoDestino) return
+    if (!/https?:\/\//i.test(data.text || '')) return
+    const url = this.captureUrl()
+    if (!url) return
+    this.count(inst.name, 'capturas')
+    this.lastCaptureAt = new Date()
+    const payload = {
+      event: 'messages.upsert',
+      instance: inst.name,
+      data: {
+        type: data.type,
+        id: data.id,
+        chat: data.chat,
+        isGroup: true,
+        watched: true,
+        fromMe: false,
+        text: data.text,
+        mediaType: data.mediaType,
+        hasMedia: data.hasMedia,
+        groupSubject: inst.watchedGroups.get(data.chat) || null,
+        timestamp: data.timestamp
+      },
+      date_time: new Date().toISOString(),
+      server_url: config.publicUrl || null
+    }
+    deliverWebhook({ url, headers: {} }, 'MESSAGES_UPSERT', payload)
+  }
+
+  // --- ofertas ---
+
+  async addOffer(body) {
+    const o = offerInput(body)
+    const cols = Object.keys(o)
+    const { rows } = await query(
+      `INSERT INTO aff_offers (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})
+       ON CONFLICT (dedupe_key) DO NOTHING RETURNING *`,
+      cols.map(c => o[c])
+    )
+    if (!rows.length) return { criada: false, duplicada: true }
+    return { criada: true, oferta: offerView(rows[0]) }
+  }
+
+  async getOffer(id) {
+    const { rows } = await query(
+      `SELECT o.*, w.subject AS source_group_name FROM aff_offers o
+       LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
+       WHERE o.id = $1`,
+      [Number(id) || 0]
+    )
+    if (!rows.length) throw httpError(404, `oferta ${id} não encontrada`)
+    return rows[0]
+  }
+
+  async listOffers({ status, loja, q, limit = 50, antes } = {}) {
+    const params = []
+    const where = []
+    if (status) {
+      const list = String(status).split(',').filter(s => STATUS.includes(s))
+      if (list.length) {
+        params.push(list)
+        where.push(`o.status = ANY($${params.length})`)
+      }
+    }
+    if (loja && lojaKey(loja)) {
+      params.push(lojaKey(loja))
+      where.push(`o.store = $${params.length}`)
+    }
+    if (q) {
+      params.push(`%${String(q).toLowerCase()}%`)
+      where.push(`(lower(o.caption) LIKE $${params.length} OR lower(o.product_id) LIKE $${params.length})`)
+    }
+    if (antes) {
+      params.push(Number(antes))
+      where.push(`o.id < $${params.length}`)
+    }
+    params.push(Math.min(Math.max(Number(limit) || 50, 1), 200))
+    const { rows } = await query(
+      `SELECT o.*, w.subject AS source_group_name FROM aff_offers o
+       LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY o.id DESC LIMIT $${params.length}`,
+      params
+    )
+    return rows.map(offerView)
+  }
+
+  async setOfferStatus(id, status) {
+    if (!['pronta', 'descartada'].includes(status)) throw httpError(400, 'status inválido')
+    const { rows } = await query(
+      `UPDATE aff_offers SET status = $2, error = CASE WHEN $2 = 'pronta' THEN NULL ELSE error END,
+         claimed_at = CASE WHEN $2 = 'pronta' THEN NULL ELSE claimed_at END
+       WHERE id = $1 AND status <> 'postando' RETURNING *`,
+      [Number(id) || 0, status]
+    )
+    if (!rows.length) throw httpError(409, 'a oferta não existe ou está sendo postada agora')
+    return offerView(rows[0])
+  }
+
+  /** Ofertas reservadas há mais de 10 min sem retorno (o n8n caiu no meio): viram erro de envio. */
+  async expireStale() {
+    await query(
+      `UPDATE aff_offers SET status = 'erro_envio', error = 'o envio não terminou (o n8n parou no meio?)'
+       WHERE status = 'postando' AND claimed_at < now() - interval '10 minutes'`
+    )
+  }
+
+  async cleanup() {
+    const days = config.afiliados.retentionDays
+    await this.expireStale()
+    if (days > 0) {
+      await query('DELETE FROM aff_offers WHERE created_at < now() - make_interval(days => $1::int)', [days])
+      await query('DELETE FROM group_events WHERE created_at < now() - make_interval(days => $1::int)', [days * 3])
+    }
+  }
+
+  /** Postagens do dia (contam as reservadas, para duas sondas seguidas não postarem coladas). */
+  async ritmoState() {
+    const { rows } = await query(
+      `SELECT count(*) FILTER (WHERE (claimed_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date)::int AS hoje,
+              max(claimed_at) AS ultimo
+       FROM aff_offers WHERE claimed_at IS NOT NULL AND status IN ('postando', 'enviada', 'erro_envio')`,
+      [this.tz]
+    )
+    return { enviadosHoje: rows[0].hoje, ultimoMs: rows[0].ultimo ? new Date(rows[0].ultimo).getTime() : 0 }
+  }
+
+  async readyCount() {
+    const { rows } = await query(
+      `SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)`,
+      [this.config.idadeMaximaHoras]
+    )
+    return rows[0].n
+  }
+
+  /** Problema que impede postar agora (ou null). */
+  sendBlocker() {
+    const c = this.config
+    if (!c.instanciaEnvio) return 'escolha a conexão que posta em Automação'
+    if (!c.grupoDestino) return 'informe o grupo de destino em Automação'
+    const inst = this.manager.get(c.instanciaEnvio)
+    if (!inst) return `a conexão "${c.instanciaEnvio}" não existe`
+    if (inst.status !== 'open') return `a conexão "${c.instanciaEnvio}" está desconectada`
+    return null
+  }
+
+  /** Estado do ritmo sem efeito colateral (para o painel mostrar o próximo post). */
+  async preview(now = Date.now()) {
+    const estado = await this.ritmoState()
+    const temFila = (await this.readyCount()) > 0
+    const d = decide({ agora: now, cfg: this.config, estado, temFila, tz: this.tz, random: () => 1 })
+    const bloqueio = this.sendBlocker()
+    return {
+      modo: d.R.modo,
+      postsPorDia: d.R.postsPorDia,
+      horaInicio: d.R.horaInicio,
+      horaFim: d.R.horaFim,
+      enviadosHoje: estado.enviadosHoje,
+      ultimoEnvio: estado.ultimoMs ? new Date(estado.ultimoMs).toISOString() : null,
+      motivo: bloqueio || (d.postar ? 'na próxima sonda' : d.motivo),
+      bloqueado: !!bloqueio,
+      proximoEm: !bloqueio && d.proximoEm ? new Date(d.proximoEm).toISOString() : null,
+      faixa: d.faixa || null,
+      intervalo: d.intervalo || null
+    }
+  }
+
+  /** Chamado pelo n8n a cada 2 min: decide e, se for a hora, reserva a próxima oferta. */
+  async tick(now = Date.now()) {
+    this.lastTickAt = new Date(now)
+    await this.expireStale()
+    const bloqueio = this.sendBlocker()
+    if (bloqueio && !this.config.envioPausado) {
+      this.lastDecision = { postar: false, motivo: bloqueio, em: this.lastTickAt }
+      return { postar: false, motivo: bloqueio }
+    }
+    const estado = await this.ritmoState()
+    const temFila = (await this.readyCount()) > 0
+    const d = decide({ agora: now, cfg: this.config, estado, temFila, tz: this.tz })
+    this.lastDecision = { postar: d.postar, motivo: d.motivo, em: this.lastTickAt }
+    if (!d.postar) return { postar: false, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
+
+    const { rows } = await query(
+      `UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3
+       WHERE id = (
+         SELECT id FROM aff_offers
+         WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)
+         ORDER BY created_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED
+       ) RETURNING *`,
+      [this.config.idadeMaximaHoras, this.config.instanciaEnvio, this.config.grupoDestino]
+    )
+    if (!rows.length) return { postar: false, motivo: 'fila vazia' }
+    const o = rows[0]
+    return {
+      postar: true,
+      oferta: { id: Number(o.id), loja: o.store, legenda: o.caption },
+      // espera de 1 a 2 min antes de postar: a sonda roda em minuto par, a postagem não
+      esperarSegundos: rand(60, 120),
+      resumo: `post ${d.enviadosHoje + 1}/${d.R.postsPorDia} | faixa ${d.faixa} | intervalo ${d.intervalo} min | ritmo ${d.R.modo}`
+    }
+  }
+
+  /**
+   * Posta uma oferta no grupo de destino. Pelo n8n (depois do tick) ou pelo painel (manual = "Postar agora").
+   * Tenta a foto/vídeo da mensagem original; se não der, a foto do produto; no manual, aceita só texto.
+   */
+  async postOffer(id, { manual = false } = {}) {
+    const row = await this.getOffer(id)
+    const allowed = manual ? ['pronta', 'sem_imagem', 'erro_envio', 'descartada', 'enviada'] : ['postando']
+    if (!allowed.includes(row.status)) throw httpError(409, `a oferta está "${row.status}"`)
+    const bloqueio = this.sendBlocker()
+    if (bloqueio) {
+      if (!manual) await this.markOffer(row.id, 'erro_envio', { error: bloqueio })
+      throw httpError(409, bloqueio)
+    }
+    const c = this.config
+    const inst = this.manager.get(c.instanciaEnvio)
+    if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3 WHERE id = $1", [row.id, c.instanciaEnvio, c.grupoDestino])
+
+    const caption = row.caption || ''
+    const attempts = []
+    if (row.media_message_id) {
+      attempts.push(['mídia original', async () => {
+        const source = this.manager.get(row.media_instance || row.source_instance || c.instanciaEnvio)
+        if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
+        const stored = await source.downloadMedia(row.media_message_id)
+        if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
+        return mediaContent({ mediatype: stored.mediaType, media: stored.buffer, mimetype: stored.mimetype, caption })
+      }])
+    }
+    if (row.image_url) attempts.push(['foto do produto', async () => mediaContent({ mediatype: 'image', url: row.image_url, caption })])
+    if (manual || !attempts.length) attempts.push(['só texto', async () => ({ text: caption })])
+
+    const erros = []
+    for (const [via, build] of attempts) {
+      try {
+        const content = await build()
+        const sent = await inst.send(c.grupoDestino, content)
+        await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null })
+        this.count(inst.name, 'postadas')
+        return { ok: true, via, oferta: offerView(await this.getOffer(row.id)) }
+      } catch (err) {
+        erros.push(`${via}: ${err.message}`)
+        // conexão caiu ou grupo fechado para não-admins: não adianta tentar de novo com outra foto
+        if (err.status === 409 || err.status === 403) break
+      }
+    }
+    await this.markOffer(row.id, 'erro_envio', { error: erros.join(' | ').slice(0, 2000) })
+    return { ok: false, erro: erros.join(' | '), oferta: offerView(await this.getOffer(row.id)) }
+  }
+
+  async markOffer(id, status, { error = null, sent_message_id = null } = {}) {
+    await query(
+      `UPDATE aff_offers SET status = $2, error = $3, sent_message_id = COALESCE($4, sent_message_id),
+         sent_at = CASE WHEN $2 = 'enviada' THEN now() ELSE sent_at END
+       WHERE id = $1`,
+      [id, status, error, sent_message_id]
+    )
+  }
+
+  // --- painel: visão geral, números e saúde ---
+
+  async summary(dias = 7) {
+    dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
+    const tz = this.tz
+    const [{ rows: hoje }, { rows: serie }, { rows: lojas }, { rows: fontes }] = await Promise.all([
+      query(
+        `SELECT count(*)::int AS capturadas,
+                count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
+                count(*) FILTER (WHERE status IN ('erro_afiliado', 'erro_envio'))::int AS erros,
+                count(*) FILTER (WHERE status = 'sem_imagem')::int AS sem_imagem
+         FROM aff_offers WHERE (created_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
+        [tz]
+      ),
+      query(
+        `SELECT d::date AS dia,
+                count(o.id)::int AS capturadas,
+                count(o.id) FILTER (WHERE o.status = 'enviada')::int AS enviadas,
+                count(o.id) FILTER (WHERE o.status IN ('erro_afiliado', 'erro_envio'))::int AS erros
+         FROM generate_series((now() AT TIME ZONE $1)::date - ($2::int - 1), (now() AT TIME ZONE $1)::date, interval '1 day') d
+         LEFT JOIN aff_offers o ON (o.created_at AT TIME ZONE $1)::date = d::date
+         GROUP BY d ORDER BY d`,
+        [tz, dias]
+      ),
+      query(
+        `SELECT store AS loja, count(*)::int AS capturadas,
+                count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
+                count(*) FILTER (WHERE status IN ('erro_afiliado', 'erro_envio'))::int AS erros
+         FROM aff_offers WHERE created_at >= now() - make_interval(days => $1::int)
+         GROUP BY store ORDER BY capturadas DESC`,
+        [dias]
+      ),
+      query(
+        `SELECT o.source_group AS grupo, max(w.subject) AS nome, count(*)::int AS capturadas,
+                count(*) FILTER (WHERE o.status = 'enviada')::int AS enviadas
+         FROM aff_offers o LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
+         WHERE o.created_at >= now() - make_interval(days => $1::int) AND o.source_group IS NOT NULL
+         GROUP BY o.source_group ORDER BY capturadas DESC LIMIT 8`,
+        [dias]
+      )
+    ])
+    const fila = await this.readyCount()
+    return {
+      dias,
+      hoje: { ...hoje[0], fila },
+      serie: serie.map(r => ({ ...r, dia: localDay(r.dia) })),
+      lojas: lojas.map(r => ({ ...r, nome: LOJAS[r.loja] || r.loja })),
+      fontes,
+      ritmo: await this.preview(),
+      envioPausado: this.config.envioPausado,
+      ativo: this.config.ativo
+    }
+  }
+
+  /** Métricas diárias de cada número nos últimos N dias. */
+  async numbers(dias = 7, only = null) {
+    dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
+    await this.flush().catch(() => {})
+    const params = [this.tz, dias]
+    if (only) params.push(only)
+    const { rows } = await query(
+      `SELECT instance_name, day, metric, value FROM stats_daily
+       WHERE day > (now() AT TIME ZONE $1)::date - $2::int ${only ? 'AND instance_name = $3' : ''}
+       ORDER BY day`,
+      params
+    )
+    const today = localClock(Date.now(), this.tz).dia
+    const days = []
+    for (let i = dias - 1; i >= 0; i--) days.push(localClock(Date.now() - i * 86_400_000, this.tz).dia)
+    const c = this.config
+    return this.manager.list().filter(i => !only || i.name === only).map(inst => {
+      const mine = rows.filter(r => r.instance_name === inst.name)
+      const per = metric => days.map(d => mine.find(r => r.metric === metric && localDay(r.day) === d)?.value || 0)
+      const serie = Object.fromEntries(Object.keys(METRICS).map(m => [m, per(m)]))
+      const total = Object.fromEntries(Object.keys(METRICS).map(m => [m, serie[m].reduce((a, b) => a + b, 0)]))
+      const hoje = Object.fromEntries(Object.keys(METRICS).map(m => [m, serie[m][days.indexOf(today)] || 0]))
+      const papeis = []
+      if (inst.name === c.instanciaEnvio) papeis.push('postador')
+      if (inst.watchedGroups.size) papeis.push('leitor')
+      return {
+        name: inst.name,
+        status: inst.status,
+        phone: inst.phone,
+        profileName: inst.profileName,
+        profilePicUrl: inst.profilePicUrl,
+        gruposAcompanhados: inst.watchedGroups.size,
+        papeis,
+        dias: days,
+        serie,
+        total,
+        hoje
+      }
+    })
+  }
+
+  /** Entradas e saídas por grupo de um número (os grupos com mais movimento primeiro). */
+  async groupActivity(name, dias = 30) {
+    const inst = this.manager.get(name)
+    if (!inst) throw httpError(404, `conexão "${name}" não encontrada`)
+    const { rows } = await query(
+      `SELECT group_jid, count(*) FILTER (WHERE action = 'add')::int AS entradas,
+              count(*) FILTER (WHERE action = 'remove')::int AS saidas, max(created_at) AS ultimo
+       FROM group_events WHERE instance_name = $1 AND created_at >= now() - make_interval(days => $2::int)
+       GROUP BY group_jid ORDER BY count(*) DESC LIMIT 20`,
+      [name, Math.min(Math.max(Number(dias) || 30, 1), 180)]
+    )
+    const names = new Map((inst.groupList || []).map(g => [g.id, g]))
+    return rows.map(r => ({
+      grupo: r.group_jid,
+      nome: names.get(r.group_jid)?.subject || inst.watchedGroups.get(r.group_jid) || null,
+      membros: names.get(r.group_jid)?.size ?? names.get(r.group_jid)?.participants?.length ?? null,
+      entradas: r.entradas,
+      saidas: r.saidas,
+      ultimo: r.ultimo,
+      destino: r.group_jid === this.config.grupoDestino
+    }))
+  }
+
+  /** Grupo de destino: nome, membros e entradas/saídas por dia. */
+  async targetGroup(dias = 7) {
+    const c = this.config
+    if (!c.grupoDestino) return null
+    const out = { id: c.grupoDestino, nome: null, membros: null, admin: null, entradas: [], saidas: [] }
+    const inst = this.manager.get(c.instanciaEnvio)
+    if (inst?.status === 'open') {
+      try {
+        const meta = await inst.groupMetadata(c.grupoDestino)
+        out.nome = meta.subject
+        out.membros = meta.participants?.length ?? null
+        const self = inst.selfIn(meta, inst.sock)
+        out.admin = !!self?.admin
+        out.participa = !!self
+      } catch (err) {
+        out.erro = err.message
+      }
+    }
+    const { rows } = await query(
+      `SELECT d::date AS dia,
+              count(e.id) FILTER (WHERE e.action = 'add')::int AS entradas,
+              count(e.id) FILTER (WHERE e.action = 'remove')::int AS saidas
+       FROM generate_series((now() AT TIME ZONE $1)::date - ($2::int - 1), (now() AT TIME ZONE $1)::date, interval '1 day') d
+       LEFT JOIN group_events e ON e.group_jid = $3 AND (e.created_at AT TIME ZONE $1)::date = d::date
+       GROUP BY d ORDER BY d`,
+      [this.tz, Math.min(Math.max(Number(dias) || 7, 1), 90), c.grupoDestino]
+    )
+    out.dias = rows.map(r => localDay(r.dia))
+    out.entradas = rows.map(r => r.entradas)
+    out.saidas = rows.map(r => r.saidas)
+    return out
+  }
+
+  /** Checklist de saúde: o que está certo e o que falta para a automação rodar. */
+  async health() {
+    const c = this.config
+    const items = []
+    const add = (chave, ok, titulo, detalhe, nivel) => items.push({ chave, ok, nivel: nivel || (ok ? 'ok' : 'erro'), titulo, detalhe })
+
+    const postador = c.instanciaEnvio ? this.manager.get(c.instanciaEnvio) : null
+    if (!c.instanciaEnvio) add('postador', false, 'Conexão que posta', 'Escolha o número que posta as ofertas.')
+    else if (!postador) add('postador', false, 'Conexão que posta', `A conexão "${c.instanciaEnvio}" não existe mais.`)
+    else add('postador', postador.status === 'open', 'Conexão que posta', postador.status === 'open' ? `${c.instanciaEnvio} conectada` : `${c.instanciaEnvio} está desconectada`)
+
+    if (!c.grupoDestino) add('destino', false, 'Grupo de destino', 'Escolha o grupo onde as ofertas são postadas.')
+    else {
+      const g = await this.targetGroup(1).catch(() => null)
+      if (g?.participa === false) add('destino', false, 'Grupo de destino', 'O número que posta não está nesse grupo.')
+      else if (g?.nome) add('destino', true, 'Grupo de destino', `${g.nome} · ${g.membros ?? '?'} membros${g.admin ? ' · admin' : ''}`)
+      else add('destino', true, 'Grupo de destino', c.grupoDestino, 'aviso')
+    }
+
+    const leitores = this.manager.list().filter(i => i.watchedGroups.size)
+    const grupos = leitores.reduce((n, i) => n + i.watchedGroups.size, 0)
+    const fora = leitores.filter(i => i.status !== 'open')
+    if (!leitores.length) add('leitores', false, 'Grupos acompanhados', 'Nenhum grupo marcado. Em Números › Grupos, ligue Acompanhar nos grupos de ofertas.')
+    else if (fora.length) add('leitores', false, 'Grupos acompanhados', `Fora do ar: ${fora.map(i => i.name).join(', ')}`)
+    else add('leitores', true, 'Grupos acompanhados', `${grupos} grupo${grupos > 1 ? 's' : ''} em ${leitores.length} número${leitores.length > 1 ? 's' : ''}`)
+
+    const url = this.captureUrl()
+    const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
+    if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
+    else if (tickAge === null) add('n8n', false, 'n8n', 'O fluxo ainda não chamou o Ballys desde que ele iniciou (a sonda roda a cada 2 min).', 'aviso')
+    else if (tickAge > 6 * 60_000) add('n8n', false, 'n8n', `A última sonda foi há ${Math.round(tickAge / 60_000)} min. O fluxo está ativo?`)
+    else add('n8n', true, 'n8n', `Fluxo ativo · última sonda há ${Math.max(1, Math.round(tickAge / 60_000))} min`)
+
+    const { rows } = await query('SELECT max(created_at) AS ultima FROM aff_offers')
+    const ultima = rows[0].ultima || this.lastCaptureAt
+    add('captura', !!ultima, 'Última oferta', ultima ? new Date(ultima).toISOString() : 'Nenhuma oferta capturada ainda.', ultima ? 'ok' : 'aviso')
+
+    const ck = await this.cookiesStatus()
+    const ml = ck.mercadolivre
+    if (!ml.definido) add('cookie-ml', false, 'Cookie do Mercado Livre', 'Cole o cookie da conta de afiliado.')
+    else if (ml.vencido) add('cookie-ml', false, 'Cookie do Mercado Livre', 'Venceu. Cole um novo.')
+    else add('cookie-ml', true, 'Cookie do Mercado Livre', ml.diasRestantes !== null ? `Vence em ${ml.diasRestantes} dias` : 'Salvo', ml.diasRestantes !== null && ml.diasRestantes <= 5 ? 'aviso' : 'ok')
+    add('cookie-amazon', ck.amazon.definido, 'Cookie da Amazon', ck.amazon.definido ? 'Salvo' : 'Cole o cookie da conta de associado (sem ele, o link sai longo).', ck.amazon.definido ? 'ok' : 'aviso')
+    add('shopee', !!(c.shopeeAppId && c.shopeeAppSecret), 'Chaves da Shopee', c.shopeeAppId && c.shopeeAppSecret ? 'Definidas' : 'Informe o App ID e o segredo da API de afiliados.', c.shopeeAppId ? 'ok' : 'aviso')
+    const tags = [c.tagMercadoLivre && 'Mercado Livre', c.tagAmazon && 'Amazon'].filter(Boolean)
+    add('tags', tags.length === 2, 'Tags de afiliado', tags.length ? `Definidas: ${tags.join(', ')}` : 'Informe as tags do Mercado Livre e da Amazon.', tags.length ? (tags.length === 2 ? 'ok' : 'aviso') : 'erro')
+    return items
+  }
+
+  /** Checagem diária (o n8n chama às 23:30): só devolve texto quando algo está errado. */
+  async report() {
+    const c = this.config
+    const { rows } = await query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
+              count(*) FILTER (WHERE status = 'erro_afiliado')::int AS erro_afiliado,
+              count(*) FILTER (WHERE status = 'erro_envio')::int AS erro_envio,
+              count(*) FILTER (WHERE status = 'sem_imagem')::int AS sem_imagem,
+              count(*) FILTER (WHERE error LIKE 'SITESTRIPE_FALHOU%')::int AS sitestripe
+       FROM aff_offers WHERE created_at >= now() - interval '24 hours'`
+    )
+    const s = rows[0]
+    const problemas = []
+    const health = await this.health()
+    for (const h of health) if (!h.ok && h.nivel === 'erro' && h.chave !== 'tags') problemas.push(`*${h.titulo}:* ${h.detalhe}`)
+    if (s.total === 0) problemas.push('*Nenhuma oferta capturada nas últimas 24h.* Pode ser a conexão leitora fora do ar, nenhum grupo acompanhado ou só silêncio nos grupos.')
+    if (s.erro_afiliado >= 3) problemas.push(`*${s.erro_afiliado} de ${s.total} capturas não viraram link de afiliado.* Quase sempre é cookie do Mercado Livre vencido.`)
+    if (s.sitestripe >= 3) problemas.push(`*O encurtador da Amazon falhou ${s.sitestripe} vezes.* Os links saem longos (a comissão continua sua). Atualize o cookie da Amazon.`)
+    if (s.erro_envio >= 3) problemas.push(`*${s.erro_envio} ofertas falharam no envio.* Confira a conexão "${c.instanciaEnvio}" e se ela ainda é admin do grupo.`)
+    const ml = (await this.cookiesStatus()).mercadolivre
+    if (ml.definido && !ml.vencido && ml.diasRestantes !== null && ml.diasRestantes <= 3) problemas.push(`*O cookie do Mercado Livre vence em ${ml.diasRestantes} dia(s).* Cole um novo no painel.`)
+
+    const texto = problemas.length
+      ? `🚨 *Alerta · plataforma de afiliados*\n\n${problemas.join('\n\n')}\n\n_Últimas 24h: ${s.total} capturas · ${s.enviadas} enviadas · ${s.erro_afiliado} erro de afiliado · ${s.erro_envio} erro de envio · ${s.sem_imagem} sem imagem._`
+      : null
+    return { ok: !problemas.length, problemas, texto, numeroAlerta: c.numeroAlerta || null, instancia: c.instanciaEnvio || null, ultimas24h: s }
+  }
+}
+
+/** DATE do Postgres (vem como Date à meia-noite local do servidor) -> "AAAA-MM-DD" */
+function localDay(d) {
+  if (typeof d === 'string') return d.slice(0, 10)
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}

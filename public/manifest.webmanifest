@@ -1,7 +1,7 @@
 {
-  "name": "Ballys · Conexões WhatsApp",
-  "short_name": "Ballys",
-  "description": "Painel das conexões WhatsApp do Ballys",
+  "name": "Afiliado · Plataforma",
+  "short_name": "Afiliado",
+  "description": "Ofertas, números de WhatsApp e automação de afiliados num painel só",
   "lang": "pt-BR",
   "id": "/",
   "start_url": "/",

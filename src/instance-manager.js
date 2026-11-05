@@ -195,6 +195,18 @@ export class Instance {
 
   emit(key, data) {
     emitEvent(this, key, data)
+    this.notify(key, data)
+  }
+
+  /** Avisa os ouvintes internos (métricas e captura de ofertas), inclusive do que não vai para os webhooks. */
+  notify(key, data) {
+    for (const listener of this.manager.listeners) {
+      try {
+        listener(this, key, data)
+      } catch (err) {
+        logger.warn({ err: err.message, instance: this.name, key }, 'falha num ouvinte interno')
+      }
+    }
   }
 
   /** Grava colunas JSONB/texto da conexão. */
@@ -427,6 +439,7 @@ export class Instance {
       data.watched = isGroup && this.watchedGroups.has(jid)
       // conexão que só lê grupos acompanhados: o resto não vai para os eventos (fica só no banco)
       if (!this.onlyWatchedGroups || data.watched) this.emit('MESSAGES_UPSERT', data)
+      else this.notify('MESSAGES_UPSERT', data)
       if (type === 'notify') {
         for (const hook of this.manager.messageHooks) {
           Promise.resolve(hook(this, msg, data)).catch(err => logger.warn({ err: err.message, instance: this.name }, 'falha numa integração'))
@@ -943,6 +956,8 @@ export class InstanceManager {
     this.instances = new Map()
     // integrações que reagem a mensagens recebidas (chatbots, Chatwoot): (instância, msg, dadosDoEvento) => void
     this.messageHooks = []
+    // ouvintes de todos os eventos de todas as conexões: (instância, EVENTO, dados) => void
+    this.listeners = []
   }
 
   findByToken(token) {

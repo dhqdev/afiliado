@@ -166,6 +166,60 @@ const migrations = [
   // 6: a lista de conversas deixa de ser gravada (a aba Chat saiu do painel)
   `
   DROP TABLE IF EXISTS chats;
+  `,
+  // 7: plataforma de afiliados: ofertas capturadas pelo n8n, configuração da automação,
+  // métricas diárias por número e entradas/saídas nos grupos
+  `
+  CREATE TABLE IF NOT EXISTS aff_settings (
+    key        TEXT PRIMARY KEY,
+    value      JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE TABLE IF NOT EXISTS aff_offers (
+    id                BIGSERIAL PRIMARY KEY,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    store             TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    dedupe_key        TEXT NOT NULL UNIQUE,
+    source_instance   TEXT,
+    source_group      TEXT,
+    source_message_id TEXT,
+    product_id        TEXT,
+    caption           TEXT,
+    link_original     TEXT,
+    link_affiliate    TEXT,
+    media_message_id  TEXT,
+    media_instance    TEXT,
+    image_url         TEXT,
+    error             TEXT,
+    claimed_at        TIMESTAMPTZ,
+    sent_at           TIMESTAMPTZ,
+    sent_instance     TEXT,
+    target_group      TEXT,
+    sent_message_id   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS aff_offers_created_idx ON aff_offers (created_at DESC);
+  CREATE INDEX IF NOT EXISTS aff_offers_status_idx ON aff_offers (status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS aff_offers_claimed_idx ON aff_offers (claimed_at DESC) WHERE claimed_at IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS stats_daily (
+    instance_name TEXT NOT NULL,
+    day           DATE NOT NULL,
+    metric        TEXT NOT NULL,
+    value         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_name, day, metric)
+  );
+
+  CREATE TABLE IF NOT EXISTS group_events (
+    id            BIGSERIAL PRIMARY KEY,
+    instance_name TEXT NOT NULL,
+    group_jid     TEXT NOT NULL,
+    participant   TEXT,
+    action        TEXT NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS group_events_idx ON group_events (instance_name, group_jid, created_at DESC);
   `
 ]
 
@@ -209,4 +263,22 @@ export async function pruneMessages(days) {
   if (!(days > 0)) return 0
   const { rowCount } = await query("DELETE FROM messages WHERE created_at < now() - make_interval(days => $1::int)", [days])
   return rowCount
+}
+
+/**
+ * Cria o banco do n8n no mesmo Postgres, se ainda não existir (stack completa: um Postgres só,
+ * um banco para cada serviço). Precisa de um usuário com CREATEDB, como o dono do Postgres da stack.
+ */
+export async function ensureDatabase(name) {
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name || '')) throw new Error(`nome de banco inválido: ${name}`)
+  const { rowCount } = await query('SELECT 1 FROM pg_database WHERE datname = $1', [name])
+  if (rowCount) return false
+  try {
+    await query(`CREATE DATABASE ${name}`)
+  } catch (err) {
+    // dois processos criando ao mesmo tempo: o outro já criou
+    if (err.code !== '42P04') throw err
+    return false
+  }
+  return true
 }

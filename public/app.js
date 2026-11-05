@@ -1,5 +1,7 @@
 // Painel Ballys v2: JS puro, sem build. Mesmas abas da Evolution (Dashboard, Configurações, Eventos, Integrações),
 // cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
+// As telas da plataforma de afiliados (Visão geral, Ofertas, Automação, Métricas) ficam em afiliados.js.
+/* global AF_ICONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -15,7 +17,7 @@ const STATUS = {
 }
 
 const ACCENTS = ['#128c7e', '#25d366', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#64748b']
-const DEFAULT_PREFS = { theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, poll: 5, brand: 'Ballys' }
+const DEFAULT_PREFS = { theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, poll: 5, brand: 'Afiliado' }
 
 let prefs = { ...DEFAULT_PREFS }
 try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') } } catch {}
@@ -56,6 +58,7 @@ function toast(msg) {
 
 // ícones de linha (24x24, traço herdado do CSS)
 const ICON = {
+  ...AF_ICONS,
   zap: 'M13 2 4 14h7l-1 8 9-12h-7z',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
@@ -189,8 +192,8 @@ function applyPrefs() {
   if (prefs.hints) delete d.dataset.hints
   else d.dataset.hints = 'off'
   document.querySelector('meta[name="theme-color"]').content = prefs.accent
-  $('#brand-name').textContent = prefs.brand || 'Ballys'
-  document.title = `${prefs.brand || 'Ballys'} · Conexões WhatsApp`
+  $('#brand-name').textContent = prefs.brand || 'Afiliado'
+  document.title = prefs.brand || 'Afiliado'
 }
 
 function savePrefs(patch) {
@@ -215,6 +218,7 @@ async function showPanel() {
   $('#login').hidden = true
   $('#tabs').hidden = false
   info = await api('/info')
+  for (const t of $$('.tab[data-af]')) t.hidden = !isGlobal()
   await refreshInstances()
   // atalhos antigos do app instalado (?aba=guide, ?acao=nova)
   const params = new URLSearchParams(location.search)
@@ -234,6 +238,7 @@ function startPolling() {
 async function tick() {
   await refreshInstances()
   if (route.view === 'instances') updateList()
+  if (route.view === 'overview') updateOverview()
   if (route.view === 'instance') {
     const inst = instances.find(i => i.name === route.name)
     if (inst) updateSideHead(inst)
@@ -245,10 +250,15 @@ function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(p => {
     try { return decodeURIComponent(p) } catch { return p }
   })
-  if (parts[0] === 'guia') return { view: 'guide' }
-  if (parts[0] === 'ajustes') return { view: 'settings' }
-  if (parts[0] === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: parts[2] || 'dashboard', sub: parts[3] || null }
-  return { view: 'instances' }
+  const first = (parts[0] || '').split('?')[0]
+  if (first === 'guia') return { view: 'guide' }
+  if (first === 'ajustes') return { view: 'settings' }
+  if (first === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: (parts[2] || 'dashboard').split('?')[0], sub: parts[3] || null }
+  // quem entrou com o token de um número só vê os números (a plataforma precisa da API_KEY global)
+  if (first === 'numeros' || !isGlobal()) return { view: 'instances' }
+  if (first === 'ofertas') return { view: 'offers' }
+  if (first === 'automacao') return { view: 'automation' }
+  return { view: 'overview' }
 }
 
 const href = (name, tab, sub) => `#/i/${enc(name)}${tab ? `/${tab}` : ''}${sub ? `/${enc(sub)}` : ''}`
@@ -270,6 +280,9 @@ async function render() {
     if (route.view === 'guide') renderGuide()
     else if (route.view === 'settings') renderSettings()
     else if (route.view === 'instance') await renderInstance(prev)
+    else if (route.view === 'overview') await renderOverview()
+    else if (route.view === 'offers') await renderOffers()
+    else if (route.view === 'automation') await renderAutomation()
     else renderInstances()
   } catch (err) {
     toast(err.message)
@@ -310,7 +323,7 @@ function renderInstances() {
   $('#view').innerHTML = `
     <section class="view">
       <div class="view-head">
-        <div><h1>Instâncias</h1><p id="summary" class="muted"></p></div>
+        <div><h1>Números</h1><p id="summary" class="muted"></p></div>
         ${isGlobal() ? `<button id="btn-new">${icon('plus')}Instância</button>` : ''}
       </div>
       <div id="momo-say"></div>
@@ -425,7 +438,7 @@ async function deleteInstance(name) {
   await api(`/instances/${enc(name)}`, { method: 'DELETE' })
   toast('Instância excluída')
   await refreshInstances()
-  if (route.view === 'instance') location.hash = '#/'
+  if (route.view === 'instance') location.hash = '#/numeros'
   else updateList()
   return true
 }
@@ -497,7 +510,7 @@ function openCreate() {
 // --- página da instância: mesmas abas da Evolution ---
 
 const TABS = [
-  { items: [['dashboard', 'Dashboard', 'home']] },
+  { items: [['dashboard', 'Dashboard', 'home'], ['metricas', 'Métricas', 'chart']] },
   { group: 'Configurações', items: [['comportamento', 'Comportamento', 'sliders'], ['proxy', 'Proxy', 'globe']] },
   { group: 'Eventos', items: [['webhook', 'Webhook', 'link'], ['websocket', 'WebSocket', 'plug'], ['rabbitmq', 'RabbitMQ', 'layers']] },
   {
@@ -511,7 +524,7 @@ const TABS = [
 async function renderInstance(prev) {
   const inst = instances.find(i => i.name === route.name)
   if (!inst) {
-    $('#view').innerHTML = `<section class="view"><div class="empty">${momo('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/">Voltar às instâncias</a></div></section>`
+    $('#view').innerHTML = `<section class="view"><div class="empty">${momo('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/numeros">Voltar aos números</a></div></section>`
     return
   }
   // mesma instância: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
@@ -520,7 +533,7 @@ async function renderInstance(prev) {
     $('#view').innerHTML = `
       <div class="ipage">
         <aside class="side">
-          <a href="#/" class="back">${icon('back')}Instâncias</a>
+          <a href="#/numeros" class="back">${icon('back')}Números</a>
           <div class="side-head" id="side-head"></div>
           <nav class="side-nav" id="side-nav">
             ${TABS.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
@@ -1446,6 +1459,7 @@ async function tabStatus(inst, pane) {
 
 const TAB_RENDER = {
   dashboard: tabDashboard,
+  metricas: (i, p) => (isGlobal() ? tabMetricas(i, p) : (p.innerHTML = '<div class="card"><p class="muted">As métricas precisam da API_KEY global.</p></div>')),
   comportamento: tabComportamento,
   proxy: tabProxy,
   webhook: (i, p) => tabEvents('webhook', i, p),
@@ -1609,7 +1623,7 @@ function renderSettings() {
   root.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', () => { savePrefs({ accent: b.dataset.accent }); renderSettings() }))
   $('#accent-custom').addEventListener('change', e => { savePrefs({ accent: e.target.value }); renderSettings() })
   $('#hints-toggle').addEventListener('change', e => savePrefs({ hints: e.target.checked }))
-  $('#brand-input').addEventListener('input', e => savePrefs({ brand: e.target.value.trim() || 'Ballys' }))
+  $('#brand-input').addEventListener('input', e => savePrefs({ brand: e.target.value.trim() || 'Afiliado' }))
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
 }

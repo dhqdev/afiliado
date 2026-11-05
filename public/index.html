@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Ballys · Conexões WhatsApp</title>
+  <title>Afiliado · Plataforma</title>
   <meta name="description" content="Painel das conexões WhatsApp do Ballys">
   <meta name="theme-color" content="#128c7e">
   <meta name="color-scheme" content="light dark">
@@ -30,13 +30,16 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Ballys</span></a>
+    <a class="brand" href="#/"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Afiliado</span></a>
     <nav class="tabs" id="tabs" hidden>
-      <a href="#/" data-view="instances" class="tab"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span>Instâncias</span></a>
-      <a href="#/guia" data-view="guide" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg><span>Guia</span></a>
+      <a href="#/" data-view="overview" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Início</span></a>
+      <a href="#/ofertas" data-view="offers" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01"/></svg><span>Ofertas</span></a>
+      <a href="#/numeros" data-view="instances" class="tab"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span>Números</span></a>
+      <a href="#/automacao" data-view="automation" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M6 3v6M6 15v6M18 9v6M6 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9 12h6"/></svg><span>Automação</span></a>
       <a href="#/ajustes" data-view="settings" class="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></a>
     </nav>
     <div class="top-actions">
+      <a href="#/guia" class="icon-btn" id="btn-guide" title="Guia" aria-label="Guia"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg></a>
       <button id="btn-install" class="ghost small" hidden>Instalar app</button>
     </div>
   </header>
@@ -64,6 +67,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
+  <script src="afiliados.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -3,7 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { config } from './config.js'
-import { migrate, pool, pruneMessages, query, waitForDb } from './db.js'
+import { ensureDatabase, migrate, pool, pruneMessages, query, waitForDb } from './db.js'
+import { afiliadosRouter } from './afiliados/routes.js'
+import { Afiliados } from './afiliados/service.js'
 import { authenticate } from './auth.js'
 import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
 import { chatwootIncoming } from './chatwoot.js'
@@ -26,10 +28,21 @@ if (!config.apiKey) {
 
 await waitForDb()
 await migrate()
+// stack completa: o n8n usa um banco próprio no mesmo Postgres, criado aqui no primeiro boot
+if (config.afiliados.n8nDatabase) {
+  try {
+    if (await ensureDatabase(config.afiliados.n8nDatabase)) logger.info({ db: config.afiliados.n8nDatabase }, 'banco do n8n criado')
+  } catch (err) {
+    logger.error({ err: err.message, db: config.afiliados.n8nDatabase }, 'não consegui criar o banco do n8n')
+  }
+}
 
 const manager = new InstanceManager()
 // integrações que reagem a cada mensagem recebida
 manager.messageHooks.push(chatwootIncoming, chatbotIncoming)
+// plataforma de afiliados: métricas por número, captura de ofertas e ritmo de postagem
+const afiliados = new Afiliados(manager)
+await afiliados.init()
 await manager.init()
 
 // limpeza das mensagens antigas (MESSAGES_RETENTION_DAYS): no boot e a cada 6 horas
@@ -63,6 +76,7 @@ app.get('/health', async (req, res) => {
   }
 })
 
+app.use('/api/afiliados', afiliadosRouter(manager, afiliados))
 app.use('/api', apiRouter(manager))
 // mesmas rotas da Evolution API v2 (/instance/create, /message/sendText/:instance, ...)
 app.use(evolutionRouter(manager))
@@ -87,6 +101,7 @@ async function shutdown(signal) {
   logger.info({ signal }, 'desligando: fechando conexões sem deslogar')
   server.close()
   clearInterval(pruneTimer)
+  await afiliados.stop()
   await manager.shutdown()
   await pool.end().catch(() => {})
   process.exit(0)
