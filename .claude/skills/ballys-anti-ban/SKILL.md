@@ -48,8 +48,8 @@ Se a API ganhar opções para isso (ex.: `delay`, `presence`, `markRead` no corp
 
 - Uma conexão, um processo (ver `ballys-mapa`). Sessão aberta em dois lugares gera 440 e instabilidade.
 - Não fique fazendo logout/QR repetidamente; deixe a sessão salva no Postgres.
-- `BROWSER_NAME` aparece em "Aparelhos conectados": um nome estável e normal ajuda.
-- Não ligue `SYNC_FULL_HISTORY` sem necessidade: muita carga logo após parear.
+- O aparelho aparece como "macOS" em "Aparelhos conectados" (fixo, igual ao WhatsApp Desktop).
+- `SYNC_FULL_HISTORY` vem ligado (o david quer o histórico): gera carga logo após parear.
 
 ## Áudio
 

@@ -158,6 +158,10 @@ const migrations = [
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   CREATE INDEX IF NOT EXISTS status_posts_instance_idx ON status_posts (instance_name, created_at DESC);
+  `,
+  // 5: conexões passam a parear como macOS com histórico sincronizado
+  `
+  UPDATE instances SET settings = settings || '{"syncFullHistory": true}'::jsonb;
   `
 ]
 

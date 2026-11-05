@@ -216,8 +216,7 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | `RABBITMQ_URI` / `RABBITMQ_EXCHANGE` | vazio / `ballys` | liga o RabbitMQ (cada instância escolhe em Eventos › RabbitMQ) |
 | `STORE_MESSAGES` | `true` | grava mensagens (necessário para reenvios, mídia e histórico) |
 | `MESSAGES_RETENTION_DAYS` | `0` | apaga mensagens com mais de N dias (`0` = nunca); recomendado `90` |
-| `SYNC_FULL_HISTORY` | `false` | pede o histórico completo ao conectar |
-| `BROWSER_NAME` | `Chrome` | nome em "Aparelhos conectados" |
+| `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar (o aparelho sempre aparece como macOS) |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `STATUS_MAX_RECIPIENTS` | `2000` | máximo de contatos que recebem cada status postado |

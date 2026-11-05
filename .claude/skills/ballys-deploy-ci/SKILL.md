@@ -9,7 +9,7 @@ description: Build e deploy do Ballys (Dockerfile multi-arch, workflow do GitHub
 
 Toda variável nova entra em `src/config.js` (com padrão), em `deploy/baileys-stack.yml` (com comentário), e na tabela do `README.md`. Booleanos aceitam `1/true/yes/on`.
 
-Principais: `API_KEY` (obrigatória, ≥ 16 caracteres, recusa valores começando com `TROQUE`), `POSTGRES_*` ou `DATABASE_URL`, `BROWSER_NAME`, `STORE_MESSAGES`, `SYNC_FULL_HISTORY`, `WEBHOOK_URL`/`WEBHOOK_TOKEN`/`WEBHOOK_EVENTS`, `QR_MAX_ATTEMPTS`, `LOG_LEVEL`/`BAILEYS_LOG_LEVEL`, `TZ`, `PORT`, `PUBLIC_URL`. Sem `API_KEY` em dev, o boot gera uma temporária e mostra no log.
+Principais: `API_KEY` (obrigatória, ≥ 16 caracteres, recusa valores começando com `TROQUE`), `POSTGRES_*` ou `DATABASE_URL`, `STORE_MESSAGES`, `SYNC_FULL_HISTORY`, `WEBHOOK_URL`/`WEBHOOK_TOKEN`/`WEBHOOK_EVENTS`, `QR_MAX_ATTEMPTS`, `LOG_LEVEL`/`BAILEYS_LOG_LEVEL`, `TZ`, `PORT`, `PUBLIC_URL`. Sem `API_KEY` em dev, o boot gera uma temporária e mostra no log.
 
 ## Imagem (`Dockerfile`)
 

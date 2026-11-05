@@ -25,13 +25,12 @@ services:
       - POSTGRES_PASSWORD=TROQUE_SENHA_DO_BANCO
       - POSTGRES_DB=baileys
       # --- WhatsApp ---
-      # nome que aparece em "Aparelhos conectados" no celular (um navegador comum chama menos atenção)
-      - BROWSER_NAME=Chrome
       # grava mensagens no banco (precisa ficar true para reenvios funcionarem bem)
       - STORE_MESSAGES=true
       # apaga mensagens com mais de N dias (0 = guarda para sempre)
       - MESSAGES_RETENTION_DAYS=90
-      - SYNC_FULL_HISTORY=false
+      # conecta como macOS e sincroniza as conversas do celular (padrão das novas conexões)
+      - SYNC_FULL_HISTORY=true
       # --- Proteção contra banimento (veja docs/anti-banimento.md) ---
       # digitando/gravando, tempo de reação e leitura antes de responder
       - HUMANIZE=true

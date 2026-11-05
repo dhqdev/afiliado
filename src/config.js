@@ -14,15 +14,14 @@ export const config = {
   databaseUrl:
     env.DATABASE_URL ||
     `postgres://${encodeURIComponent(env.POSTGRES_USER || 'baileys')}:${encodeURIComponent(env.POSTGRES_PASSWORD || 'baileys')}@${env.POSTGRES_HOST || 'localhost'}:${env.POSTGRES_PORT || 5432}/${env.POSTGRES_DB || 'baileys'}`,
-  // nome que aparece em "Aparelhos conectados" no celular
-  // um nome comum de navegador chama menos atenção do que um nome de sistema
-  browserName: env.BROWSER_NAME || 'Chrome',
+  // como aparece em "Aparelhos conectados": sempre macOS (desktop), que é o que recebe o histórico
+  browserName: 'macOS',
   // grava as mensagens recebidas/enviadas no Postgres (necessário para reenvio/retry e para a listagem)
   storeMessages: bool(env.STORE_MESSAGES, true),
   // apaga mensagens gravadas há mais de N dias (0 = guarda para sempre). Evita o banco crescer sem fim
   messagesRetentionDays: int(env.MESSAGES_RETENTION_DAYS, 0),
-  // pede ao WhatsApp o histórico completo ao conectar (pode ser pesado)
-  syncFullHistory: bool(env.SYNC_FULL_HISTORY, false),
+  // padrão das novas conexões: pede ao WhatsApp o histórico completo ao conectar
+  syncFullHistory: bool(env.SYNC_FULL_HISTORY, true),
   // webhook global: recebe eventos de todas as conexões (além do webhook de cada conexão)
   webhookUrl: env.WEBHOOK_URL || '',
   webhookToken: env.WEBHOOK_TOKEN || '',

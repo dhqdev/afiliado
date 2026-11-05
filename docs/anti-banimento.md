@@ -48,7 +48,7 @@ Para chegar como **áudio gravado na hora** (o balão com a onda, e não um arqu
 
 - **Consulta de número com cache.** Cada envio confere se o número tem WhatsApp, mas o resultado fica guardado por 24 h (1 h se não tiver), em vez de consultar o WhatsApp a cada mensagem. `/check-numbers` aceita no máximo `CHECK_NUMBERS_MAX` (50) números por chamada: checagem em massa é sinal de lista comprada.
 - **Reconexão com variação.** Depois de uma queda, a espera cresce de 2 s até 60 s, com até 3 s aleatórios, para não reconectar sempre no mesmo compasso.
-- **Nome do aparelho comum.** `BROWSER_NAME` agora é `Chrome` (aparece como "Chrome (Ubuntu)" em Aparelhos conectados). Só vale para pareamentos novos.
+- **Nome do aparelho comum.** A conexão aparece como "macOS" em Aparelhos conectados, igual ao WhatsApp Desktop, que é o que recebe o histórico. Só vale para pareamentos novos.
 - **Não reconecta em 403/440.** Banido ou sessão aberta em outro lugar: o Ballys para, em vez de insistir.
 
 ## Rotas extras

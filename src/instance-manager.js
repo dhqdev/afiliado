@@ -261,7 +261,9 @@ export class Instance {
       ...(version ? { version } : {}),
       logger: log,
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, log) },
-      browser: fullHistory ? Browsers.macOS('Desktop') : Browsers.ubuntu(config.browserName),
+      // sempre "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop;
+      // como navegador (Chrome/Ubuntu) o celular não manda o histórico
+      browser: Browsers.macOS('Desktop'),
       syncFullHistory: fullHistory,
       markOnlineOnConnect: !!this.settings.alwaysOnline,
       ...(agent ? { agent, fetchAgent: agent } : {}),

@@ -773,7 +773,7 @@ const SETTINGS_INFO = [
   ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
   ['readStatus', 'Ver status dos contatos', 'Marca como vistos os status (stories) dos contatos, alguns segundos ou minutos depois de saírem, como quem passa pelos stories. Desligado é mais discreto.'],
   ['statusEnabled', 'Postar status', 'Libera a aba <b>Status</b> e a rota <code>/message/sendStatus</code> para postar stories neste número. Poste com moderação: poucos por dia.'],
-  ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, baixa as conversas antigas do celular para o banco. Vale no próximo pareamento.']
+  ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, o celular manda as conversas antigas para o banco (o aparelho aparece como macOS). Vale no próximo pareamento.']
 ]
 
 // ritmo humano: os mesmos cálculos do servidor (src/humanizer.js), só para mostrar a estimativa
@@ -1668,7 +1668,7 @@ function renderSettings() {
       <table><tbody>
         <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todas as instâncias)' : 'token de uma instância'}</td></tr>
         <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook e Chatwoot)</span></td></tr>
-        <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(<code>BROWSER_NAME</code>: como aparece em Aparelhos conectados)</span></td></tr>
+        <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(como aparece em Aparelhos conectados)</span></td></tr>
         <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda no Postgres para o Chat e o Chatwoot)</span></td></tr>
         <tr><td class="muted">Webhook global</td><td>${i.webhook.global ? 'ativo' : 'não'}${i.webhook.tokenSet ? ', com token' : ''} <span class="hint">(<code>WEBHOOK_URL</code>)</span></td></tr>
         <tr><td class="muted">RabbitMQ</td><td>${i.rabbitmq.configured ? `exchange <code>${esc(i.rabbitmq.exchange)}</code>` : 'não configurado'} <span class="hint">(<code>RABBITMQ_URI</code>)</span></td></tr>
