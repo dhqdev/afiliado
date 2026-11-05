@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import NodeCache from '@cacheable/node-cache'
 import makeWASocket, {
-  Browsers,
   DisconnectReason,
   WAMessageStubType,
   downloadMediaMessage,
@@ -22,6 +21,14 @@ import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, t
 import { emitEvent, normalizeEvents } from './events.js'
 import { proxyAgent } from './proxy.js'
 import { mediaSource } from './messages.js'
+
+/**
+ * Aparelho "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop.
+ * Não usamos Browsers.macOS('Desktop') ("Mac OS") porque, com syncFullHistory, o Baileys anuncia
+ * o sub-tipo DARWIN e o WhatsApp fecha a conexão com 428 antes do QR (Baileys #2677/#2880).
+ * Com "macOS" o sub-tipo fica WEB_BROWSER, mas o aparelho continua desktop e com sync completo.
+ */
+export const MACOS_DESKTOP = ['macOS', 'Desktop', '14.4.1']
 
 export const STATUS_TYPES = ['text', 'image', 'video', 'audio']
 
@@ -261,9 +268,7 @@ export class Instance {
       ...(version ? { version } : {}),
       logger: log,
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, log) },
-      // sempre "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop;
-      // como navegador (Chrome/Ubuntu) o celular não manda o histórico
-      browser: Browsers.macOS('Desktop'),
+      browser: MACOS_DESKTOP,
       syncFullHistory: fullHistory,
       markOnlineOnConnect: !!this.settings.alwaysOnline,
       ...(agent ? { agent, fetchAgent: agent } : {}),

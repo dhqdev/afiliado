@@ -23,7 +23,7 @@ Toda troca passa por `setStatus()`, que grava em `instances.status` e dispara o 
 
 - `connect()` guarda a promise em `this.opening` para nunca abrir dois sockets se o botão for clicado duas vezes.
 - Se já existe socket e ele está em `qr`, um `pairingPhone` novo só pede o código de pareamento no socket atual.
-- `makeWASocket` recebe: versão do WA Web (`fetchLatestBaileysVersion`, cache de 6 h), auth do Postgres com `makeCacheableSignalKeyStore`, `browser` sempre `Browsers.macOS('Desktop')` (o WhatsApp só sincroniza conversas com aparelhos desktop; como navegador o histórico não vem), `markOnlineOnConnect: false`, `msgRetryCounterCache` global, `cachedGroupMetadata` e `getMessage` lendo do banco.
+- `makeWASocket` recebe: versão do WA Web (`fetchLatestBaileysVersion`, cache de 6 h), auth do Postgres com `makeCacheableSignalKeyStore`, `browser` sempre `MACOS_DESKTOP` = ['macOS','Desktop'] (o WhatsApp só sincroniza conversas com aparelhos desktop). Não use `Browsers.macOS('Desktop')`: o "Mac OS" faz o Baileys mandar o sub-tipo DARWIN e o WhatsApp fecha com 428 antes do QR (Baileys #2677/#2880), `markOnlineOnConnect: false`, `msgRetryCounterCache` global, `cachedGroupMetadata` e `getMessage` lendo do banco.
 - Eventos chegam por `sock.ev.process`. O guarda `isCurrent()` descarta eventos de um socket que já foi substituído ou parado: **mantenha esse guarda** em qualquer handler novo.
 
 ## QR e código de pareamento
