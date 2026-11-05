@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icons/icon.svg" width="96" alt="Bia, a personagem do Ballys">
+  <img src="public/icons/icon.svg" width="96" alt="Momo, o mascote do Ballys">
 </p>
 
 <h1 align="center">Ballys</h1>
@@ -19,7 +19,7 @@
 
 ---
 
-> **Oi, eu sou a Bia.** Fico no painel do Ballys de olho nos seus números: aviso quando um cai, explico cada botão e mostro o que precisa de atenção. Aqui no README eu te levo do zero até o primeiro bot respondendo no WhatsApp.
+> **Oi, eu sou o Momo,** um mochi com um brotinho na cabeça. Fico no painel do Ballys de olho nos seus números: aviso quando um cai, explico cada botão e mostro o que precisa de atenção. Aqui no README eu te levo do zero até o primeiro bot respondendo no WhatsApp.
 
 ## O que é
 
@@ -37,7 +37,8 @@ Ele roda no seu servidor, com o seu Postgres. As sessões ficam salvas: reinicio
 | **Igual à Evolution** | mesmas abas (Dashboard, Configurações, Eventos, Integrações) e mesmas rotas da Evolution API v2: o nó da Evolution no n8n funciona trocando só a URL |
 | **Várias instâncias** | um número por instância, cada uma com token próprio, webhook, WebSocket, RabbitMQ e proxy |
 | **Bots e atendimento** | Typebot, OpenAI (com transcrição de áudio), Dify, Flowise, n8n, Bot HTTP e Chatwoot, com gatilhos, sessões e pausa quando um humano responde |
-| **Comportamento humano** | lê antes de responder, mostra "digitando..." e respeita um ritmo de envio, para o número não ser marcado como robô ([como](docs/anti-banimento.md)) |
+| **Comportamento humano** | lê antes de responder (no tempo de quem lê), mostra "digitando..." com pausas e respeita um ritmo de envio; cada número escolhe o ritmo rápido, natural ou calmo ([como](docs/anti-banimento.md)) |
+| **Status (stories)** | posta texto com fundo colorido, foto, vídeo ou áudio no status do número, pelo painel ou pela rota `/message/sendStatus` da Evolution |
 | **Pronto para automação** | webhook com `replyTo`, `phone`, `text` e `mediaUrl`, sem precisar entender o formato do WhatsApp |
 | **Fluxos prontos** | 5 fluxos do n8n para importar: auto-resposta, atendente com IA, envio por formulário, alerta de queda e Typebot |
 | **Seguro por padrão** | chave obrigatória, webhook com token e assinatura HMAC, credenciais só no seu banco |
@@ -73,12 +74,14 @@ Cada instância tem as mesmas abas da Evolution, cada campo com a explicação d
 | Aba | O que tem |
 | --- | --- |
 | **Dashboard** | status, QR ou código de pareamento, contadores, token da instância, mensagem de teste |
-| **Configurações › Comportamento** | rejeitar ligações (com mensagem), ignorar grupos, sempre online, marcar como lida, ver status, histórico completo |
+| **Configurações › Comportamento** | rejeitar ligações (com mensagem), ignorar grupos, sempre online, marcar como lida, ver e postar status, histórico completo e **Ritmo humano**: rápido, natural ou calmo, pausas no "digitando..." e cada tempo à mão |
 | **Configurações › Proxy** | HTTP/HTTPS/SOCKS por instância, com teste do IP de saída |
 | **Eventos › Webhook** | URL, "por eventos", Base64, cabeçalhos extras, marcar/desmarcar todos os 25 eventos, botão de teste |
 | **Eventos › WebSocket / RabbitMQ** | os mesmos eventos em `/ws` ou numa exchange do RabbitMQ |
 | **Integrações** | Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP: bots com gatilho, opções e sessões |
 | **Chat** | conversas salvas, para ler e responder pelo painel |
+| **Status** | posta status (stories) com prévia no formato do celular e histórico dos últimos 30; desligado por padrão (liga em Comportamento) |
+| **Grupos** | grupos do número com ID para copiar e a chave Acompanhar |
 
 No celular, o menu vira uma faixa de abas e o Chat abre em tela cheia; instale como app em **Guia › Instalar no celular**.
 
@@ -124,6 +127,8 @@ Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Be
 | POST | `/api/instances/:name/check-numbers` | `{ "numbers": [...] }`: quais têm WhatsApp (até 50) |
 | GET | `/api/instances/:name/groups` | grupos de que o número participa: `id` (use em `number`), `subject`, `size`, `isAdmin`, `canSend`, `watched`; `?refresh=true` ignora o cache de 10 min |
 | GET | `/api/instances/:name/groups/watched` | grupos marcados como "acompanhados" |
+| POST | `/api/instances/:name/status` | posta um status: `{ "type": "text\|image\|video\|audio", "content" (texto ou URL/base64), "caption"?, "backgroundColor"?, "font"? (0-5), "allContacts"?: true, "statusJidList"? }`; precisa de `statusEnabled` na conexão (senão `403`) |
+| GET | `/api/instances/:name/status` | últimos 30 status postados |
 | PUT / DELETE | `/api/instances/:name/groups/watched/:jid` | marca / desmarca um grupo como acompanhado; o PUT aceita `{ "subject"? }` |
 
 `mediaMessageId` reenvia a mídia de uma mensagem já gravada (o `id` que chegou no webhook), com legenda nova, sem a automação baixar o arquivo. A mensagem pode ser de outra conexão: passe `"mediaInstance": "<conexão>"`. O tipo (`image`, `video`...) vem da mensagem original. Uso típico: repostar a foto de uma oferta no seu grupo (veja [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md)).
@@ -213,6 +218,7 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | `BROWSER_NAME` | `Chrome` | nome em "Aparelhos conectados" |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |
+| `STATUS_MAX_RECIPIENTS` | `2000` | máximo de contatos que recebem cada status postado |
 | `LOG_LEVEL` / `BAILEYS_LOG_LEVEL` | `info` / `warn` | logs |
 
 ## Documentação

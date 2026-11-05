@@ -235,6 +235,10 @@ export function evolutionRouter(manager) {
   r.post('/message/sendLocation/:instance', auth, sendWith(b => locationContent(b)))
   r.post('/message/sendContact/:instance', auth, sendWith(b => contactContent(b.contact)))
   r.post('/message/sendPoll/:instance', auth, sendWith(b => pollContent(b)))
+  r.post('/message/sendStatus/:instance', auth, async (req, res) => {
+    const out = await load(req).sendStatus(req.body || {})
+    res.status(201).json({ key: out.key, status: 'PENDING', recipients: out.recipients })
+  })
   r.post('/message/sendReaction/:instance', auth, async (req, res) => {
     const inst = load(req)
     const { key, reaction } = req.body || {}

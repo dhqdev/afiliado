@@ -223,7 +223,7 @@ As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integraç
 | Grupo | Rotas |
 | --- | --- |
 | Instância | `POST /instance/create`, `GET /instance/fetchInstances`, `GET /instance/connect/:i`, `GET /instance/connectionState/:i`, `POST /instance/restart/:i`, `DELETE /instance/logout/:i`, `DELETE /instance/delete/:i`, `POST /instance/setPresence/:i` |
-| Mensagens | `POST /message/sendText|sendMedia|sendWhatsAppAudio|sendPtv|sendSticker|sendLocation|sendContact|sendPoll|sendReaction/:i` (`delay` vira "digitando..."; `quoted` e `mentioned` funcionam) |
+| Mensagens | `POST /message/sendText|sendMedia|sendWhatsAppAudio|sendPtv|sendSticker|sendLocation|sendContact|sendPoll|sendReaction|sendStatus/:i` (`delay` vira "digitando..."; `quoted` e `mentioned` funcionam; `sendStatus` aceita `type`, `content`, `caption`, `backgroundColor`, `font`, `allContacts`, `statusJidList` e precisa de *Postar status* ligado) |
 | Conversas | `POST /chat/whatsappNumbers|markMessageAsRead|archiveChat|findContacts|findChats|findMessages|sendPresence|updateBlockStatus|getBase64FromMediaMessage|fetchProfilePictureUrl|updateProfileName|updateProfileStatus|updateProfilePicture/:i`, `DELETE /chat/deleteMessageForEveryone/:i`, `GET /chat/fetchPrivacySettings/:i` |
 | Grupos | `POST /group/create|updateParticipant|updateSetting|updateGroupSubject|updateGroupDescription/:i`, `GET /group/fetchAllGroups|findGroupInfos|participants|inviteCode/:i`, `POST /group/revokeInviteCode/:i`, `DELETE /group/leaveGroup/:i` |
 | Configuração | `/settings`, `/webhook`, `/websocket`, `/rabbitmq`, `/proxy`, `/chatwoot`: `POST …/set/:i` e `GET …/find/:i` |

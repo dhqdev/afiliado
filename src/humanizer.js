@@ -101,3 +101,81 @@ export class DailyCounter {
     this.count++
   }
 }
+
+/**
+ * Ritmos prontos para o comportamento humano de cada conexão (aba Comportamento do painel).
+ * "natural" usa os valores das variáveis de ambiente; os outros sobrescrevem só os tempos.
+ */
+export const PACE_PRESETS = {
+  rapido: {
+    label: 'Rápido',
+    desc: 'Atendimento ágil: responde em 1 a 2 segundos e digita depressa. Bom para quem já conversa com o número.',
+    values: { reactionMinMs: 700, reactionMaxMs: 1800, typingCharsPerSec: 18, typingMinMs: 900, typingMaxMs: 7000, readingCharsPerSec: 40, autoReadMinMs: 1000, autoReadMaxMs: 4000, offlineAfterMs: 30000 }
+  },
+  natural: {
+    label: 'Natural',
+    desc: 'O equilíbrio padrão: parece uma pessoa com o celular na mão.',
+    values: {}
+  },
+  calmo: {
+    label: 'Calmo',
+    desc: 'Mais devagar e mais seguro: ideal para número novo ou aquecendo. Leva de 5 a 25 segundos por resposta.',
+    values: { reactionMinMs: 3000, reactionMaxMs: 8000, typingCharsPerSec: 8, typingMinMs: 2500, typingMaxMs: 20000, readingCharsPerSec: 15, autoReadMinMs: 5000, autoReadMaxMs: 30000, offlineAfterMs: 60000 }
+  }
+}
+
+/** Tempos que dá para ajustar à mão por conexão (o painel monta os campos a partir daqui). */
+export const TIMING_FIELDS = [
+  { key: 'reactionMinMs', label: 'Tempo para abrir a conversa (mín.)', unit: 's', help: 'Antes de começar a digitar, como quem pega o celular.' },
+  { key: 'reactionMaxMs', label: 'Tempo para abrir a conversa (máx.)', unit: 's' },
+  { key: 'readingCharsPerSec', label: 'Velocidade de leitura', unit: 'letras/s', help: 'Antes de responder, "lê" o que o cliente mandou: mensagens longas levam mais tempo.' },
+  { key: 'typingCharsPerSec', label: 'Velocidade de digitação', unit: 'letras/s', help: 'Uma pessoa digita de 5 a 15 letras por segundo no celular.' },
+  { key: 'typingMaxMs', label: '"Digitando..." no máximo', unit: 's', help: 'Teto para textos longos.' },
+  { key: 'autoReadMinMs', label: 'Marcar como lida após (mín.)', unit: 's', help: 'Com "Marcar mensagens como lidas" ligado.' },
+  { key: 'autoReadMaxMs', label: 'Marcar como lida após (máx.)', unit: 's' },
+  { key: 'offlineAfterMs', label: 'Sair do online depois de', unit: 's', help: 'Tempo parado até ficar offline de novo.' }
+]
+
+const TIMING_LIMITS = { typingCharsPerSec: [2, 60], readingCharsPerSec: [5, 120] }
+
+/** Limpa os tempos enviados pelo painel/API: só chaves conhecidas, números dentro de limites razoáveis. */
+export function normalizeTiming(input = {}) {
+  const out = {}
+  for (const { key } of TIMING_FIELDS) {
+    const v = Number(input?.[key])
+    if (input?.[key] === undefined || input?.[key] === null || input?.[key] === '' || !Number.isFinite(v)) continue
+    const [lo, hi] = TIMING_LIMITS[key] || [0, 600_000]
+    out[key] = Math.round(Math.min(hi, Math.max(lo, v)))
+  }
+  if (input?.typingPauses !== undefined) out.typingPauses = !!input.typingPauses
+  return out
+}
+
+/** Tempos valendo para uma conexão: ambiente < ritmo escolhido < ajustes à mão. */
+export function effectiveTiming(base, settings = {}) {
+  const preset = PACE_PRESETS[settings.pace]?.values || {}
+  const t = { readingCharsPerSec: 25, typingPauses: true, ...base, ...preset, ...(settings.timing || {}) }
+  // mínimo nunca acima do máximo
+  if (t.reactionMinMs > t.reactionMaxMs) t.reactionMaxMs = t.reactionMinMs
+  if (t.autoReadMinMs > t.autoReadMaxMs) t.autoReadMaxMs = t.autoReadMinMs
+  if (t.typingMinMs > t.typingMaxMs) t.typingMinMs = t.typingMaxMs
+  return t
+}
+
+/** Quanto tempo "lendo" as mensagens recebidas antes de responder (máx. 8s). */
+export function readingDuration(chars, charsPerSec = 25, random = Math.random) {
+  if (!chars) return 0
+  const base = (chars / Math.max(1, charsPerSec)) * 1000
+  return Math.round(Math.min(8000, base * (0.8 + random() * 0.4)))
+}
+
+/**
+ * Divide um "digitando..." longo em partes com uma pausa no meio, como quem para para pensar
+ * ou apaga e reescreve. Devolve [{ state, ms }]. Textos curtos ficam numa parte só.
+ */
+export function typingPlan(ms, { pauses = true, state = 'composing' } = {}, random = Math.random) {
+  if (!pauses || state !== 'composing' || ms < 5000) return [{ state, ms }]
+  const first = Math.round(ms * (0.5 + random() * 0.25))
+  const pause = Math.round(800 + random() * 1700)
+  return [{ state, ms: first }, { state: 'paused', ms: pause }, { state, ms: Math.max(800, ms - first) }]
+}

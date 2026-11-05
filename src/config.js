@@ -74,6 +74,8 @@ export const config = {
     // primeiras mensagens por dia para quem nunca conversou com o número (0 = sem limite)
     newContactsPerDay: int(env.NEW_CONTACTS_PER_DAY, 30),
     // números por chamada em /check-numbers
-    checkNumbersMax: int(env.CHECK_NUMBERS_MAX, 50)
+    checkNumbersMax: int(env.CHECK_NUMBERS_MAX, 50),
+    // contatos que recebem cada status postado (cada um é uma cópia criptografada: listas enormes pesam)
+    statusMaxRecipients: int(env.STATUS_MAX_RECIPIENTS, 2000)
   }
 }

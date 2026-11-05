@@ -5,7 +5,7 @@ description: Postgres do Ballys, tabelas instances/auth_state/messages, migraç�
 
 # Sessão e banco de dados
 
-## Tabelas (`src/db.js`, migrações 1 a 3)
+## Tabelas (`src/db.js`, migrações 1 a 4)
 
 | Tabela | Chave | Guarda |
 | --- | --- | --- |
@@ -13,11 +13,12 @@ description: Postgres do Ballys, tabelas instances/auth_state/messages, migraç�
 | `contacts` / `chats` | `(instance_name, jid)` | contatos e conversas (não lidas, última mensagem) para o Chat e as rotas `findContacts`/`findChats` |
 | `bots` / `bot_sessions` / `openai_creds` | `id` | integrações; uma sessão não fechada por conversa (índice único parcial) |
 | `watched_groups` | `(instance_name, group_jid)` | grupos acompanhados (fonte da automação), com `subject` |
+| `status_posts` | `id` | status postados: `message_id`, `type`, `text`, `media_url`, `background_color`, `recipients`, `created_at` (aba Status e `GET /status`) |
 | `auth_state` | `(instance_name, type, id)` | credenciais (`type='creds'`, `id='creds'`) e chaves Signal (pre-keys, sessions, sender-keys, app-state-sync-key...) em JSON com `BufferJSON` |
 | `messages` | `(instance_name, remote_jid, id)` | mensagens recebidas e enviadas: tipo, texto, status de entrega, `payload` JSONB completo |
 | `schema_migrations` | `version` | controle das migrações |
 
-`auth_state`, `messages` e `watched_groups` têm `ON DELETE CASCADE` para `instances`: apagar a conexão apaga tudo dela.
+`auth_state`, `messages`, `watched_groups` e `status_posts` têm `ON DELETE CASCADE` para `instances`: apagar a conexão apaga tudo dela.
 
 ## Migrações
 

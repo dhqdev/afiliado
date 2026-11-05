@@ -18,7 +18,9 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 - `GET /api/info` é carregado no login e guarda os catálogos que montam as telas: `events` (nome → explicação), `defaultEvents`, `bots` (`types` com `fields`, `options`, `defaults`, `triggerTypes`, `triggerOperators`), `chatwootFields`, `proxyProtocols`, `rabbitmq`, `websocket`, `auth` (`global`/`instance`). **Campo novo de bot ou do Chatwoot entra no catálogo do backend** (`src/chatbots/engine.js`, `src/chatwoot.js`) e aparece sozinho no painel, com a ajuda (`help`) embaixo.
 - Formulários: `fieldHtml(f, valor)` (tipos `text`, `number`, `textarea`, `list`, `select`, `toggle`, `secret`, `creds`), `readFields(form, fields)`, `toggleRow()` (chave liga/desliga com explicação), `onSubmit(form, fn)` (desabilita o botão e mostra erro em toast). Segredos voltam vazios da API com `hasSecret`/`hasToken`/`hasPassword`; campo vazio ao salvar = manter.
 - Atualização periódica (`tick`, intervalo em Ajustes): só mexe em status (lista, cabeçalho lateral, Dashboard). **Nunca redesenhe um formulário no tick**: apagaria o que a pessoa está digitando. `paneTimer` é da aba aberta (QR, mensagens do Chat) e é limpo a cada troca de rota.
-- **Bia**: `bia(humor, tamanho)` e `biaBox(humor, html)`; humores `oi`, `feliz`, `pensando`, `alerta`. `biaSays()` escolhe o aviso da lista. Fala em primeira pessoa, curta, dizendo o que fazer.
+- **Momo** (mascote, um mochi com brotinho): `momo(humor, tamanho)` e `momoBox(humor, html)`; humores `oi`, `feliz`, `pensando`, `alerta`, `dormindo`. SVG inline com cores `--momo-body`/`--momo-line` (definidas no `:root` de `style.css`, claro e escuro) e o broto em `--accent`; animações em `.momo-body`, `.momo-eyes`, `.momo-sprout`. `momoSays()` escolhe o aviso da lista. Fala em primeira pessoa, curta, dizendo o que fazer. O ícone do app (`public/icons/`) é o Momo no quadrado da cor de destaque; PNGs gerados do `icon.svg` com Playwright.
+- Aba **Comportamento** (`tabComportamento`): configurações + card **Ritmo humano** (`pace` rápido/natural/calmo vindo de `info.paces`, estimativa em `paceEstimate`, `typingPauses` e os campos de `info.timingFields`, em segundos quando a chave termina em `Ms`). Salva `{ ...settings, pace, timing }`.
+- Aba **Conversas › Status** (`tabStatus`): desligada mostra o Momo dormindo e o botão que liga `statusEnabled`; ligada, formulário (tipo, texto/cor/fonte ou URL/legenda, quem vê) ao lado da prévia `.phone`, e o histórico de `GET /status`.
 - Aba **Conversas › Grupos** (`tabGroups`): interruptor `onlyWatchedGroups` (PATCH na instância), busca, ID com botão de copiar (`data-copy`) e interruptor Acompanhar (`data-watch`, PUT/DELETE em `/groups/watched/:jid`). Desconectada, mostra só os acompanhados.
 - Ícones de linha em `ICON` + `icon(nome)`; nada de emoji na interface.
 
@@ -32,6 +34,7 @@ Arquivos em `public/`, servidos por `express.static` em `src/index.js`. **Não h
 
 ## Celular e PWA
 
+- Espaçamento: `--gutter` (`clamp(18px, 3.6vw, 48px)`, 18px no celular) e `--maxw` (1240px) valem para o topo e o conteúdo, que ficam alinhados; cards usam `--pad-card`.
 - Até 860px o menu lateral vira faixa de abas rolável; até 720px a lista vira uma coluna, o Chat mostra lista **ou** conversa (`.chat.has-open`) e os botões do formulário de bot ficam presos acima da barra inferior.
 - Inputs com 16px (sem zoom no iOS), `env(safe-area-inset-*)`, o cabeçalho não pode ter `backdrop-filter` no celular (prenderia a barra fixa).
 - `sw.js`: rede primeiro, cache só como reserva offline. **Nunca** coloque `/api`, `/health` ou as rotas da Evolution em cache. Ao mudar o painel, suba a versão em `CACHE`.
