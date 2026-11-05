@@ -94,6 +94,8 @@ jobs:
         run: docker compose -f deploy/compose.yml -f deploy/compose.traefik.yml config -q
       - name: deploy/afiliado-stack.yml é válido
         run: docker compose -f deploy/afiliado-stack.yml config -q
+      - name: deploy/afiliado-stack-n8n-externo.yml é válido
+        run: N8N_URL=https://n8n.example.com docker compose -f deploy/afiliado-stack-n8n-externo.yml config -q
       - name: Stack mantém 1 réplica (2 réplicas com a mesma sessão derrubam o número)
         run: |
           replicas=$(docker compose -f deploy/afiliado-stack.yml config --format json | jq '.services.ballys.deploy.replicas')

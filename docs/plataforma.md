@@ -89,6 +89,10 @@ As ofertas e o histórico das data tables do n8n antigo não são migrados: a fi
 
 O n8n não precisa de nada: no primeiro acesso ele pede para criar o usuário dono, e o fluxo já está lá, publicado, com as credenciais **Ballys API** e **Ballys Webhook** criadas a partir do `.env`.
 
+### Usando um n8n que você já tem
+
+Para não subir outro n8n, use [`afiliado-stack-n8n-externo.yml`](../deploy/afiliado-stack-n8n-externo.yml) (só Ballys e Postgres) com `N8N_URL` apontando para o seu n8n. No n8n, crie duas credenciais Header Auth (`apikey` = `API_KEY` e `x-webhook-token` = `WEBHOOK_TOKEN`) e importe o fluxo [`afiliado.json`](../integrations/n8n/afiliado.json) trocando `{{ $env.BALLYS_URL || 'http://ballys:3000' }}` pelo endereço do painel.
+
 ## O fluxo do n8n
 
 [`integrations/n8n/afiliado.json`](../integrations/n8n/afiliado.json) vem dentro da imagem `afiliado-n8n`. Na subida, o n8n:
