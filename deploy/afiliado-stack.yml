@@ -1,0 +1,163 @@
+# Plataforma Afiliado para Docker Swarm com um Traefik que já existe no servidor
+# (padrão Portainer: rede network_public e certresolver letsencryptresolver).
+#
+# O ./install.sh faz tudo. Na mão, na pasta deploy/ com o .env preenchido:
+#   set -a; . ./.env; set +a
+#   docker stack deploy -c afiliado-stack.yml --with-registry-auth afiliado
+# No Portainer: Stacks > Add stack, cole este arquivo e preencha as variáveis do .env.example em "Environment variables".
+#
+# Os nomes internos (afiliado-ballys, afiliado-n8n, afiliado-postgres) evitam confusão com outras stacks
+# da network_public que tenham serviços chamados "n8n" ou "postgres".
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  ballys:
+    image: ${IMAGE:-ghcr.io/dhqdev/afiliado}:${TAG:-latest}
+    logging: *logging
+    environment:
+      - API_KEY=${API_KEY:?defina API_KEY}
+      - PUBLIC_URL=https://${DOMAIN:?defina DOMAIN}
+      - POSTGRES_HOST=afiliado-postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=afiliado
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      - POSTGRES_DB=ballys
+      - N8N_DATABASE=n8n
+      - N8N_WEBHOOK_URL=http://afiliado-n8n:5678/webhook
+      - N8N_PUBLIC_URL=https://${N8N_DOMAIN:?defina N8N_DOMAIN}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN:?defina WEBHOOK_TOKEN}
+      - STORE_MESSAGES=true
+      - MESSAGES_RETENTION_DAYS=${MESSAGES_RETENTION_DAYS:-30}
+      - SYNC_FULL_HISTORY=true
+      - HUMANIZE=true
+      - READ_BEFORE_REPLY=true
+      - AUTO_READ=false
+      - SEND_MIN_INTERVAL_MS=2000
+      - SEND_PER_MINUTE=20
+      - SEND_PER_HOUR=300
+      - NEW_CONTACTS_PER_DAY=30
+      - TZ=${TZ:-America/Sao_Paulo}
+      - LOG_LEVEL=info
+      - BAILEYS_LOG_LEVEL=warn
+      - NODE_OPTIONS=--max-old-space-size=1024
+    networks:
+      internal:
+        aliases: [afiliado-ballys]
+      traefik:
+    # o Swarm espera o container parar (fechando as sessões) antes de subir o novo
+    stop_grace_period: 30s
+    deploy:
+      mode: replicated
+      # SEMPRE 1: duas réplicas com a mesma sessão derrubam uma à outra no WhatsApp
+      replicas: 1
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 5s
+      placement:
+        constraints:
+          - node.role == manager
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=${TRAEFIK_NETWORK:-network_public}
+        - traefik.http.routers.afiliado.rule=Host(`${DOMAIN}`)
+        - traefik.http.routers.afiliado.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+        - traefik.http.routers.afiliado.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencryptresolver}
+        - traefik.http.routers.afiliado.service=afiliado
+        - traefik.http.services.afiliado.loadbalancer.server.port=3000
+
+  n8n:
+    image: ${IMAGE:-ghcr.io/dhqdev/afiliado}-n8n:${TAG:-latest}
+    logging: *logging
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=afiliado-postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=afiliado
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?defina N8N_ENCRYPTION_KEY}
+      - N8N_HOST=${N8N_DOMAIN}
+      - N8N_PROTOCOL=https
+      - N8N_PROXY_HOPS=1
+      - WEBHOOK_URL=https://${N8N_DOMAIN}/
+      - GENERIC_TIMEZONE=${TZ:-America/Sao_Paulo}
+      - TZ=${TZ:-America/Sao_Paulo}
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+      - BALLYS_URL=http://afiliado-ballys:3000
+      - API_KEY=${API_KEY}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN}
+    volumes:
+      - afiliado_n8n_data:/home/node/.n8n
+    networks:
+      internal:
+        aliases: [afiliado-n8n]
+      traefik:
+    deploy:
+      mode: replicated
+      replicas: 1
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 10s
+      placement:
+        constraints:
+          - node.role == manager
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=${TRAEFIK_NETWORK:-network_public}
+        - traefik.http.routers.afiliado-n8n.rule=Host(`${N8N_DOMAIN}`)
+        - traefik.http.routers.afiliado-n8n.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+        - traefik.http.routers.afiliado-n8n.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencryptresolver}
+        - traefik.http.routers.afiliado-n8n.service=afiliado-n8n
+        - traefik.http.services.afiliado-n8n.loadbalancer.server.port=5678
+
+  postgres:
+    image: postgres:17-alpine
+    logging: *logging
+    environment:
+      - POSTGRES_USER=afiliado
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=ballys
+      - TZ=${TZ:-America/Sao_Paulo}
+    volumes:
+      - afiliado_pgdata:/var/lib/postgresql/data
+    networks:
+      internal:
+        aliases: [afiliado-postgres]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U afiliado -d ballys"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        # fica sempre no mesmo nó, junto do volume
+        constraints:
+          - node.role == manager
+
+volumes:
+  afiliado_pgdata:
+    name: afiliado_pgdata
+  afiliado_n8n_data:
+    name: afiliado_n8n_data
+
+networks:
+  internal:
+    driver: overlay
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-network_public}

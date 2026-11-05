@@ -1,11 +1,11 @@
 # Grupo de ofertas
 
-Receita para capturar ofertas de outros grupos de WhatsApp, trocar os links pelos seus links de afiliado (Mercado Livre, Shopee, Amazon) e repostar no seu grupo, com o Ballys e um fluxo do n8n.
+Receita para capturar ofertas de outros grupos de WhatsApp, trocar os links pelos seus links de afiliado (Mercado Livre, Shopee, Amazon) e repostar no seu grupo, com o Ballys e o fluxo AFILIADO do n8n.
 
 ```
-grupos de ofertas ──► número LEITOR (Ballys) ──webhook──► n8n: troca links, guarda na fila
-                                                            │
-seu grupo ◄── número POSTADOR (Ballys) ◄──API── n8n: posta no ritmo de uma pessoa
+grupos de ofertas ──► número LEITOR (Ballys) ──► n8n: troca os links ──► Ballys: fila de ofertas
+                                                                              │
+seu grupo ◄── número POSTADOR (Ballys) ◄── Ballys decide a hora ◄── sonda do n8n (2 min)
 ```
 
 ## Por que dois números
@@ -17,53 +17,35 @@ seu grupo ◄── número POSTADOR (Ballys) ◄──API── n8n: posta no r
 
 Se um dos dois for banido, o outro segue. O leitor nunca envia, então quase não tem risco. O postador fala só no seu grupo, onde ele é admin, num ritmo que imita uma pessoa. Dá para usar um número só (mesma conexão nos dois papéis), mas o risco fica todo nele.
 
-## 1. Ajuste o servidor
+## Como montar
 
-Nas variáveis do serviço Ballys:
+A plataforma já vem com tudo ligado: o `install.sh` sobe o Ballys, o n8n com o fluxo **AFILIADO** publicado e as credenciais criadas. O passo a passo está em [plataforma.md](plataforma.md). Em resumo:
 
-| Variável | Valor | Por quê |
-| --- | --- | --- |
-| `WEBHOOK_URL` | vazio (ou outro destino que não seja o próprio Ballys) | apontar para o próprio Ballys faz ele receber de volta os próprios eventos |
-| `WEBHOOK_TOKEN` | um segredo longo | o n8n confere esse token em cada entrega |
-| `PUBLIC_URL` | o endereço público do Ballys | monta o `mediaUrl` do webhook |
-| `STORE_MESSAGES` | `true` (padrão) | o repost de foto usa a mensagem gravada |
+1. Conecte o **leitor**, abra **Grupos** e ligue **Acompanhar** nos grupos de ofertas. Ligue também **Mandar aos eventos só os grupos acompanhados**.
+2. Conecte o **postador** e pegue o ID do **seu** grupo. O postador precisa ser admin se o grupo for "só admins postam".
+3. Em **Automação**, escolha o postador, o grupo de destino, o ritmo, as tags e os cookies das contas.
 
-## 2. Escolha os grupos no painel
+O Ballys repassa sozinho ao n8n cada mensagem com link dos grupos acompanhados (para `N8N_WEBHOOK_URL/afiliado-captura`, com o cabeçalho `x-webhook-token`). Não precisa configurar webhook em nenhuma conexão.
 
-1. Conecte o número **leitor** e entre nos grupos de ofertas.
-2. Abra a conexão › **Grupos**. Aparecem todos os grupos com nome, ID e participantes. Toque no ID para copiar.
-3. Ligue **Acompanhar** nos grupos de onde quer capturar.
-4. Ligue **Mandar aos eventos só os grupos acompanhados**. Conversas privadas e os outros grupos continuam gravados, mas não disparam o n8n.
+## Quem decide a hora de postar
 
-As mensagens dos grupos acompanhados chegam com `"watched": true` no webhook. Pela API: `GET /api/instances/:name/groups`, `PUT`/`DELETE /api/instances/:name/groups/watched/:jid` e `PATCH /api/instances/:name { "onlyWatchedGroups": true }`.
+O Ballys. A cada 2 minutos o fluxo pergunta `POST /api/afiliados/tick` e recebe `{ "postar": false, "motivo": "intervalo" }` ou `{ "postar": true, "oferta": {...}, "esperarSegundos": 74 }`. A oferta já sai reservada (status `postando`), então duas sondas seguidas nunca postam a mesma. O fluxo espera os segundos sorteados e chama `POST /api/afiliados/ofertas/:id/postar`.
 
-Pegue também o ID do **seu** grupo (na conexão do postador › Grupos). O postador precisa ser admin se o grupo for "só admins postam"; senão o Ballys responde `403` antes de tentar enviar.
-
-## 3. Ligue o n8n
-
-No n8n, crie duas credenciais:
-
-| Credencial | Tipo | Nome do cabeçalho | Valor |
+| Ritmo | Por dia | Intervalo normal | Nos picos (11:30–14:00 e 20:00–21:30) |
 | --- | --- | --- | --- |
-| Ballys API | Header Auth | `apikey` | a `API_KEY` do Ballys |
-| Ballys Webhook | Header Auth | `x-webhook-token` | o `WEBHOOK_TOKEN` do Ballys |
+| Cauteloso | 40 | 25 a 45 min | 9 a 15 min |
+| Normal | 60 | 13 a 27 min | 6 a 11 min |
+| Personalizado | você escolhe | você escolhe | você escolhe |
 
-Abra o fluxo, preencha o nó **CONFIG** (endereço do Ballys, conexões leitora e postadora, ID do seu grupo, tags de afiliado) e ative. Copie a *Production URL* do webhook e cole no Webhook da conexão **leitora** (painel › instância › Eventos › Webhook), só com o evento `MESSAGES_UPSERT`.
+Além disso, 10% das vezes a vez é pulada mesmo estando na hora, e só saem ofertas capturadas nas últimas 12 horas (ajustável).
 
 ## Como a foto é repostada
 
-O fluxo não baixa a imagem. Ele manda ao Ballys o `id` da mensagem original:
-
-```json
-POST /api/instances/postador/messages/media
-{ "number": "1203...@g.us", "mediaMessageId": "3EB0...", "mediaInstance": "leitor", "caption": "legenda com seu link" }
-```
-
-O Ballys lê a mídia da mensagem gravada na conexão `leitor` e envia pela `postador`, com a legenda nova. Se a mensagem original não tinha foto, o fluxo usa a imagem do produto (`url`).
+O fluxo não baixa a imagem. A oferta guarda o `id` da mensagem original e a conexão leitora; na hora de postar, o Ballys lê a mídia da mensagem gravada e envia pelo postador, com a legenda nova. Se a mensagem original não tinha foto, usa a imagem do produto que o fluxo encontrou. Sem nenhuma imagem, a oferta fica como `sem_imagem` e só sai pelo botão **Postar agora** do painel (como texto).
 
 ## Cuidados contra banimento
 
-- Ritmo: o fluxo posta de 9 a 45 minutos de intervalo, mais rápido nos horários de pico, com teto diário e pulos aleatórios. Não encurte.
+- Ritmo: comece no cauteloso. Subir para o normal só depois de semanas sem problema no postador.
 - Sem mensagens privadas para desconhecidos a partir de grupos de terceiros: é o que mais gera denúncia.
 - O Ballys já põe "digitando...", espaça os envios da fila e guarda os dados dos grupos em cache, então o WhatsApp não é consultado a cada post.
 - Mais em [anti-banimento.md](anti-banimento.md).

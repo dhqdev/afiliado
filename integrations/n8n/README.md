@@ -1,6 +1,8 @@
 # Fluxos do n8n para o Ballys
 
-Importe no n8n em **Workflows › Import from File**. Cada fluxo tem uma nota amarela explicando o que configurar.
+**Plataforma de afiliados:** [`afiliado.json`](afiliado.json) é o fluxo único da plataforma (captura, conversão dos links, sonda de envio e alerta diário). Ele vem dentro da imagem `afiliado-n8n` e é importado, publicado e ligado às credenciais sozinho na subida da stack; não importe à mão. Veja [docs/plataforma.md](../../docs/plataforma.md).
+
+Os outros são exemplos avulsos. Importe no n8n em **Workflows › Import from File**. Cada fluxo tem uma nota amarela explicando o que configurar.
 
 | Fluxo | O que faz | Webhook |
 | --- | --- | --- |

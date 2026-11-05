@@ -1,9 +1,13 @@
-# Pipeline único do Ballys:
-#   PR     -> lint, testes (Node 20/22/24), validação de Dockerfile/stacks e smoke test da imagem
-#   main   -> tudo acima + publica a imagem multi-arch (amd64/arm64) no GHCR como :latest
-#             e cria um GitHub Release com versão nova (patch; [minor]/[major] no commit sobem mais)
+# Pipeline único da plataforma Afiliado (Ballys + n8n):
+#   PR     -> lint, testes (Node 20/22/24), validação dos Dockerfiles/stacks/install.sh e smoke test da stack inteira
+#   main   -> tudo acima + publica as duas imagens multi-arch (amd64/arm64) no GHCR como :latest
+#             (ghcr.io/<repo> e ghcr.io/<repo>-n8n) e cria um GitHub Release com versão nova
+#             (patch; [minor]/[major] no commit sobem mais)
 #   tag v* -> tudo acima + publica :1.2.3 e :1.2
-# Opcional: com o secret PORTAINER_WEBHOOK_URL definido, avisa o Portainer para atualizar o serviço após publicar na main.
+# Atualização do servidor depois de publicar na main (opcional, use um dos dois):
+#   - secrets DEPLOY_HOST, DEPLOY_USER (root ou do grupo docker) e DEPLOY_SSH_KEY (e DEPLOY_PATH, padrão /opt/afiliado/deploy):
+#     roda ./install.sh atualizar por SSH
+#   - secret PORTAINER_WEBHOOK_URL: avisa o Portainer
 name: CI
 
 on:
@@ -59,9 +63,18 @@ jobs:
       - run: npm test
 
   config:
-    name: Dockerfile e arquivos de stack
+    name: Dockerfiles, stacks e install.sh
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # valores de exemplo só para validar a interpolação dos arquivos
+      DOMAIN: afiliado.example.com
+      N8N_DOMAIN: n8n.afiliado.example.com
+      API_KEY: x
+      WEBHOOK_TOKEN: x
+      POSTGRES_PASSWORD: x
+      N8N_ENCRYPTION_KEY: x
+      ACME_EMAIL: ci@example.com
     steps:
       - uses: actions/checkout@v7
       - uses: hadolint/hadolint-action@v3.5.0
@@ -69,64 +82,83 @@ jobs:
           dockerfile: Dockerfile
           # avisos e erros reprovam; sugestões "info" (ex.: DL3066) só aparecem no log
           failure-threshold: warning
+      - uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: deploy/n8n/Dockerfile
+          failure-threshold: warning
+      - name: ShellCheck (install.sh, start.sh do n8n e smoke test)
+        run: shellcheck deploy/install.sh deploy/n8n/start.sh scripts/smoke-test.sh
       - name: docker-compose.yml é válido
         run: docker compose -f docker-compose.yml config -q
-      - name: deploy/baileys-stack.yml é válido
-        run: docker compose -f deploy/baileys-stack.yml config -q
+      - name: deploy/compose.yml (+ Traefik próprio) é válido
+        run: docker compose -f deploy/compose.yml -f deploy/compose.traefik.yml config -q
+      - name: deploy/afiliado-stack.yml é válido
+        run: docker compose -f deploy/afiliado-stack.yml config -q
       - name: Stack mantém 1 réplica (2 réplicas com a mesma sessão derrubam o número)
         run: |
-          replicas=$(docker compose -f deploy/baileys-stack.yml config --format json | jq '.services.baileys.deploy.replicas')
+          replicas=$(docker compose -f deploy/afiliado-stack.yml config --format json | jq '.services.ballys.deploy.replicas')
           if [ "$replicas" != "1" ]; then
-            echo "::error file=deploy/baileys-stack.yml::o serviço baileys precisa de replicas: 1 (veio $replicas)"
+            echo "::error file=deploy/afiliado-stack.yml::o serviço ballys precisa de replicas: 1 (veio $replicas)"
             exit 1
           fi
 
   smoke:
-    name: Smoke test da imagem
+    name: Smoke test da stack (Ballys + n8n + Postgres)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: baileys
-          POSTGRES_PASSWORD: baileys
-          POSTGRES_DB: baileys
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U baileys"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 20
     env:
       API_KEY: ci-smoke-test-key-0123456789abcdef
+      WEBHOOK_TOKEN: ci-webhook-token-0123456789
+      POSTGRES_PASSWORD: ci-postgres
+      N8N_ENCRYPTION_KEY: ci-encryption-key-0123456789
+      DOMAIN: afiliado.localhost
+      N8N_DOMAIN: n8n.afiliado.localhost
+      IMAGE: afiliado-ci
+      TAG: ci
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      - name: Build da imagem (amd64)
+      - name: Build da imagem do Ballys (amd64)
         uses: docker/build-push-action@v7
         with:
           context: .
           load: true
-          tags: ballys:ci
+          tags: afiliado-ci:ci
           cache-from: |
             type=gha
             type=gha,scope=smoke
           cache-to: type=gha,scope=smoke,mode=max
-      - name: Sobe o container
+      - name: Build da imagem do n8n (amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/n8n/Dockerfile
+          load: true
+          tags: afiliado-ci-n8n:ci
+          cache-from: type=gha,scope=n8n
+          cache-to: type=gha,scope=n8n,mode=max
+      - name: Sobe a stack (deploy/compose.yml, com as portas abertas para o teste)
         run: |
-          docker run -d --name ballys --network host \
-            -e API_KEY="$API_KEY" -e POSTGRES_HOST=127.0.0.1 \
-            -e POSTGRES_USER=baileys -e POSTGRES_PASSWORD=baileys -e POSTGRES_DB=baileys \
-            ballys:ci
+          docker network create afiliado-web
+          cat > /tmp/ci-ports.yml << 'EOF'
+          services:
+            ballys:
+              ports: ['3000:3000']
+            n8n:
+              ports: ['5678:5678']
+          EOF
+          docker compose -f deploy/compose.yml -f /tmp/ci-ports.yml up -d --wait --wait-timeout 300
       - name: Testa /health, painel e API
         run: scripts/smoke-test.sh
-      - name: Para o container e mostra os logs
+      - name: n8n importou o fluxo e as credenciais
+        run: scripts/smoke-n8n.sh
+      - name: Logs da stack
         if: always()
         run: |
-          docker stop -t 30 ballys || true
-          echo "exit code: $(docker inspect -f '{{.State.ExitCode}}' ballys)"
-          docker logs ballys 2>&1 | tail -n 100
+          docker compose -f deploy/compose.yml ps
+          for s in ballys n8n; do echo "::group::$s"; docker compose -f deploy/compose.yml logs --no-color --tail 150 "$s"; echo "::endgroup::"; done
+          docker compose -f deploy/compose.yml stop -t 30 ballys
+          echo "exit code do ballys: $(docker inspect -f '{{.State.ExitCode}}' "$(docker compose -f deploy/compose.yml ps -aq ballys)")"
 
   publish:
     name: Publica imagem no GHCR
@@ -160,8 +192,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
-            org.opencontainers.image.title=Ballys
-            org.opencontainers.image.description=Servidor de conexões WhatsApp (Baileys) com API REST, painel e Postgres
+            org.opencontainers.image.title=Afiliado
+            org.opencontainers.image.description=Plataforma de afiliados: conexões WhatsApp (Baileys), painel, métricas e ofertas
 
       - name: Build e push (amd64 + arm64)
         id: build
@@ -175,37 +207,86 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Tags da imagem do n8n
+        id: meta_n8n
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}-n8n
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=Afiliado n8n
+            org.opencontainers.image.description=n8n com o fluxo AFILIADO e as credenciais da plataforma prontos
+
+      - name: Build e push do n8n (amd64 + arm64)
+        id: build_n8n
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/n8n/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta_n8n.outputs.tags }}
+          labels: ${{ steps.meta_n8n.outputs.labels }}
+          cache-from: type=gha,scope=n8n-publish
+          cache-to: type=gha,scope=n8n-publish,mode=max
+
       - name: Resumo
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS_N8N: ${{ steps.meta_n8n.outputs.tags }}
+          DIGEST_N8N: ${{ steps.build_n8n.outputs.digest }}
         run: |
           {
-            echo "### Imagem publicada"
+            echo "### Imagens publicadas"
             echo
             echo '```'
             echo "$TAGS"
+            echo "$TAGS_N8N"
             echo '```'
-            echo "Digest: \`$DIGEST\`"
+            echo "Digest Ballys: \`$DIGEST\` · n8n: \`$DIGEST_N8N\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
-    name: Atualiza o serviço (Portainer)
+    name: Atualiza o servidor
     needs: publish
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    # um deploy por vez
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
       PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
     steps:
-      - name: Dispara o webhook do serviço
+      - name: Por SSH (./install.sh atualizar)
+        if: env.DEPLOY_HOST != '' && env.DEPLOY_SSH_KEY != ''
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          ssh-keyscan -p "${DEPLOY_PORT:-22}" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2> /dev/null
+          dir="${DEPLOY_PATH:-/opt/afiliado/deploy}"
+          # atualiza os arquivos da stack (git pull) e puxa as imagens novas
+          ssh -i ~/.ssh/deploy -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER:-root}@$DEPLOY_HOST" \
+            "cd '$dir' && (git -C .. pull -q --ff-only || true) && ./install.sh atualizar"
+      - name: Pelo Portainer
         if: env.PORTAINER_WEBHOOK_URL != ''
         run: |
           curl -fsS -X POST --retry 3 "$PORTAINER_WEBHOOK_URL" > /dev/null
           echo "Portainer avisado: o serviço vai puxar a imagem nova."
-      - name: Sem webhook configurado
-        if: env.PORTAINER_WEBHOOK_URL == ''
-        run: echo "Secret PORTAINER_WEBHOOK_URL não definido; atualize o serviço manualmente (veja o README)."
+      - name: Sem deploy automático configurado
+        if: env.PORTAINER_WEBHOOK_URL == '' && (env.DEPLOY_HOST == '' || env.DEPLOY_SSH_KEY == '')
+        run: echo "Sem os secrets DEPLOY_HOST/DEPLOY_SSH_KEY (ou PORTAINER_WEBHOOK_URL); no servidor rode ./install.sh atualizar (veja docs/plataforma.md)."
 
   release:
     name: Cria release
@@ -259,7 +340,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "Imagem: \`$IMAGE:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
+            --notes "Imagens: \`$IMAGE:${TAG#v}\` e \`$IMAGE-n8n:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
 
       - uses: docker/login-action@v4
         with:
@@ -275,6 +356,8 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           ver=${TAG#v}
-          docker buildx imagetools create \
-            -t "$IMAGE:$ver" -t "$IMAGE:${ver%.*}" \
-            "$IMAGE:sha-${GITHUB_SHA::7}"
+          for img in "$IMAGE" "$IMAGE-n8n"; do
+            docker buildx imagetools create \
+              -t "$img:$ver" -t "$img:${ver%.*}" \
+              "$img:sha-${GITHUB_SHA::7}"
+          done

@@ -1,4 +1,5 @@
-# Para testar no seu computador: docker compose up --build  ->  http://localhost:3000
+# Para testar no seu computador: docker compose up --build  ->  painel em http://localhost:3000, n8n em http://localhost:5678
+# Produção (com Traefik e HTTPS): deploy/install.sh, veja docs/plataforma.md
 services:
   baileys:
     build: .
@@ -9,10 +10,34 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-baileys}
       - POSTGRES_DB=baileys
       - WEBHOOK_URL=${WEBHOOK_URL:-}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN:-dev-webhook-token}
+      - N8N_DATABASE=n8n
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook
+      - N8N_PUBLIC_URL=http://localhost:5678
     ports:
       - "3000:3000"
     depends_on:
       - postgres
+  n8n:
+    build:
+      context: .
+      dockerfile: deploy/n8n/Dockerfile
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=baileys
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-baileys}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-dev-n8n-encryption-key}
+      - N8N_SECURE_COOKIE=false
+      - BALLYS_URL=http://baileys:3000
+      - API_KEY=${API_KEY:-dev-local-key-0123456789}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN:-dev-webhook-token}
+    ports:
+      - "5678:5678"
+    depends_on:
+      - baileys
+    restart: on-failure
   postgres:
     image: postgres:16-alpine
     environment:

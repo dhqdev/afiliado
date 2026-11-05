@@ -13,13 +13,25 @@
   <a href="#começar-em-5-minutos">Começar</a> ·
   <a href="docs/integracoes.md">Integrações</a> ·
   <a href="#api">API</a> ·
-  <a href="#deploy-em-produção-swarm--traefik">Deploy</a> ·
+  <a href="docs/plataforma.md">Plataforma de afiliados</a> ·
+  <a href="#deploy-em-produção">Deploy</a> ·
   <a href="docs/pontos-criticos.md">Pontos críticos</a>
 </p>
 
 ---
 
 > **Oi, eu sou o Momo,** um mochi com um brotinho na cabeça. Fico no painel do Ballys de olho nos seus números: aviso quando um cai, explico cada botão e mostro o que precisa de atenção. Aqui no README eu te levo do zero até o primeiro bot respondendo no WhatsApp.
+
+## Plataforma de afiliados
+
+O Ballys agora é a base da plataforma **Afiliado** (`afiliado.tekvosoft.com`): os números leitores acompanham grupos de ofertas, o n8n troca os links pelos seus links de afiliado (Mercado Livre, Shopee e Amazon) e o número postador reposta no seu grupo, no ritmo de uma pessoa. No painel:
+
+- **Início:** enviadas, na fila, capturadas e recebidas no período, a saúde da automação e um card por número;
+- **Ofertas:** a fila completa, com a prévia no formato do WhatsApp, postar agora, descartar e reenfileirar;
+- **Números:** as conexões, e em cada uma a aba **Métricas** (envios, recebidas, entradas e saídas nos grupos, ofertas);
+- **Automação:** número que posta, grupo de destino, ritmo, horário, tags, chaves da Shopee e cookies das contas.
+
+Instalação, migração e configuração: [docs/plataforma.md](docs/plataforma.md).
 
 ## O que é
 
@@ -49,7 +61,7 @@ Ele roda no seu servidor, com o seu Postgres. As sessões ficam salvas: reinicio
 No seu computador, com Docker:
 
 ```bash
-git clone https://github.com/dhqdev/ballys && cd ballys
+git clone https://github.com/dhqdev/afiliado && cd afiliado
 cp .env.example .env        # troque API_KEY por: openssl rand -hex 32
 docker compose up --build
 ```
@@ -171,37 +183,20 @@ Cada evento é um `POST` JSON no formato da Evolution: `event`, `instance`, `dat
 
 Para responder, mande `replyTo` em `number`. Ignore `fromMe: true` para o bot não responder a si mesmo. Com `WEBHOOK_TOKEN`, cada entrega leva `x-webhook-token` e `x-ballys-signature` (HMAC-SHA256 do corpo). Todos os campos: [docs/integracoes.md](docs/integracoes.md#o-que-chega-no-webhook).
 
-## Deploy em produção (Swarm + Traefik)
+## Deploy em produção
 
-Pré-requisitos: Docker Swarm iniciado e Traefik na rede `network_public` com o certresolver `letsencryptresolver` (o mesmo setup do n8n).
-
-1. **DNS:** registro **A** `baileys.tekvosoft.com` apontando para o IP da VM. Na Cloudflare, deixe "DNS only" até o certificado sair.
-2. **Imagem:** o CI publica `ghcr.io/dhqdev/ballys:latest` a cada merge na `main`. O GHCR cria o pacote como privado: deixe público (perfil › Packages › `ballys` › Package settings › Change visibility) ou faça `docker login ghcr.io` com um token `read:packages`.
-3. **Senhas:**
-   ```bash
-   openssl rand -hex 32   # API_KEY
-   openssl rand -hex 24   # POSTGRES_PASSWORD
-   openssl rand -hex 24   # WEBHOOK_TOKEN
-   ```
-4. **Stack:** copie [`deploy/baileys-stack.yml`](deploy/baileys-stack.yml), troque os valores `TROQUE_` (a senha do banco nos dois serviços) e suba pelo Portainer (Stacks › Add stack) ou:
-   ```bash
-   docker stack deploy -c baileys-stack.yml --with-registry-auth baileys
-   docker service logs -f baileys_baileys   # deve aparecer "Ballys no ar"
-   ```
-   Se a `API_KEY` ainda for a de exemplo, o container se recusa a subir e o log explica.
-5. Abra `https://baileys.tekvosoft.com` e conecte o primeiro número.
-
-**Atualizar:** `docker service update --image ghcr.io/dhqdev/ballys:latest --with-registry-auth baileys_baileys` (ou, no Portainer, *Update the service* com *Re-pull image*). As conexões voltam sozinhas. Para atualizar automaticamente, ative o *Service webhook* do serviço no Portainer e salve a URL no secret `PORTAINER_WEBHOOK_URL` do GitHub.
-
-**Backup:** tudo está no volume `baileys_pgdata`.
+A stack completa (Ballys, n8n com o fluxo de afiliados, Postgres próprio e Traefik) sobe em qualquer VPS com Docker:
 
 ```bash
-docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys | gzip > baileys-$(date +%F).sql.gz
+git clone https://github.com/dhqdev/afiliado /opt/afiliado
+cd /opt/afiliado/deploy && sudo ./install.sh
 ```
 
-**CI:** pull requests rodam lint, testes no Node 20/22/24, auditoria, validação do Dockerfile e da stack e um smoke test com Postgres. A imagem só é publicada (`latest`, `sha-<commit>` e, em tags `v1.2.3`, `1.2.3`/`1.2`) se tudo passar.
+O instalador gera as chaves, usa o Traefik que já existe no servidor (Swarm/Portainer ou container) ou sobe um próprio, e mostra os endereços. DNS, migração do servidor antigo, atualização automática e backup: [docs/plataforma.md](docs/plataforma.md).
 
-**Releases:** cada push na `main` que passa no CI vira um GitHub Release automático (`v0.1.0`, `v0.1.1`, ...), com notas geradas a partir dos commits e a imagem marcada com a versão (`0.1.1` e `0.1`). O padrão é subir o patch; escreva `[minor]` ou `[major]` na mensagem do commit para subir mais.
+**CI:** pull requests rodam lint, testes no Node 20/22/24, auditoria, validação dos Dockerfiles, das stacks e do `install.sh` e um smoke test com a stack inteira (Ballys + n8n + Postgres). As imagens `ghcr.io/dhqdev/afiliado` e `ghcr.io/dhqdev/afiliado-n8n` só são publicadas (`latest`, `sha-<commit>` e, em tags `v1.2.3`, `1.2.3`/`1.2`) se tudo passar.
+
+**Releases:** cada push na `main` que passa no CI vira um GitHub Release automático (`v0.1.0`, `v0.1.1`, ...), com notas geradas a partir dos commits e as imagens marcadas com a versão (`0.1.1` e `0.1`). O padrão é subir o patch; escreva `[minor]` ou `[major]` na mensagem do commit para subir mais.
 
 ## Variáveis de ambiente
 
@@ -219,6 +214,10 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | proteção contra banimento: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `STATUS_MAX_RECIPIENTS` | `2000` | máximo de contatos que recebem cada status postado |
+| `N8N_WEBHOOK_URL` | vazio | base dos webhooks do n8n; o Ballys repassa as mensagens com link dos grupos acompanhados para `…/afiliado-captura` |
+| `N8N_PUBLIC_URL` | vazio | endereço do editor do n8n (link no painel) |
+| `N8N_DATABASE` | vazio | cria esse banco no Postgres na subida (o do n8n da stack) |
+| `AFILIADOS_RETENTION_DAYS` | `60` | apaga ofertas e eventos de grupo com mais de N dias |
 | `LOG_LEVEL` / `BAILEYS_LOG_LEVEL` | `info` / `warn` | logs |
 
 ## Documentação
@@ -226,7 +225,8 @@ docker exec $(docker ps -q -f name=baileys_postgres) pg_dump -U baileys baileys 
 | Documento | Assunto |
 | --- | --- |
 | [docs/integracoes.md](docs/integracoes.md) | n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs; formato do webhook; mídia |
-| [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | capturar ofertas de outros grupos e repostar com seu link de afiliado (Ballys + n8n) |
+| [docs/plataforma.md](docs/plataforma.md) | plataforma de afiliados: instalar, migrar, configurar, atualizar |
+| [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | como a captura e o repost das ofertas funcionam, e os cuidados contra banimento |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |
 | [docs/como-funciona.md](docs/como-funciona.md) | como o Baileys funciona e as decisões do projeto |
 | [docs/pontos-criticos.md](docs/pontos-criticos.md) | riscos conhecidos, o que já foi resolvido e o que vem a seguir |

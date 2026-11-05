@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { confereCookie, lojaKey, validadeMercadoLivre } from '../src/afiliados/cookies.js'
+import { decide, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
+import { CONFIG_DEFAULT, normalizeConfig, offerInput, publicConfig } from '../src/afiliados/service.js'
+
+const TZ = 'America/Sao_Paulo'
+// 05/11/2026 às 15:00 em São Paulo (UTC-3)
+const QUINZE_HORAS = Date.UTC(2026, 10, 5, 18, 0)
+const nunca = () => 0.99
+
+test('relógio local no fuso de São Paulo', () => {
+  const c = localClock(QUINZE_HORAS, TZ)
+  assert.equal(c.dia, '2026-11-05')
+  assert.equal(c.minutos, 15 * 60)
+  assert.equal(c.offsetMs, -3 * 3600_000)
+})
+
+test('ritmo: cauteloso por padrão e personalizado corrige faixas invertidas', () => {
+  assert.equal(resolveRitmo({}).modo, 'cauteloso')
+  assert.equal(resolveRitmo({}).postsPorDia, 40)
+  const r = resolveRitmo({ ritmo: 'personalizado', postsPorDia: 10, intervaloMin: 30, intervaloMax: 5, horaInicio: '25:00' })
+  assert.equal(r.postsPorDia, 10)
+  assert.equal(r.intervaloMax, 30)
+  assert.equal(r.horaInicio, '07:00')
+})
+
+test('ritmo: posta na hora quando não há envio anterior', () => {
+  const d = decide({ agora: QUINZE_HORAS, cfg: {}, estado: {}, tz: TZ, random: nunca })
+  assert.equal(d.postar, true)
+  assert.equal(d.motivo, 'na hora')
+})
+
+test('ritmo: respeita pausa, horário e limite do dia', () => {
+  assert.equal(decide({ agora: QUINZE_HORAS, cfg: { envioPausado: true }, tz: TZ }).motivo, 'pausado')
+  const seisDaManha = Date.UTC(2026, 10, 5, 9, 0)
+  const d = decide({ agora: seisDaManha, cfg: {}, tz: TZ })
+  assert.equal(d.motivo, 'fora do horário')
+  assert.equal(d.proximoEm, Date.UTC(2026, 10, 5, 10, 0)) // 07:00 local
+  assert.equal(decide({ agora: QUINZE_HORAS, cfg: {}, estado: { enviadosHoje: 40 }, tz: TZ }).motivo, 'limite do dia')
+})
+
+test('ritmo: espera o intervalo sorteado depois do último envio', () => {
+  const ultimoMs = QUINZE_HORAS - 5 * 60_000
+  const d = decide({ agora: QUINZE_HORAS, cfg: {}, estado: { ultimoMs }, tz: TZ, random: nunca })
+  assert.equal(d.motivo, 'intervalo')
+  assert.ok(d.intervalo >= 25 && d.intervalo <= 45)
+  assert.equal(d.proximoEm, ultimoMs + d.intervalo * 60_000)
+  const depois = decide({ agora: ultimoMs + 46 * 60_000, cfg: {}, estado: { ultimoMs }, tz: TZ, random: nunca })
+  assert.equal(depois.postar, true)
+})
+
+test('ritmo: fila vazia e "pulou a vez"', () => {
+  assert.equal(decide({ agora: QUINZE_HORAS, cfg: {}, temFila: false, tz: TZ }).motivo, 'fila vazia')
+  assert.equal(decide({ agora: QUINZE_HORAS, cfg: {}, tz: TZ, random: () => 0 }).motivo, 'pulou a vez')
+})
+
+test('ritmo: horário de pico usa a faixa curta', () => {
+  const meioDia = Date.UTC(2026, 10, 5, 15, 0)
+  const d = decide({ agora: meioDia, cfg: {}, estado: { ultimoMs: meioDia - 60_000 }, tz: TZ, random: nunca })
+  assert.equal(d.faixa, 'almoço')
+  assert.ok(d.intervalo >= 9 && d.intervalo <= 15)
+})
+
+test('sorteio estável dá o mesmo valor para a mesma semente', () => {
+  assert.equal(sorteioEstavel(12345, 10, 20), sorteioEstavel(12345, 10, 20))
+  for (let s = 1; s < 50; s++) {
+    const v = sorteioEstavel(s * 1e9, 10, 20)
+    assert.ok(v >= 10 && v <= 20)
+  }
+})
+
+const jwt = exp => `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`
+
+test('cookies: loja e validade do Mercado Livre', () => {
+  assert.equal(lojaKey('MERCADO LIVRE'), 'mercadolivre')
+  assert.equal(lojaKey('Shopee'), 'shopee')
+  assert.equal(lojaKey('amz'), 'amazon')
+  assert.equal(lojaKey('outra'), null)
+  const exp = Math.floor(QUINZE_HORAS / 1000) + 30 * 86400
+  assert.equal(validadeMercadoLivre(`ssid=1; nsa_rotok=${jwt(exp)}`), exp * 1000)
+})
+
+test('cookies: confere os campos obrigatórios', () => {
+  const exp = Math.floor(QUINZE_HORAS / 1000) + 30 * 86400
+  assert.equal(confereCookie('mercadolivre', 'ssid=1', QUINZE_HORAS).ok, false)
+  const ml = confereCookie('mercadolivre', `Cookie: ssid=1; nsa_rotok=${jwt(exp)}`, QUINZE_HORAS)
+  assert.equal(ml.ok, true)
+  assert.equal(ml.cookie.startsWith('ssid='), true)
+  const vencido = confereCookie('mercadolivre', `ssid=1; nsa_rotok=${jwt(exp - 60 * 86400)}`, QUINZE_HORAS)
+  assert.match(vencido.mensagem, /venceu/)
+  assert.equal(confereCookie('amazon', 'session-id=1', QUINZE_HORAS).ok, false)
+  assert.equal(confereCookie('amazon', 'session-id=1; session-token=2; at-acbbr=3; ubid-acbbr=4', QUINZE_HORAS).ok, true)
+})
+
+test('config: corrige tipos, mantém o segredo em branco e mascara na saída', () => {
+  const cfg = normalizeConfig({ postsPorDia: '50', ativo: 'true', grupoDestino: '1203634-0001', numeroAlerta: '+55 (19) 9999-0000', shopeeAppSecret: 'abc' })
+  assert.equal(cfg.postsPorDia, 50)
+  assert.equal(cfg.ativo, true)
+  assert.equal(cfg.grupoDestino, '1203634-0001@g.us')
+  assert.equal(cfg.numeroAlerta, '551999990000')
+  const mantido = normalizeConfig({ shopeeAppSecret: '' }, cfg)
+  assert.equal(mantido.shopeeAppSecret, 'abc')
+  const pub = publicConfig(mantido)
+  assert.equal(pub.shopeeAppSecret, '')
+  assert.equal(pub.shopeeAppSecretDefinido, true)
+  assert.throws(() => normalizeConfig({ n8nCapturaUrl: 'ftp://x' }), /http/)
+  assert.equal(normalizeConfig({ ritmo: 'turbo' }).ritmo, CONFIG_DEFAULT.ritmo)
+})
+
+test('oferta: aceita os nomes antigos do fluxo e recusa status inválido', () => {
+  const o = offerInput({ marketplace: 'MERCADO LIVRE', status: 'PRONTO', chaveDedupe: 'ml-1', legendaFinal: 'oi', imagemMensagemId: 'ABC' })
+  assert.equal(o.store, 'mercadolivre')
+  assert.equal(o.status, 'pronta')
+  assert.equal(o.caption, 'oi')
+  assert.equal(o.media_message_id, 'ABC')
+  assert.throws(() => offerInput({ loja: 'shopee', chaveDedupe: 'x', status: 'enviada' }), /status/)
+  assert.throws(() => offerInput({ loja: 'shopee' }), /chaveDedupe/)
+  assert.throws(() => offerInput({ chaveDedupe: 'x' }), /loja/)
+})
+
+test('fluxo do n8n: sem segredos e com todas as ligações válidas', () => {
+  const raw = readFileSync(new URL('../integrations/n8n/afiliado.json', import.meta.url), 'utf8')
+  const wf = JSON.parse(raw)
+  assert.equal(wf.id, 'AfiliadoFluxo001')
+  const nomes = new Set(wf.nodes.map(n => n.name))
+  assert.equal(nomes.size, wf.nodes.length, 'nomes de nós repetidos')
+  for (const [de, saidas] of Object.entries(wf.connections)) {
+    assert.ok(nomes.has(de), `ligação sai de um nó que não existe: ${de}`)
+    for (const lista of Object.values(saidas)) for (const ramo of lista) for (const c of ramo || []) assert.ok(nomes.has(c.node), `ligação para nó inexistente: ${c.node}`)
+  }
+  // credenciais só pelas duas fixas que o n8n da stack cria
+  for (const n of wf.nodes) {
+    for (const cred of Object.values(n.credentials || {})) assert.ok(['AfiliadoApiKey01', 'AfiliadoWebhook1'].includes(cred.id), `${n.name} usa credencial desconhecida`)
+  }
+  // nada de chave, cookie ou token colado no fluxo
+  assert.doesNotMatch(raw, /nsa_rotok=|session-token=|"apikey"\s*:\s*"[^"{]/i)
+})
+
+test('oferta: erro do n8n vira só a mensagem', () => {
+  const stack = JSON.stringify({ error: { message: 'getaddrinfo ENOTFOUND x', stack: 'Error: ...\n at ...' } })
+  assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: stack }).error, 'getaddrinfo ENOTFOUND x')
+  assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: { message: 'cookie vencido' } }).error, 'cookie vencido')
+  assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: 'texto simples' }).error, 'texto simples')
+})

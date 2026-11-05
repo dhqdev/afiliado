@@ -119,6 +119,21 @@ export function offerView(r) {
   }
 }
 
+/** Erro legível: o n8n às vezes manda o objeto de erro inteiro (com stack); fica só a mensagem. */
+function erroCurto(v) {
+  if (v === undefined || v === null || v === '') return null
+  let e = v
+  if (typeof e === 'string' && /^\s*\{/.test(e)) {
+    try {
+      e = JSON.parse(e)
+    } catch {
+      // texto que só parece JSON
+    }
+  }
+  if (e && typeof e === 'object') e = e.error?.message || e.message || e.error || JSON.stringify(e)
+  return String(e).slice(0, 500)
+}
+
 /** Corpo que o n8n manda em POST /ofertas (aceita os nomes antigos das data tables). */
 export function offerInput(b = {}) {
   const store = lojaKey(b.loja || b.marketplace)
@@ -143,7 +158,7 @@ export function offerInput(b = {}) {
     media_message_id: s(b.imagemMensagemId),
     media_instance: s(b.imagemInstancia),
     image_url: s(b.imagemUrl),
-    error: s(b.erro)?.slice(0, 2000) ?? null
+    error: erroCurto(b.erro)
   }
 }
 

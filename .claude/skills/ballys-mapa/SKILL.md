@@ -24,7 +24,8 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `src/messages.js`, `src/operations.js` | montagem de mídia/contato/enquete e consultas de conversas, usadas pelas duas APIs | `ballys-envio-mensagens` |
 | `src/utils.js` | `toJid`, `messageText`, `messageType`, `summarizeMessage` (campos achatados do webhook), `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
 | `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
-| `Dockerfile`, `deploy/baileys-stack.yml`, `.github/workflows/docker-publish.yml` | imagem multi-arch, stack Swarm + Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
+| `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`, imagem do n8n), `.github/workflows/ci.yml` | imagens multi-arch (Ballys e n8n), stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
+| `src/afiliados/`, `public/afiliados.js` | plataforma de afiliados: ofertas, métricas por número, ritmo de postagem, telas Início/Ofertas/Automação/Métricas (guia em `docs/plataforma.md`) | — |
 | `integrations/n8n/` | fluxos do n8n prontos para importar (guia em `docs/integracoes.md`) | `ballys-webhooks` |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |

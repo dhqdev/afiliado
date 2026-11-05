@@ -67,4 +67,18 @@ check 404 "token não vê outra instância"          -H "apikey: $TOKEN" "$BASE_
 check 204 "apaga a outra instância"               -X DELETE -H "apikey: $API_KEY" "$BASE_URL/api/instances/smoke-b"
 check 200 "evolution: instance/delete"            -X DELETE -H "apikey: $API_KEY" "$BASE_URL/instance/delete/smoke-evo"
 
+# --- plataforma de afiliados ---
+AF="$BASE_URL/api/afiliados"
+check 200 "afiliados: info"                       -H "apikey: $API_KEY" "$AF/info"
+check 200 "afiliados: visão geral"                -H "apikey: $API_KEY" "$AF/visao?dias=7"
+check 200 "afiliados: configuração"               -X PUT -H "apikey: $API_KEY" "${J[@]}" -d '{"ritmo":"normal","tagMercadoLivre":"smoke"}' "$AF/config"
+check 400 "afiliados: cookie inválido"            -X POST -H "apikey: $API_KEY" "${J[@]}" -d '{"loja":"mercadolivre","cookie":"abc=1"}' "$AF/cookies"
+DEDUPE="smoke-$(date +%s)"
+OFERTA="{\"loja\":\"shopee\",\"chaveDedupe\":\"$DEDUPE\",\"legenda\":\"Oferta https://s.shopee.com.br/x\",\"linkAfiliado\":\"https://s.shopee.com.br/x\"}"
+check 201 "afiliados: n8n grava oferta"           -X POST -H "apikey: $API_KEY" "${J[@]}" -d "$OFERTA" "$AF/ofertas"
+check 200 "afiliados: mesma oferta não duplica"   -X POST -H "apikey: $API_KEY" "${J[@]}" -d "$OFERTA" "$AF/ofertas"
+check 200 "afiliados: lista ofertas"              -H "apikey: $API_KEY" "$AF/ofertas?status=pronta"
+check 200 "afiliados: sonda do n8n"               -X POST -H "apikey: $API_KEY" "$AF/tick"
+check 200 "afiliados: relatório"                  -H "apikey: $API_KEY" "$AF/relatorio"
+
 echo "Smoke test passou."
