@@ -10,12 +10,29 @@ Toda mensagem enviada pela API (ou pelo "Enviar teste" do painel) passa por isto
 2. **Limite de ritmo.** Pelo menos `SEND_MIN_INTERVAL_MS` entre envios, no máximo `SEND_PER_MINUTE` por minuto e `SEND_PER_HOUR` por hora. Passou do teto, a mensagem espera a vez (não é descartada).
 3. **Abre a conversa.** Assina a presença do contato, como o WhatsApp Web faz ao abrir um chat.
 4. **Fica online.** Só agora: o número não fica "online" o tempo todo (`markOnlineOnConnect` desligado, assim o celular continua recebendo notificação).
-5. **Tempo de reação.** Espera entre `REACTION_MIN_MS` e `REACTION_MAX_MS`, aleatório.
-6. **Marca como lido.** As mensagens que o contato mandou ficam com os tiques azuis antes da resposta (`READ_BEFORE_REPLY`). Ninguém responde sem ler.
-7. **"digitando..." ou "gravando áudio...".** Texto: duração proporcional ao tamanho (`TYPING_CHARS_PER_SEC`), com ±20% de variação, entre `TYPING_MIN_MS` e `TYPING_MAX_MS`. Áudio de voz (ptt): "gravando áudio..." pelo tempo do áudio (`seconds`) ou entre `RECORDING_MIN_MS` e `RECORDING_MAX_MS`. Mídia sem legenda: 1 a 2,5 s.
+5. **Tempo de reação.** Espera entre `REACTION_MIN_MS` e `REACTION_MAX_MS`, aleatório. Se o número mandou algo para a mesma conversa há menos de 25 s (uma resposta em várias mensagens), espera só 0,3 a 1,1 s, como quem continua digitando.
+6. **Marca como lido e lê.** As mensagens que o contato mandou ficam com os tiques azuis antes da resposta (`READ_BEFORE_REPLY`) e o número espera o tempo de ler o que chegou (letras não lidas ÷ velocidade de leitura, até 8 s). Ninguém responde sem ler.
+7. **"digitando..." ou "gravando áudio...".** Texto: duração proporcional ao tamanho (`TYPING_CHARS_PER_SEC`), com ±20% de variação, entre `TYPING_MIN_MS` e `TYPING_MAX_MS`. Acima de 5 s, o "digitando..." para um instante no meio e volta (pausas, desligáveis por conexão). Áudio de voz (ptt): "gravando áudio..." pelo tempo do áudio (`seconds`) ou entre `RECORDING_MIN_MS` e `RECORDING_MAX_MS`. Mídia sem legenda: 1 a 2,5 s.
 8. **Envia** e, depois de `OFFLINE_AFTER_MS` (±30%) sem novos envios, volta para offline.
 
 Um envio leva então de 3 a 15 segundos. É de propósito: uma resposta em 50 ms é a assinatura de um robô.
+
+## Ritmo por conexão
+
+Cada conexão escolhe um ritmo em **Comportamento › Ritmo humano** (ou `pace` no `PUT /api/instances/:name/settings`):
+
+| Ritmo | Para quem | Reação | Digitação | Leitura |
+| --- | --- | --- | --- | --- |
+| `rapido` | atendimento ágil, número já aquecido | 0,7 a 1,8 s | 18 letras/s | 40 letras/s |
+| `natural` (padrão) | uso geral | variáveis de ambiente | `TYPING_CHARS_PER_SEC` | 25 letras/s |
+| `calmo` | número novo ou aquecendo | 3 a 8 s | 8 letras/s | 15 letras/s |
+
+Em **Ajustar os tempos à mão** (ou `timing` nas configurações) dá para trocar cada valor: `reactionMinMs`, `reactionMaxMs`, `readingCharsPerSec`, `typingCharsPerSec`, `typingMaxMs`, `autoReadMinMs`, `autoReadMaxMs`, `offlineAfterMs` e `typingPauses`. A ordem é: ambiente < ritmo < ajuste à mão. Valores fora do razoável são cortados (digitação de 2 a 60 letras/s, leitura de 5 a 120).
+
+## Status
+
+- **Ver status dos contatos** (`readStatus`): marca como visto entre 4 e 45 s depois do status chegar, como quem passa pelos stories, nunca na hora.
+- **Postar status** (`statusEnabled`, desligado por padrão): cada status vai para a lista de contatos (até `STATUS_MAX_RECIPIENTS`), passa pela fila e pelo limite de ritmo como uma mensagem. Poste poucos por dia e varie o conteúdo.
 
 ## Contatos novos
 
@@ -53,6 +70,7 @@ Para chegar como **áudio gravado na hora** (o balão com a onda, e não um arqu
 | `AUTO_READ` | `false` | marca como lido assim que chega, mesmo sem resposta |
 | `AUTO_READ_MIN_MS` / `AUTO_READ_MAX_MS` | `2000` / `10000` | atraso do `AUTO_READ` |
 | `OFFLINE_AFTER_MS` | `45000` | tempo parado até voltar para offline |
+| `STATUS_MAX_RECIPIENTS` | `2000` | contatos que recebem cada status postado |
 | `SEND_MIN_INTERVAL_MS` | `2000` | intervalo mínimo entre envios da mesma conexão |
 | `SEND_PER_MINUTE` / `SEND_PER_HOUR` | `20` / `300` | teto de envios por conexão |
 | `SEND_MAX_QUEUE` | `100` | mensagens na fila antes de responder `429` |

@@ -26,6 +26,8 @@ Erros: lance `httpError(status, mensagem)`; o handler em `src/index.js` devolve 
 | GET | `/instances/:name/groups` | `Instance.listGroups()`: `groupFetchAllParticipating` com cache de 10 min (`?refresh=true` força); devolve `{ id, subject, size, announce, isAdmin, canSend, isCommunity, watched, creation }` |
 | GET | `/instances/:name/groups/watched` | grupos acompanhados (tabela `watched_groups`) |
 | PUT / DELETE | `/instances/:name/groups/watched/:jid` | `Instance.watchGroup()` / `unwatchGroup()`; o JID precisa ser `...@g.us` |
+| POST | `/instances/:name/status` | `Instance.sendStatus({ type, content, caption?, backgroundColor?, font?, allContacts?, statusJidList? })`: manda para `status@broadcast` com `statusJidList` (contatos + conversas privadas, até `STATUS_MAX_RECIPIENTS`, o próprio número por último); `403` sem `statusEnabled`, `409` desconectada. Também em `POST /message/sendStatus/:i` (Evolution) |
+| GET | `/instances/:name/status` | últimos 30 de `status_posts` |
 
 Respostas de envio: `201 { id, to }`, onde `to` é o JID real usado.
 

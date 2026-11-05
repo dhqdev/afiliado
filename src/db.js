@@ -143,6 +143,21 @@ const migrations = [
     api_key       TEXT NOT NULL,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+  `,
+  // 4: status (stories) postados pelas instâncias
+  `
+  CREATE TABLE IF NOT EXISTS status_posts (
+    id               SERIAL PRIMARY KEY,
+    instance_name    TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    message_id       TEXT,
+    type             TEXT NOT NULL,
+    text             TEXT,
+    media_url        TEXT,
+    background_color TEXT,
+    recipients       INTEGER NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS status_posts_instance_idx ON status_posts (instance_name, created_at DESC);
   `
 ]
 

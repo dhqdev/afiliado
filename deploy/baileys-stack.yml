@@ -43,6 +43,8 @@ services:
       - SEND_PER_HOUR=300
       # primeiras mensagens por dia para quem nunca falou com o número (0 = sem limite)
       - NEW_CONTACTS_PER_DAY=30
+      # máximo de contatos que recebem cada status postado (aba Status / /message/sendStatus)
+      - STATUS_MAX_RECIPIENTS=2000
       # --- Webhook global (opcional): recebe eventos de todas as conexões. Ex.: um fluxo do n8n ---
       # pela rede interna: http://n8n-interno:5678/webhook/<id>
       - WEBHOOK_URL=

@@ -24,6 +24,7 @@ import { rabbitStatus } from '../transports/rabbitmq.js'
 import { wsClients } from '../transports/websocket.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
 import { testWebhook } from '../webhook.js'
+import { PACE_PRESETS, TIMING_FIELDS, effectiveTiming } from '../humanizer.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 
@@ -64,6 +65,9 @@ export function apiRouter(manager) {
       qrMaxAttempts: config.qrMaxAttempts,
       webhook: { global: !!config.webhookUrl, tokenSet: !!config.webhookToken, events: config.webhookEvents },
       humanize: config.humanize,
+      paces: Object.fromEntries(Object.entries(PACE_PRESETS).map(([k, p]) => [k, { label: p.label, desc: p.desc, values: effectiveTiming(config.humanize, { pace: k }) }])),
+      timingFields: TIMING_FIELDS,
+      statusMaxRecipients: config.rateLimit.statusMaxRecipients,
       rateLimit: config.rateLimit
     })
   })
@@ -102,6 +106,17 @@ export function apiRouter(manager) {
   // --- configurações (aba Configurações › Comportamento) ---
   r.get('/instances/:name/settings', (req, res) => res.json(load(req).settings))
   r.put('/instances/:name/settings', async (req, res) => res.json(await manager.setSettings(load(req), req.body || {})))
+
+  // --- status (stories) ---
+  r.get('/instances/:name/status', async (req, res) => {
+    const { rows } = await query(
+      `SELECT id, message_id, type, text, media_url, background_color, recipients, created_at
+       FROM status_posts WHERE instance_name = $1 ORDER BY created_at DESC LIMIT 30`,
+      [load(req).name]
+    )
+    res.json(rows)
+  })
+  r.post('/instances/:name/status', async (req, res) => res.status(201).json(await load(req).sendStatus(req.body || {})))
 
   // --- eventos: webhook, WebSocket, RabbitMQ ---
   r.get('/instances/:name/events', (req, res) => res.json(load(req).events))

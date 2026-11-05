@@ -17,6 +17,13 @@ O Baileys não é oficial. O WhatsApp derruba ou bane números cujo comportament
 
 Antes de afirmar que algo já existe, confira o código atual: outra frente de trabalho pode ter adicionado presença e atrasos depois desta skill.
 
+## Ritmo por instância (o que o código faz)
+
+- `src/humanizer.js`: `PACE_PRESETS` (`rapido`, `natural`, `calmo`), `TIMING_FIELDS`, `normalizeTiming` (corta valores absurdos), `effectiveTiming(config.humanize, settings)` (ambiente < ritmo < `settings.timing`), `readingDuration` (letras não lidas ÷ velocidade, até 8 s) e `typingPlan` (acima de 5 s, digitando/pausa/digitando).
+- `Instance.timing` (getter) é o que `send()`, `simulateTyping`, auto-leitura e `scheduleOffline` usam. Nunca leia `config.humanize` direto num envio novo.
+- `send()`: resposta à mesma conversa em menos de 25 s espera só 0,3 a 1,1 s; com `readBeforeReply`, marca como lida e espera o tempo de leitura de `unreadChars`.
+- Ver status dos contatos espera 4 a 45 s. Postar status (`sendStatus`) passa pela fila e pelo limiter e só funciona com `statusEnabled`.
+
 ## Comportamento humano ao responder
 
 Sequência recomendada para cada resposta automática (API do Baileys):

@@ -88,37 +88,54 @@ const ICON = {
   code: 'm16 18 6-6-6-6M8 6l-6 6 6 6',
   headset: 'M3 14v-2a9 9 0 0 1 18 0v2M21 14v3a2 2 0 0 1-2 2h-1v-6h3zM3 14v3a2 2 0 0 0 2 2h1v-6H3z',
   check: 'M20 6 9 17l-5-5',
-  play: 'M7 4v16l13-8z'
+  play: 'M7 4v16l13-8z',
+  story: 'M12 3a9 9 0 0 1 7.8 4.5M20.6 9.6a9 9 0 0 1-.7 6.9M17.8 19.2A9 9 0 0 1 12 21M9.2 20.6a9 9 0 0 1-5.6-5.2M3.2 10.2A9 9 0 0 1 8.6 3.7M12 8v8M8 12h8',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  image: 'M4 5h16v14H4zM4 15l4-4 5 5 3-3 4 4M15.5 9.5h.01'
 }
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.chevron}"/></svg>`
 
 /**
- * Bia, a personagem do Ballys: um balão de conversa que explica as coisas e avisa o que precisa de atenção.
- * Humores: oi, feliz, pensando, alerta.
+ * Momo, o mascote do Ballys: um mochi (bolinho de arroz) fofinho com um brotinho na cabeça, que explica as coisas
+ * e avisa o que precisa de atenção. Humores: oi, feliz, pensando, alerta, dormindo.
+ * O corpo usa --momo-body (claro, puxado para a cor de destaque) e o brotinho, a cor de destaque.
  */
-function bia(mood = 'oi', size = 40) {
-  const W = 'fill="#fff"'
-  const S = 'stroke="#fff" stroke-width="3.2" stroke-linecap="round" fill="none"'
+function momo(mood = 'oi', size = 40) {
+  const ink = 'fill="#2d2a32"'
+  const line = 'stroke="#2d2a32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"'
+  const glint = (x, y) => `<circle cx="${x}" cy="${y}" r=".9" fill="#fff"/>`
   const eyes = {
-    feliz: `<path d="M20 28q4-5 8 0M36 28q4-5 8 0" ${S}/>`,
-    pensando: `<ellipse cx="26" cy="24" rx="3" ry="3.8" ${W}/><ellipse cx="42" cy="24" rx="3" ry="3.8" ${W}/>`,
-    alerta: `<ellipse cx="24" cy="27" rx="3.4" ry="4.4" ${W}/><ellipse cx="40" cy="27" rx="3.4" ry="4.4" ${W}/>`
-  }[mood] || `<ellipse cx="24" cy="27" rx="3" ry="4" ${W}/><ellipse cx="40" cy="27" rx="3" ry="4" ${W}/>`
+    feliz: `<path d="M21.5 37.5q3-3.6 6 0M36.5 37.5q3-3.6 6 0" ${line}/>`,
+    dormindo: `<path d="M21.5 37q3 2.4 6 0M36.5 37q3 2.4 6 0" ${line}/>`,
+    pensando: `<g class="momo-eyes"><circle cx="25.5" cy="34.6" r="2.5" ${ink}/><circle cx="40.5" cy="34.6" r="2.5" ${ink}/>${glint(26.3, 33.8)}${glint(41.3, 33.8)}</g>`,
+    alerta: `<g class="momo-eyes"><circle cx="24.5" cy="36" r="3.1" ${ink}/><circle cx="39.5" cy="36" r="3.1" ${ink}/>${glint(25.5, 35)}${glint(40.5, 35)}</g>`
+  }[mood] || `<g class="momo-eyes"><circle cx="24.5" cy="36.4" r="2.6" ${ink}/><circle cx="39.5" cy="36.4" r="2.6" ${ink}/>${glint(25.4, 35.5)}${glint(40.4, 35.5)}</g>`
   const mouth = {
-    alerta: `<ellipse cx="32" cy="38.5" rx="3" ry="3.4" ${W}/>`,
-    pensando: `<path d="M29 38h7" ${S}/>`,
-    feliz: `<path d="M24 35q8 9 16 0" ${S}/>`
-  }[mood] || `<path d="M26 36q6 6 12 0" ${S}/>`
-  const extra = mood === 'pensando' ? '<circle cx="55" cy="9" r="2.4" fill="var(--accent)" opacity=".55"/><circle cx="60" cy="3.5" r="1.6" fill="var(--accent)" opacity=".35"/>' : ''
-  return `<svg class="bia bia-${mood}" viewBox="0 0 64 64" style="width:${size}px;height:${size}px" aria-hidden="true">
-    <path fill="var(--accent)" d="M32 8c13.8 0 25 9.4 25 21s-11.2 21-25 21c-2.6 0-5.1-.3-7.5-1L12 55l3.4-11.3C10.2 39.9 7 34.7 7 29 7 17.4 18.2 8 32 8z"/>
-    <circle cx="17" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/><circle cx="47" cy="34" r="3.2" fill="#ff8fa3" opacity=".45"/>
-    ${eyes}${mouth}${extra}</svg>`
+    feliz: `<path d="M28.2 41.6q3.8 4.6 7.6 0z" fill="#2d2a32"/><path d="M30 43.4q2 1.3 4 0" stroke="#ff8fa3" stroke-width="1.4" stroke-linecap="round" fill="none"/>`,
+    alerta: `<ellipse cx="32" cy="43" rx="2" ry="2.4" ${ink}/>`,
+    pensando: `<path d="M29.5 42.4h5" ${line}/>`,
+    dormindo: `<path d="M30.4 42.2q1.6 1.2 3.2 0" ${line}/>`
+  }[mood] || `<path d="M28.6 41.2q1.7 1.9 3.4 0q1.7 1.9 3.4 0" ${line}/>`
+  const extra = {
+    pensando: '<circle cx="53" cy="16" r="2.2" fill="var(--accent)" opacity=".5"/><circle cx="58" cy="10" r="1.5" fill="var(--accent)" opacity=".32"/>',
+    alerta: '<path d="M50.5 22.5c0 2-1.3 3.2-2.7 3.2s-2.7-1.2-2.7-3.2 2.7-5.3 2.7-5.3 2.7 3.3 2.7 5.3z" fill="#7cc4f2" opacity=".9"/>',
+    feliz: '<path d="M52 18l1 2.4 2.4 1-2.4 1-1 2.4-1-2.4-2.4-1 2.4-1z" fill="#ffc94d"/>',
+    dormindo: '<text x="47" y="20" font-size="8" font-weight="700" fill="var(--accent)" opacity=".7" font-family="system-ui">z</text>'
+  }[mood] || ''
+  return `<svg class="momo momo-${mood}" viewBox="0 0 64 64" style="width:${size}px;height:${size}px" aria-hidden="true">
+    <ellipse class="momo-shadow" cx="32" cy="57.5" rx="19" ry="2.6" fill="#000" opacity=".1"/>
+    <g class="momo-body">
+      <path class="momo-sprout" d="M32 17.5c-.4-3.8 1.6-7.2 6.4-8.4-.2 4.6-2.6 7.6-6.4 8.4zM32 17.5c-.6-3-2.8-5-6-5.2.4 3.2 2.6 5 6 5.2z" fill="var(--accent)"/>
+      <path d="M32 16.5c13.6 0 23 10.2 23 23.2 0 11-9.6 16.8-23 16.8S9 50.7 9 39.7C9 26.7 18.4 16.5 32 16.5z" fill="var(--momo-body)" stroke="var(--momo-line)" stroke-width="1.2"/>
+      <ellipse cx="21" cy="26.5" rx="4.6" ry="2.4" transform="rotate(-28 21 26.5)" fill="#fff" opacity=".75"/>
+      <ellipse cx="18.5" cy="42" rx="3.6" ry="2.3" fill="#ff8fa3" opacity=".55"/><ellipse cx="45.5" cy="42" rx="3.6" ry="2.3" fill="#ff8fa3" opacity=".55"/>
+      ${eyes}${mouth}
+    </g>${extra}</svg>`
 }
-const biaBox = (mood, html) => `<div class="bia-say">${bia(mood, 36)}<p>${html}</p></div>`
+const momoBox = (mood, html) => `<div class="momo-say">${momo(mood, 40)}<p>${html}</p></div>`
 
-// o que a Bia diz no topo da lista, conforme o estado das instâncias
-function biaSays() {
+// o que o Momo diz no topo da lista, conforme o estado das instâncias
+function momoSays() {
   const by = st => instances.filter(i => st.includes(i.status))
   const down = by(['close', 'logged_out'])
   const waiting = by(['qr', 'connecting'])
@@ -186,7 +203,7 @@ function savePrefs(patch) {
 // --- login e navegação (rotas no #: #/, #/i/<nome>/<aba>, #/guia, #/ajustes) ---
 
 function showLogin() {
-  $('#login-bia').innerHTML = bia('oi', 84)
+  $('#login-momo').innerHTML = momo('oi', 84)
   $('#login').hidden = false
   $('#tabs').hidden = true
   $('#view').innerHTML = ''
@@ -296,7 +313,7 @@ function renderInstances() {
         <div><h1>Instâncias</h1><p id="summary" class="muted"></p></div>
         ${isGlobal() ? `<button id="btn-new">${icon('plus')}Instância</button>` : ''}
       </div>
-      <div id="bia-say"></div>
+      <div id="momo-say"></div>
       <div class="toolbar">
         <label class="search">${icon('search')}<input id="q" type="search" placeholder="Pesquisar nome ou número" value="${esc(listFilter.q)}" aria-label="Pesquisar"></label>
         <select id="st-filter" aria-label="Status">
@@ -323,13 +340,13 @@ function updateList() {
     (!q || [i.name, i.phone, i.profileName].some(v => String(v || '').toLowerCase().includes(q))))
   const open = instances.filter(i => i.status === 'open').length
   $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectada${instances.length > 1 ? 's' : ''}` : 'Nenhuma instância'
-  const say = biaSays()
-  $('#bia-say').innerHTML = say ? biaBox(say[0], say[1]) : ''
+  const say = momoSays()
+  $('#momo-say').innerHTML = say ? momoBox(say[0], say[1]) : ''
   grid.innerHTML = list.map(card).join('')
   const empty = $('#empty')
   empty.hidden = list.length > 0
   if (!instances.length) {
-    empty.innerHTML = `${bia('pensando', 72)}<p><strong>Vamos ligar o primeiro número?</strong></p>
+    empty.innerHTML = `${momo('pensando', 72)}<p><strong>Vamos ligar o primeiro número?</strong></p>
       <p class="muted">Crie uma instância, leia o QR code com o celular e eu cuido do resto: mensagens, webhooks, bots e reconexão.</p>
       ${isGlobal() ? '<button id="btn-new-empty">Criar instância</button>' : ''}`
     $('#btn-new-empty')?.addEventListener('click', openCreate)
@@ -489,13 +506,13 @@ const TABS = [
     items: [['typebot', 'Typebot', 'flow'], ['chatwoot', 'Chatwoot', 'headset'], ['openai', 'OpenAI', 'spark'], ['dify', 'Dify', 'cube'],
       ['flowise', 'Flowise', 'flow'], ['n8n', 'n8n', 'zap'], ['evolutionBot', 'Bot HTTP', 'code']]
   },
-  { group: 'Conversas', items: [['chat', 'Chat', 'chat'], ['grupos', 'Grupos', 'users']] }
+  { group: 'Conversas', items: [['chat', 'Chat', 'chat'], ['status', 'Status', 'story'], ['grupos', 'Grupos', 'users']] }
 ]
 
 async function renderInstance(prev) {
   const inst = instances.find(i => i.name === route.name)
   if (!inst) {
-    $('#view').innerHTML = `<section class="view"><div class="empty">${bia('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/">Voltar às instâncias</a></div></section>`
+    $('#view').innerHTML = `<section class="view"><div class="empty">${momo('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/">Voltar às instâncias</a></div></section>`
     return
   }
   // mesma instância: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
@@ -724,7 +741,7 @@ function updateDashboard(inst) {
       try {
         const d = await api(`/instances/${enc(inst.name)}/qr`)
         if (d.status === 'open') {
-          q.innerHTML = `${bia('feliz', 72)}<p><b>Conectado!</b></p>`
+          q.innerHTML = `${momo('feliz', 72)}<p><b>Conectado!</b></p>`
           clearInterval(paneTimer)
           return tick()
         }
@@ -754,26 +771,80 @@ const SETTINGS_INFO = [
   ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para webhook, bots nem Chatwoot (continuam salvas no banco).'],
   ['alwaysOnline', 'Sempre online', 'Fica "online" o tempo todo. ⚠ Nenhuma pessoa fica online 24h: deixe desligado para o número parecer humano; o Ballys entra online só enquanto envia.', 'warn'],
   ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
-  ['readStatus', 'Ver status', 'Marca como vistos os status (stories) dos contatos. Desligado é mais discreto.'],
+  ['readStatus', 'Ver status dos contatos', 'Marca como vistos os status (stories) dos contatos, alguns segundos ou minutos depois de saírem, como quem passa pelos stories. Desligado é mais discreto.'],
+  ['statusEnabled', 'Postar status', 'Libera a aba <b>Status</b> e a rota <code>/message/sendStatus</code> para postar stories neste número. Poste com moderação: poucos por dia.'],
   ['syncFullHistory', 'Sincronizar histórico completo', 'Ao ler o QR, baixa as conversas antigas do celular para o banco. Vale no próximo pareamento.']
 ]
 
+// ritmo humano: os mesmos cálculos do servidor (src/humanizer.js), só para mostrar a estimativa
+const MS_KEYS = k => k.endsWith('Ms')
+function paceEstimate(t) {
+  const sample = 'Oi! Tudo bem? Temos sim, o pedido chega amanhã de manhã. Quer que eu já separe para você?'
+  const typing = len => Math.min(t.typingMaxMs, Math.max(t.typingMinMs, (len / Math.max(1, t.typingCharsPerSec)) * 1000))
+  const reading = Math.min(8000, (60 / Math.max(1, t.readingCharsPerSec || 25)) * 1000)
+  const lo = (t.reactionMinMs + reading * 0.8 + typing(sample.length) * 0.8) / 1000
+  const hi = (t.reactionMaxMs + reading * 1.2 + typing(sample.length) * 1.2) / 1000
+  return `Responder uma pergunta curta com uma frase de ${sample.length} letras leva de <b>${lo.toFixed(0)} a ${hi.toFixed(0)} segundos</b>: abre a conversa, lê, marca como lida e digita.`
+}
+
 async function tabComportamento(inst, pane) {
   const s = await api(`/instances/${enc(inst.name)}/settings`)
+  const paces = info?.paces || {}
+  const fields = info?.timingFields || []
+  const custom = s.timing || {}
+  const shown = k => (custom[k] === undefined ? '' : MS_KEYS(k) ? custom[k] / 1000 : custom[k])
   pane.innerHTML = `
     ${paneHead('Comportamento', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
-    <form class="card" id="set-form">
-      ${SETTINGS_INFO.map(([k, label, help, kind]) => kind === 'text'
-        ? `<label class="field sub ${s.rejectCall ? '' : 'dim'}" id="msgcall"><span>${label}</span><input name="${k}" value="${esc(s[k] || '')}" placeholder="No momento não atendemos ligações. Mande uma mensagem 🙂">${hint(help)}</label>`
-        : toggleRow(k, label, help, s[k], kind === 'warn' && s[k] ? 'warn' : '')).join('')}
-      <div class="row-end"><button type="submit">Salvar</button></div>
+    <form id="set-form" class="stack">
+      <div class="card">
+        <div class="card-title">${icon('sliders')}<b>Configurações</b></div>
+        ${SETTINGS_INFO.map(([k, label, help, kind]) => kind === 'text'
+          ? `<label class="field sub ${s.rejectCall ? '' : 'dim'}" id="msgcall"><span>${label}</span><input name="${k}" value="${esc(s[k] || '')}" placeholder="No momento não atendemos ligações. Mande uma mensagem 🙂">${hint(help)}</label>`
+          : toggleRow(k, label, help, s[k], kind === 'warn' && s[k] ? 'warn' : '')).join('')}
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('clock')}<b>Ritmo humano</b></div>
+        ${hint('Quanto tempo o número leva para abrir a conversa, ler, digitar e sair do online. Responder rápido demais, sempre igual, é o que denuncia um robô.')}
+        <div class="pace-pick" id="pace-pick">${Object.entries(paces).map(([k, p]) => `
+          <label class="pace ${s.pace === k ? 'on' : ''}"><input type="radio" name="pace" value="${k}" ${s.pace === k ? 'checked' : ''}>
+            <b>${esc(p.label)}</b><small>${esc(p.desc)}</small></label>`).join('')}</div>
+        <p class="note" id="pace-est"></p>
+        ${toggleRow('typingPauses', 'Pausas enquanto digita', 'Em textos longos, o "digitando..." para um instante no meio e volta, como quem pensa ou corrige.', s.timing?.typingPauses ?? true)}
+        <details class="adv" ${Object.keys(custom).some(k => k !== 'typingPauses') ? 'open' : ''}>
+          <summary><b>Ajustar os tempos à mão</b><span class="hint"> · em branco = usa o ritmo escolhido</span></summary>
+          <div class="grid-2 timing-grid">${fields.map(f => `<label class="field"><span>${esc(f.label)} <span class="opt">(${esc(f.unit)})</span></span>
+            <input name="t:${f.key}" type="number" min="0" step="${MS_KEYS(f.key) ? '0.1' : '1'}" inputmode="decimal" value="${esc(shown(f.key))}" data-key="${f.key}">
+            ${f.help ? hint(esc(f.help)) : ''}</label>`).join('')}</div>
+          <div class="row-end"><button type="button" class="ghost small" id="timing-clear">Limpar ajustes</button></div>
+        </details>
+      </div>
+      <div class="row-end sticky-actions"><button type="submit">Salvar</button></div>
     </form>
-    ${biaBox('oi', 'Quer saber o que mais o Ballys faz para o número não cair (digitando, ritmo, contatos novos por dia)? Veja <a href="#/ajustes">Ajustes › Este servidor</a>.')}`
+    ${momoBox('oi', 'Também cuido do resto: uma mensagem por vez, limite de contatos novos por dia e respostas em sequência sem esperar de novo. Os limites do servidor estão em <a href="#/ajustes">Ajustes › Este servidor</a>.')}`
   const form = $('#set-form')
+  const timingValues = () => {
+    const t = {}
+    for (const el of $$('input[data-key]', form)) if (el.value !== '') t[el.dataset.key] = MS_KEYS(el.dataset.key) ? Math.round(Number(el.value) * 1000) : Number(el.value)
+    return t
+  }
+  const placeholders = () => {
+    const p = paces[form.pace.value]?.values || {}
+    for (const el of $$('input[data-key]', form)) {
+      const v = p[el.dataset.key]
+      el.placeholder = v === undefined ? '' : MS_KEYS(el.dataset.key) ? String(v / 1000) : String(v)
+    }
+    $('#pace-est').innerHTML = paceEstimate({ ...p, ...timingValues() })
+    for (const l of $$('.pace', form)) l.classList.toggle('on', l.querySelector('input').checked)
+  }
+  placeholders()
+  form.addEventListener('input', e => { if (e.target.name === 'pace' || e.target.dataset.key) placeholders() })
+  $('#timing-clear').addEventListener('click', () => { for (const el of $$('input[data-key]', form)) el.value = ''; placeholders() })
   form.rejectCall.addEventListener('change', e => $('#msgcall').classList.toggle('dim', !e.target.checked))
   form.alwaysOnline.addEventListener('change', e => e.target.closest('.trow').classList.toggle('warn', e.target.checked))
   onSubmit(form, async () => {
     const body = Object.fromEntries(SETTINGS_INFO.map(([k, , , kind]) => [k, kind === 'text' ? form[k].value : form[k].checked]))
+    body.pace = form.pace.value
+    body.timing = { ...timingValues(), typingPauses: form.typingPauses.checked }
     await api(`/instances/${enc(inst.name)}/settings`, { method: 'PUT', body })
     toast('Configurações salvas')
   })
@@ -1174,7 +1245,7 @@ async function tabChat(inst, pane) {
         <label class="search">${icon('search')}<input id="chat-q" type="search" placeholder="Pesquisar conversa" aria-label="Pesquisar conversa"></label>
         <div id="chats" class="chats"><p class="muted pad">Carregando…</p></div>
       </div>
-      <div class="chat-view" id="chat-view">${jid ? '' : `<div class="chat-empty">${bia('oi', 56)}<p class="muted">Escolha uma conversa. As mensagens vêm do banco (<code>STORE_MESSAGES</code>).</p></div>`}</div>
+      <div class="chat-view" id="chat-view">${jid ? '' : `<div class="chat-empty">${momo('oi', 56)}<p class="muted">Escolha uma conversa. As mensagens vêm do banco (<code>STORE_MESSAGES</code>).</p></div>`}</div>
     </div>`
   const loadChats = async () => {
     const q = $('#chat-q')?.value.trim() || ''
@@ -1332,6 +1403,128 @@ async function tabGroups(inst, pane) {
   load(false)
 }
 
+// --- Conversas › Status (stories) ---
+
+const STATUS_COLORS = ['#128c7e', '#075e54', '#25d366', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#334155', '#111827']
+const STATUS_FONTS = [[0, 'Padrão'], [1, 'Serifa'], [2, 'Cursiva'], [3, 'À mão'], [4, 'Condensada'], [5, 'Pesada']]
+const STATUS_KINDS = { text: ['Texto', 'chat'], image: ['Imagem', 'image'], video: ['Vídeo', 'play'], audio: ['Áudio', 'zap'] }
+
+async function tabStatus(inst, pane) {
+  const n = enc(inst.name)
+  const s = await api(`/instances/${n}/settings`)
+  const head = paneHead('Status', 'Poste status (stories) neste número: texto com fundo colorido, foto, vídeo ou áudio de voz. Aparece para os seus contatos, igual a postar pelo celular.')
+  if (!s.statusEnabled) {
+    pane.innerHTML = `${head}
+      <div class="card center-card">${momo('dormindo', 76)}
+        <p><b>Postar status está desligado nesta instância.</b></p>
+        ${hint('Fica desligado por padrão para ninguém postar sem querer. Ligando, a aba e a rota <code>/message/sendStatus</code> passam a funcionar.')}
+        <button id="st-enable">${icon('story')}Ligar postar status</button></div>`
+    $('#st-enable').addEventListener('click', async e => {
+      e.target.disabled = true
+      try {
+        await api(`/instances/${n}/settings`, { method: 'PUT', body: { statusEnabled: true } })
+        tabStatus(inst, pane)
+      } catch (err) {
+        toast(err.message)
+        e.target.disabled = false
+      }
+    })
+    return
+  }
+  const st = { type: 'text', color: STATUS_COLORS[0], font: 0, audience: 'all' }
+  pane.innerHTML = `${head}
+    <div class="status-layout">
+      <form class="card" id="st-form">
+        <div class="seg seg-wide" id="st-type">${Object.entries(STATUS_KINDS).map(([k, [l, ic]]) => `<button type="button" data-val="${k}" class="${k === 'text' ? 'on' : ''}">${icon(ic)}${l}</button>`).join('')}</div>
+        <div id="st-text">
+          <label class="field"><span>Texto</span><textarea name="content" rows="3" maxlength="700" placeholder="Bom dia! Hoje tem promoção até as 18h 🎉"></textarea></label>
+          <div class="field"><span>Cor de fundo</span><div class="swatches">${STATUS_COLORS.map((c, i) => `<button type="button" class="swatch ${i ? '' : 'on'}" data-color="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')}</div></div>
+          <label class="field"><span>Fonte</span><select name="font">${STATUS_FONTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+        </div>
+        <div id="st-media" hidden>
+          <label class="field"><span>Arquivo (URL)</span><input name="media" type="url" inputmode="url" placeholder="https://site.com/oferta.jpg">
+            ${hint('Link direto do arquivo (ou base64 pela API). Áudio precisa ser OGG/Opus para tocar como gravado na hora.')}</label>
+          <label class="field" id="st-caption"><span>Legenda <span class="opt">(opcional)</span></span><input name="caption" maxlength="700"></label>
+        </div>
+        <div class="field"><span>Quem vê</span>
+          <div class="seg" id="st-aud"><button type="button" data-val="all" class="on">Todos os contatos</button><button type="button" data-val="list">Só alguns números</button></div>
+          <textarea name="list" rows="2" placeholder="5511999990000, um por linha" hidden></textarea>
+          ${hint(`"Todos" = contatos salvos e conversas deste número (até ${fmtNum(info?.statusMaxRecipients || 2000)}). Cada pessoa recebe uma cópia: listas grandes demoram um pouco mais.`)}</div>
+        ${hint('Para o número não ser marcado como robô: poucos status por dia, com conteúdo variado, nada de disparo em sequência.')}
+        <div id="st-result"></div>
+        <div class="row-end"><button type="submit">${icon('send')}Postar status</button></div>
+      </form>
+      <div class="status-side">
+        <div class="phone"><div class="phone-screen" id="st-preview"></div></div>
+      </div>
+    </div>
+    <div class="card"><div class="card-title">${icon('clock')}<b>Postados recentemente</b></div><div id="st-history"><p class="muted">Carregando…</p></div></div>`
+  const form = $('#st-form')
+  const preview = () => {
+    const box = $('#st-preview')
+    if (st.type === 'text') {
+      box.style.background = st.color
+      box.className = `phone-screen font-${st.font}`
+      box.innerHTML = `<p>${esc(form.content.value || 'Seu status aparece assim')}</p>`
+    } else {
+      box.style.background = '#111'
+      box.className = 'phone-screen'
+      const url = form.media.value.trim()
+      const media = st.type === 'image' && /^https?:\/\//.test(url) ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span class="phone-ic">${icon(STATUS_KINDS[st.type][1])}</span>`
+      box.innerHTML = `${media}${form.caption.value && st.type !== 'audio' ? `<p class="cap">${esc(form.caption.value)}</p>` : ''}`
+    }
+  }
+  const segs = (id, fn) => $(id).addEventListener('click', e => {
+    const b = e.target.closest('button[data-val]')
+    if (!b) return
+    for (const x of $$('button', $(id))) x.classList.toggle('on', x === b)
+    fn(b.dataset.val)
+    preview()
+  })
+  segs('#st-type', v => {
+    st.type = v
+    $('#st-text').hidden = v !== 'text'
+    $('#st-media').hidden = v === 'text'
+    $('#st-caption').hidden = v === 'audio'
+  })
+  segs('#st-aud', v => { st.audience = v; form.list.hidden = v !== 'list' })
+  form.addEventListener('click', e => {
+    const c = e.target.closest('[data-color]')
+    if (!c) return
+    st.color = c.dataset.color
+    for (const x of $$('[data-color]', form)) x.classList.toggle('on', x === c)
+    preview()
+  })
+  form.addEventListener('input', e => { if (e.target.name === 'font') st.font = Number(e.target.value); preview() })
+  form.addEventListener('change', e => { if (e.target.name === 'font') { st.font = Number(e.target.value); preview() } })
+  preview()
+  const loadHistory = async () => {
+    const rows = await api(`/instances/${n}/status`)
+    $('#st-history').innerHTML = rows.length ? `<div class="list">${rows.map(r => `<div class="list-row">
+        <span class="st-dot" style="background:${esc(r.background_color || 'var(--surface-2)')}">${r.type === 'text' ? '' : icon(STATUS_KINDS[r.type]?.[1] || 'image')}</span>
+        <span class="grow"><b>${esc(r.text || STATUS_KINDS[r.type]?.[0] || r.type)}</b><small class="hint">${fmtNum(r.recipients)} contatos · ${fmtTime(r.created_at)}</small></span></div>`).join('')}</div>`
+      : '<p class="muted">Nenhum status postado por aqui ainda.</p>'
+  }
+  loadHistory().catch(err => ($('#st-history').innerHTML = `<p class="error">${esc(err.message)}</p>`))
+  onSubmit(form, async () => {
+    const body = { type: st.type, allContacts: st.audience === 'all' }
+    if (st.audience === 'list') body.statusJidList = form.list.value.split(/[\n,;]/).map(x => x.trim()).filter(Boolean)
+    if (st.type === 'text') Object.assign(body, { content: form.content.value.trim(), backgroundColor: st.color, font: st.font })
+    else Object.assign(body, { content: form.media.value.trim(), caption: form.caption.value.trim() || undefined })
+    if (!body.content) throw new Error(st.type === 'text' ? 'Escreva o texto do status' : 'Informe o link do arquivo')
+    $('#st-result').innerHTML = '<p class="muted">Postando no ritmo humano…</p>'
+    try {
+      const r = await api(`/instances/${n}/status`, { method: 'POST', body })
+      $('#st-result').innerHTML = resultBox(true, `Status postado para ${fmtNum(r.recipients)} contatos${r.truncated ? ' (lista cortada no limite do servidor)' : ''}.`)
+      form.content.value = ''
+      preview()
+      loadHistory().catch(() => {})
+    } catch (err) {
+      $('#st-result').innerHTML = resultBox(false, err.message)
+    }
+  })
+}
+
 const TAB_RENDER = {
   dashboard: tabDashboard,
   comportamento: tabComportamento,
@@ -1342,6 +1535,7 @@ const TAB_RENDER = {
   chatwoot: tabChatwoot,
   chat: tabChat,
   grupos: tabGroups,
+  status: tabStatus,
   ...Object.fromEntries(['typebot', 'openai', 'dify', 'flowise', 'n8n', 'evolutionBot'].map(t => [t, (i, p) => tabBots(t, i, p)]))
 }
 
@@ -1360,13 +1554,15 @@ function renderGuide() {
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['As abas de uma instância', `<table>
         <tr><td><b>Dashboard</b></td><td>Status, QR code, número, contadores, token da instância e teste de envio.</td></tr>
-        <tr><td><b>Comportamento</b></td><td>Rejeitar ligações, ignorar grupos, sempre online, marcar como lida, ver status, histórico completo.</td></tr>
+        <tr><td><b>Comportamento</b></td><td>Rejeitar ligações, ignorar grupos, sempre online, marcar como lida, ver e postar status, histórico completo e o <b>ritmo humano</b> (rápido, natural ou calmo, ou cada tempo à mão).</td></tr>
         <tr><td><b>Proxy</b></td><td>Sair por outro IP (HTTP ou SOCKS), com botão de teste.</td></tr>
         <tr><td><b>Webhook</b></td><td>Avisa uma URL a cada evento. "Por eventos" separa uma URL por evento; "Base64" manda as mídias junto.</td></tr>
         <tr><td><b>WebSocket</b></td><td>Os mesmos eventos por uma conexão aberta em <code>/ws</code>.</td></tr>
         <tr><td><b>RabbitMQ</b></td><td>Os mesmos eventos numa fila (precisa de <code>RABBITMQ_URI</code> na stack).</td></tr>
         <tr><td><b>Integrações</b></td><td>Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP. Os bots usam o envio humano do Ballys.</td></tr>
         <tr><td><b>Chat</b></td><td>As conversas salvas, para ler e responder pelo painel.</td></tr>
+        <tr><td><b>Status</b></td><td>Posta status (stories): texto com fundo colorido, foto, vídeo ou áudio, com prévia de como fica no celular. Liga em Comportamento › Postar status.</td></tr>
+        <tr><td><b>Grupos</b></td><td>Todos os grupos com o ID para copiar e a chave Acompanhar.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
       <ul>
@@ -1419,8 +1615,8 @@ function renderGuide() {
       <p class="hint">Abre em tela cheia, como um aplicativo. A chave fica salva só no aparelho.</p>`]
   ]
   $('#view').innerHTML = `<section class="view">
-    <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pela Bia.</p></div></div>
-    <div class="guide">${biaBox('oi', 'Oi! Eu sou a <b>Bia</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos; o resto você consulta quando precisar.')}
+    <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pelo Momo.</p></div></div>
+    <div class="guide">${momoBox('oi', 'Oi! Eu sou o <b>Momo</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos; o resto você consulta quando precisar.')}
     ${sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')}</div></section>`
 }
 
@@ -1462,8 +1658,8 @@ function renderSettings() {
         <label class="swatch" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer" title="Outra cor"><input type="color" id="accent-custom" value="${esc(prefs.accent)}" style="opacity:0;width:0;height:0;padding:0;border:0"></label></div></div>
     <div class="set"><div class="set-head"><b>Densidade</b>${seg('density', [['comfortable', 'Confortável'], ['compact', 'Compacta']])}</div>
       ${hint('Compacta cabe mais coisa na tela.')}</div>
-    <div class="set"><div class="set-head"><b>Mostrar a Bia e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
-      ${hint('Os avisos da Bia e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
+    <div class="set"><div class="set-head"><b>Mostrar o Momo e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
+      ${hint('Os avisos do Momo e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
       ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
     <div class="set"><label class="field"><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>

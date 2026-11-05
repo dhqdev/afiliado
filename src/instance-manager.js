@@ -16,11 +16,14 @@ import QRCode from 'qrcode'
 import { clearAuthState, usePostgresAuthState } from './auth-state.js'
 import { config } from './config.js'
 import { query } from './db.js'
-import { DailyCounter, RateLimiter, SerialQueue, rand, typingDuration } from './humanizer.js'
+import { DailyCounter, PACE_PRESETS, RateLimiter, SerialQueue, effectiveTiming, normalizeTiming, rand, readingDuration, typingDuration, typingPlan } from './humanizer.js'
 import { baileysLogger, logger } from './logger.js'
 import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, toJid, toPlain } from './utils.js'
 import { emitEvent, normalizeEvents } from './events.js'
 import { proxyAgent } from './proxy.js'
+import { mediaSource } from './messages.js'
+
+export const STATUS_TYPES = ['text', 'image', 'video', 'audio']
 
 /** Configurações de comportamento de cada conexão (aba Configurações do painel, igual à Evolution). */
 export const defaultSettings = () => ({
@@ -30,16 +33,24 @@ export const defaultSettings = () => ({
   alwaysOnline: false,
   readMessages: config.humanize.autoRead,
   readStatus: false,
-  syncFullHistory: config.syncFullHistory
+  syncFullHistory: config.syncFullHistory,
+  // postar status (stories): desligado por padrão; cada instância liga se quiser
+  statusEnabled: false,
+  // ritmo humano: rapido | natural | calmo, mais ajustes finos em "timing"
+  pace: 'natural',
+  timing: {}
 })
 
 const SETTINGS_KEYS = Object.keys(defaultSettings())
 
 export function normalizeSettings(input = {}, base = defaultSettings()) {
-  const out = { ...base }
+  const out = { ...defaultSettings(), ...base }
   for (const k of SETTINGS_KEYS) {
     if (input[k] === undefined) continue
-    out[k] = k === 'msgCall' ? String(input[k] || '').slice(0, 1000) : !!input[k]
+    if (k === 'msgCall') out[k] = String(input[k] || '').slice(0, 1000)
+    else if (k === 'pace') out[k] = PACE_PRESETS[input[k]] ? input[k] : 'natural'
+    else if (k === 'timing') out[k] = normalizeTiming(input[k])
+    else out[k] = !!input[k]
   }
   return out
 }
@@ -127,6 +138,10 @@ export class Instance {
     this.knownChats = new Set()
     // chaves das mensagens recebidas ainda não lidas, por conversa (para marcar como lidas ao responder)
     this.unread = new Map()
+    // letras recebidas e ainda não "lidas" por conversa (tempo de leitura antes de responder)
+    this.unreadChars = new Map()
+    // última resposta por conversa: em sequência, a pessoa já está com a conversa aberta
+    this.lastSentAt = new Map()
     this.subscribed = new Set()
     this.offlineTimer = null
     this.online = false
@@ -164,6 +179,11 @@ export class Instance {
 
   toJSON() {
     return this.view()
+  }
+
+  /** Tempos do comportamento humano desta conexão (ambiente + ritmo + ajustes da aba Comportamento). */
+  get timing() {
+    return effectiveTiming(config.humanize, this.settings)
   }
 
   emit(key, data) {
@@ -384,7 +404,11 @@ export class Instance {
       if (!msg.message || !msg.key?.remoteJid) continue
       const jid = msg.key.remoteJid
       if (jid === 'status@broadcast') {
-        if (type === 'notify' && this.settings.readStatus && !msg.key.fromMe) this.sock?.readMessages([msg.key]).catch(() => {})
+        // ver o status depois de um tempo, como quem passa pelos stories mais tarde (nunca na hora)
+        if (type === 'notify' && this.settings.readStatus && !msg.key.fromMe) {
+          const sock = this.sock
+          setTimeout(() => this.sock === sock && sock?.readMessages([msg.key]).catch(() => {}), rand(4000, 45000))
+        }
         continue
       }
       if (config.storeMessages) await this.storeMessage(msg)
@@ -604,7 +628,10 @@ export class Instance {
     // o WhatsApp Web marca como lido em lote; guardar só as últimas basta
     this.unread.set(jid, list.slice(-50))
     if (alt) this.unread.set(alt, this.unread.get(jid))
-    const h = config.humanize
+    const chars = Math.min(2000, (this.unreadChars.get(jid) || 0) + (messageText(msg)?.length || 20))
+    this.unreadChars.set(jid, chars)
+    if (alt) this.unreadChars.set(alt, chars)
+    const h = this.timing
     if (this.settings.readMessages) {
       setTimeout(() => this.markChatRead(jid).catch(() => {}), rand(h.autoReadMinMs, h.autoReadMaxMs))
     }
@@ -615,7 +642,11 @@ export class Instance {
     const keys = this.unread.get(jid)
     if (!keys?.length || !this.sock) return 0
     await this.sock.readMessages(keys)
-    for (const [chat, list] of this.unread) if (list === keys) this.unread.delete(chat)
+    for (const [chat, list] of this.unread) {
+      if (list !== keys) continue
+      this.unread.delete(chat)
+      this.unreadChars.delete(chat)
+    }
     return keys.length
   }
 
@@ -631,7 +662,7 @@ export class Instance {
   scheduleOffline(sock) {
     clearTimeout(this.offlineTimer)
     if (this.settings.alwaysOnline) return
-    const ms = config.humanize.offlineAfterMs
+    const ms = this.timing.offlineAfterMs
     this.offlineTimer = setTimeout(() => {
       if (this.sock !== sock || !this.online) return
       this.online = false
@@ -758,7 +789,7 @@ export class Instance {
         const self = this.selfIn(meta, sock)
         if (meta.announce && self && !self.admin) throw httpError(403, `só admins podem mandar mensagem no grupo "${meta.subject}"`)
       }
-      const h = config.humanize
+      const h = this.timing
       const humanize = opts.presence ?? h.enabled
       if (humanize) {
         try {
@@ -767,8 +798,15 @@ export class Instance {
             this.subscribed.add(jid)
           }
           await this.goOnline(sock)
-          await sleep(rand(h.reactionMinMs, h.reactionMaxMs) + (Number(opts.delayMs) || 0))
-          if (h.readBeforeReply) await this.markChatRead(jid)
+          // mensagens em sequência (ex.: resposta em vários parágrafos): a conversa já está aberta
+          const followUp = Date.now() - (this.lastSentAt.get(jid) || 0) < 25_000
+          const reaction = followUp ? rand(300, 1100) : rand(h.reactionMinMs, h.reactionMaxMs)
+          await sleep(reaction + (Number(opts.delayMs) || 0))
+          if (h.readBeforeReply) {
+            // "lê" o que chegou (mensagem longa demora mais), marca como lida e só então digita
+            const reading = readingDuration(this.unreadChars.get(jid), h.readingCharsPerSec)
+            if (await this.markChatRead(jid)) await sleep(reading)
+          }
           await this.simulateTyping(sock, jid, content, opts)
         } catch (err) {
           // presença é enfeite: se falhar, a mensagem ainda sai
@@ -784,6 +822,8 @@ export class Instance {
       if (sent) this.messageEventData(sent, 'send').then(d => this.emit('SEND_MESSAGE', d)).catch(() => {})
       if (cold) this.newContacts.add()
       this.knownChats.add(jid)
+      this.lastSentAt.set(jid, Date.now())
+      if (this.lastSentAt.size > 2000) this.lastSentAt.delete(this.lastSentAt.keys().next().value)
       if (humanize) this.scheduleOffline(sock)
       return sent
     })
@@ -794,8 +834,63 @@ export class Instance {
     if (this.sentIds.size > 1000) this.sentIds.delete(this.sentIds.values().next().value)
   }
 
+/**
+   * Posta um status (story). Igual ao sendStatus da Evolution: texto com cor de fundo e fonte,
+   * imagem, vídeo ou áudio, para todos os contatos ou uma lista. Passa pela mesma fila e ritmo dos envios.
+   */
+  async sendStatus({ type = 'text', content, caption, backgroundColor, font, allContacts, statusJidList } = {}) {
+    if (!this.settings.statusEnabled) {
+      throw httpError(403, 'postar status está desligado nesta instância: ligue em Configurações › Comportamento › Postar status')
+    }
+    const sock = this.requireOpen()
+    if (!STATUS_TYPES.includes(type)) throw httpError(400, `type deve ser ${STATUS_TYPES.join(', ')}`)
+    if (!content) throw httpError(400, type === 'text' ? 'informe o texto em "content"' : 'informe a mídia (URL ou base64) em "content"')
+    const jids = new Set((Array.isArray(statusJidList) ? statusJidList : []).map(toJid).filter(j => j.endsWith('@s.whatsapp.net')))
+    if (allContacts) {
+      const { rows } = await query("SELECT jid FROM contacts WHERE instance_name = $1 AND jid LIKE '%@s.whatsapp.net'", [this.name])
+      for (const r of rows) jids.add(r.jid)
+      for (const j of this.knownChats) if (j.endsWith('@s.whatsapp.net')) jids.add(j)
+    }
+    const self = sock.user?.id ? jidNormalizedUser(sock.user.id) : null
+    if (self) jids.delete(self)
+    if (!jids.size) throw httpError(400, 'ninguém para ver o status: use allContacts: true ou informe statusJidList')
+    const list = [...jids].slice(0, config.rateLimit.statusMaxRecipients || undefined)
+    // o próprio número entra na lista para o status aparecer também no celular
+    if (self) list.push(self)
+
+    let message
+    if (type === 'text') message = { text: String(content) }
+    else if (type === 'audio') message = { audio: mediaSource(content), ptt: true, mimetype: 'audio/ogg; codecs=opus' }
+    else message = { [type]: mediaSource(content), ...(caption ? { caption: String(caption) } : {}) }
+    const color = /^#[0-9a-f]{6}$/i.test(backgroundColor || '') ? backgroundColor : '#128c7e'
+
+    return this.sendQueue.run(async () => {
+      await this.limiter.acquire()
+      const live = this.requireOpen()
+      if (this.timing.enabled) {
+        await this.goOnline(live).catch(() => {})
+        // escolher a foto ou escrever o status leva alguns segundos
+        await sleep(type === 'text' ? typingDuration(String(content), this.timing) : rand(2000, 5000))
+      }
+      const sent = await live.sendMessage('status@broadcast', message, {
+        backgroundColor: color,
+        font: Number.isInteger(Number(font)) ? Number(font) : 0,
+        statusJidList: list,
+        broadcast: true
+      })
+      await query(
+        `INSERT INTO status_posts (instance_name, message_id, type, text, media_url, background_color, recipients)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [this.name, sent?.key?.id || null, type, type === 'text' ? String(content) : caption || null,
+          type !== 'text' && /^https?:/i.test(String(content)) ? String(content) : null, type === 'text' ? color : null, list.length - (self ? 1 : 0)]
+      ).catch(err => logger.warn({ err: err.message }, 'falha ao registrar status postado'))
+      if (this.timing.enabled) this.scheduleOffline(live)
+      return { key: sent?.key, recipients: list.length - (self ? 1 : 0), truncated: jids.size > list.length - (self ? 1 : 0) }
+    })
+  }
+
   async simulateTyping(sock, jid, content, opts) {
-    const h = config.humanize
+    const h = this.timing
     let state = 'composing'
     let ms
     if (content.audio && content.ptt) {
@@ -808,11 +903,14 @@ export class Instance {
     }
     if (opts.typingMs !== undefined) ms = Number(opts.typingMs) || 0
     if (ms <= 0) return
-    // o "digitando..." some sozinho depois de uns segundos no aparelho do outro lado; renova a cada 10s
-    const end = Date.now() + Math.min(ms, 60_000)
-    while (Date.now() < end) {
-      await sock.sendPresenceUpdate(state, jid)
-      await sleep(Math.min(10_000, end - Date.now()))
+    // texto longo: digita, para um pouco (pensando) e continua
+    for (const step of typingPlan(Math.min(ms, 60_000), { pauses: h.typingPauses && opts.typingMs === undefined, state })) {
+      // o "digitando..." some sozinho depois de uns segundos no aparelho do outro lado; renova a cada 10s
+      const end = Date.now() + step.ms
+      do {
+        await sock.sendPresenceUpdate(step.state, jid)
+        await sleep(Math.min(10_000, Math.max(0, end - Date.now())))
+      } while (Date.now() < end)
     }
     await sock.sendPresenceUpdate('paused', jid)
   }
