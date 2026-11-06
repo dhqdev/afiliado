@@ -385,7 +385,8 @@ function offerRow(o) {
   const text = cleanText(o)
   const posted = o.enviadaEm ? `postada ${clock(o.enviadaEm)}${o.instanciaEnvio ? ` · ${esc(o.instanciaEnvio)}` : ''}` : ''
   const side = posted || (o.erro && o.status.startsWith('erro') ? esc(o.erro).slice(0, 60) : '')
-  return `<button type="button" class="orow" data-id="${o.id}">
+  const del = o.status !== 'postando' ? `<button type="button" class="o-del" data-del="${o.id}" title="Excluir esta oferta" aria-label="Excluir">${icon('trash')}</button>` : ''
+  return `<div class="orow" role="button" tabindex="0" data-id="${o.id}">
     <span class="thumb s-${(STORES[o.loja] || [])[1] || ''}">${aficon('tag')}${thumb}</span>
     <span class="o-main"><span class="offer-text">${esc(text || 'Sem legenda')}</span>
       <small class="o-sub">${storeBadge(o.loja)}${o.origem === 'busca' ? '<span>busca própria</span>' : o.grupoOrigemNome ? `<span>de ${esc(o.grupoOrigemNome)}</span>` : ''}<span>${esc(relTime(o.criadaEm))}</span></small></span>
@@ -393,11 +394,28 @@ function offerRow(o) {
     <span class="o-col o-src"><b>${esc(o.origem === 'busca' ? 'Busca própria' : o.grupoOrigemNome || o.grupoOrigem || '–')}</b><small>${o.instanciaOrigem ? `lida por ${esc(o.instanciaOrigem)}` : ''}</small></span>
     <span class="o-col o-time"><b>${clock(o.criadaEm)}</b><small>${shortDay(o.criadaEm)}</small></span>
     <span class="o-col o-st">${offerBadge(o.status)}${side ? `<small>${side}</small>` : ''}</span>
-  </button>`
+    <span class="o-act">${del}</span>
+  </div>`
 }
-const offerHead = `<div class="orow o-head" aria-hidden="true"><span></span><span>Oferta</span><span class="o-col o-store">Loja</span><span class="o-col o-src">Origem</span><span class="o-col o-time">Capturada</span><span class="o-col o-st">Status</span></div>`
+const offerHead = `<div class="orow o-head" aria-hidden="true"><span></span><span>Oferta</span><span class="o-col o-store">Loja</span><span class="o-col o-src">Origem</span><span class="o-col o-time">Capturada</span><span class="o-col o-st">Status</span><span class="o-act"></span></div>`
 
 async function onOfferClick(e) {
+  const del = e.target.closest('[data-del]')
+  if (del) {
+    e.stopPropagation()
+    if (!confirm('Excluir esta oferta de vez? Ela some da fila e da lista.')) return
+    del.disabled = true
+    try {
+      await api(`/afiliados/ofertas/${del.dataset.del}`, { method: 'DELETE' })
+      del.closest('.orow')?.remove()
+      toast('Oferta excluída')
+      if (route.view === 'offers') paintOfferKpis()
+    } catch (err) {
+      toast(err.message)
+      del.disabled = false
+    }
+    return
+  }
   const b = e.target.closest('[data-id]')
   if (!b) return
   try {
@@ -434,12 +452,13 @@ function openOffer(o) {
   const link = (label, url) => (url ? `<div class="kv"><small>${label}</small><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a></div>` : '')
   openModal(`Oferta #${o.id}`, `
     <div class="offer-detail">
-      <div class="offer-meta">${storeBadge(o.loja)}${offerBadge(o.status)}<span class="muted">${new Date(o.criadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
-      <div class="wa"><div class="bubble">
+      <div class="od-msg"><div class="wa"><div class="bubble">
         <div class="bubble-img" id="of-img">${o.imagemUrl ? `<img src="${esc(o.imagemUrl)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
         <p>${waFormat(o.legenda || '')}</p>
         <small>${o.enviadaEm ? clock(o.enviadaEm) : ''}</small>
-      </div></div>
+      </div></div></div>
+      <div class="od-info">
+      <div class="offer-meta">${storeBadge(o.loja)}${offerBadge(o.status)}${o.proxima ? '<span class="badge b-ok">Próxima da fila</span>' : ''}<span class="muted">${new Date(o.criadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
       ${o.erro ? `<div class="warn-box">${icon('alert')}<span>${esc(o.erro)}</span></div>` : ''}
       <div class="kvs">
         ${link('Seu link', o.linkAfiliado)}
@@ -462,7 +481,9 @@ function openOffer(o) {
         ${o.status === 'enviada' && (o.imagemMensagemId || o.imagemUrl || o.linkAfiliado) ? `<button class="ghost small" data-act="status">${aficon('story')}Postar no status</button>` : ''}
         ${canPost ? `<button class="small" data-act="postar">${icon('send')}Postar agora</button>` : ''}
       </div>
+      </div>
     </div>`)
+  $('#modal').classList.add('wide')
   mediaBlobUrl(o).then(url => {
     if (url && $('#of-img')) $('#of-img').innerHTML = `<img src="${url}" alt="">`
   })
@@ -545,6 +566,9 @@ async function renderOffers() {
   })
   $('#of-list').addEventListener('click', e => (st.status === 'pronta' ? onQueueClick(e) : onOfferClick(e)))
   $('#of-list').addEventListener('change', onQueueChange)
+  $('#of-list').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches('.orow[data-id]')) onOfferClick(e)
+  })
   $('#of-more').addEventListener('click', () => loadOffers(false))
   paintOfferKpis()
   await loadOffers(true)

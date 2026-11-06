@@ -754,6 +754,7 @@ async function deleteInstance(name) {
 
 function openModal(title, html, onClose) {
   clearInterval(modalTimer)
+  $('#modal').classList.remove('wide')
   $('#modal-title').textContent = title
   $('#modal-body').innerHTML = html
   const dlg = $('#modal')
