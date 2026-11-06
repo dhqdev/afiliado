@@ -160,3 +160,25 @@ test('status: desligado, horário, limite e espaçamento ao longo do dia', () =>
   assert.ok(espera >= 65 && espera <= 121, `espera ${espera}`)
   assert.equal(decideStatus({ agora: ultimoMs + 122 * 60_000, cfg, estado: { feitosHoje: 3, ultimoMs }, tz: TZ }).postar, true)
 })
+
+test('captura: mensagem que o próprio número manda pelo celular num grupo acompanhado entra no fluxo', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const recebidas = []
+  const auto = { name: 'tekvo', engine: 'interno', cfg: { ativo: true, grupoDestino: 'destino@g.us' } }
+  const fake = {
+    config: { ativo: true },
+    automations: () => [auto],
+    fedBy: () => [auto],
+    count: () => {},
+    engine: { onMessage: (a, msg) => recebidas.push(msg) }
+  }
+  const inst = { name: 'tekvo', watchedGroups: new Map([['teste@g.us', 'Test grupo']]) }
+  const base = { isGroup: true, watched: true, text: 'Camiseta https://meli.la/2yJwzwp', id: 'X1' }
+  Afiliados.prototype.maybeCapture.call(fake, inst, { ...base, chat: 'teste@g.us', fromMe: true })
+  assert.equal(recebidas.length, 1)
+  assert.equal(recebidas[0].grupoNome, 'Test grupo')
+  // o grupo de destino nunca é capturado, nem o que chega de grupo não acompanhado
+  Afiliados.prototype.maybeCapture.call(fake, inst, { ...base, chat: 'destino@g.us', fromMe: true })
+  Afiliados.prototype.maybeCapture.call(fake, inst, { ...base, chat: 'teste@g.us', watched: false })
+  assert.equal(recebidas.length, 1)
+})

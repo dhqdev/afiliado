@@ -1417,7 +1417,7 @@ function botForm(inst, pane, type, bot, creds) {
 async function tabGroups(inst, pane) {
   const name = inst.name
   pane.innerHTML = `
-    ${paneHead('Grupos', 'Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles vai para o n8n e entra na fila. Salva na hora. Toque no ID para copiar.',
+    ${paneHead('Grupos', 'Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.',
       '<button type="button" class="ghost small" id="gr-refresh">Atualizar lista</button>')}
     <div class="card">
       ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o n8n.', inst.onlyWatchedGroups)}

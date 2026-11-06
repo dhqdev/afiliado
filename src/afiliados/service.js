@@ -547,9 +547,13 @@ export class Afiliados {
     await query(`INSERT INTO group_events (instance_name, group_jid, participant, action) VALUES ${values.join(', ')}`, params)
   }
 
-  /** Mensagem de grupo acompanhado: vai para o fluxo de cada número que esse grupo alimenta (painel ou n8n). */
+  /**
+   * Mensagem de grupo acompanhado: vai para o fluxo de cada número que esse grupo alimenta (painel ou n8n).
+   * Vale também o que o próprio número manda pelo celular (encaminhar uma oferta para testar); o que o painel
+   * posta nunca chega aqui (sai como SEND_MESSAGE) e o grupo de destino é sempre ignorado.
+   */
   maybeCapture(inst, data) {
-    if (!this.config.ativo || data.fromMe || !data.isGroup || !data.watched) return
+    if (!this.config.ativo || !data.isGroup || !data.watched) return
     // grupo de destino de qualquer número nunca é capturado (pegaria de volta o que foi postado)
     if (this.automations().some(a => a.cfg.grupoDestino === data.chat)) return
     const autos = this.fedBy(inst.name).filter(a => a.cfg.ativo)
