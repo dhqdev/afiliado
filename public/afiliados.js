@@ -36,9 +36,9 @@ const RITMO_TXT = {
   normal: ['Normal', 'Até 60 posts por dia, 13 a 27 min (6 a 11 nos picos). Para números aquecidos, depois de 1 a 2 semanas sem aviso.'],
   personalizado: ['Personalizado', 'Você define o teto do dia e os intervalos.']
 }
-const afState = { dias: 7, data: null, loadedAt: 0, cfg: null, sync: null, offers: { status: '', loja: '', q: '', list: [], end: false } }
+const afState = { dias: 7, data: null, loadedAt: 0, cfg: null, retencaoDias: null, offers: { status: '', loja: '', q: '', list: [], end: false } }
 // as ofertas ficam 7 dias no banco (AFILIADOS_RETENTION_DAYS); o Início mostra hoje ou a semana
-const retencao = () => afState.sync?.retencaoDias || 7
+const retencao = () => afState.retencaoDias || 7
 
 const aficon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${AF_ICONS[name]}"/></svg>`
 const offerBadge = s => {
@@ -165,13 +165,13 @@ async function renderOverview() {
 }
 
 async function loadOverview() {
-  const [data, ultimas, sync] = await Promise.all([
+  const [data, ultimas, info] = await Promise.all([
     api(`/afiliados/visao?dias=${afState.dias}${numQs()}`),
     api(`/afiliados/ofertas?limit=14${numQs()}`),
-    isAdmin() ? api('/afiliados/sync').catch(() => null) : null
+    afState.retencaoDias ? null : api('/afiliados/info').catch(() => null)
   ])
   afState.data = data
-  afState.sync = sync
+  if (info?.retencaoDias) afState.retencaoDias = info.retencaoDias
   afState.loadedAt = Date.now()
   paintOverview(data, ultimas)
 }
@@ -249,7 +249,6 @@ function paintOverview(d, ultimas) {
       </div>
       <div class="ov-side">
         ${healthCard(d.saude)}
-        ${afState.sync?.usado ? n8nCard(afState.sync) : ''}
         <div id="upd-slot"></div>
         ${groupCard(d.grupo)}
       </div>
@@ -290,18 +289,6 @@ function activityFeed(list) {
       <time class="muted">${clock(e.at)}</time></button>`).join('')
 }
 
-/** Cartão do n8n no Início: se o fluxo está conversando com o painel. */
-function n8nCard(s) {
-  if (!s) return ''
-  return `<a class="card link-card-big" href="#/automacao/n8n">
-    <div class="card-head"><div class="card-title">${icon('flow')}<b>n8n</b></div>${syncChip(s).replace(/^<a /, '<span ').replace(/<\/a>$/, '</span>').replace(/ href="[^"]*"/, '')}</div>
-    <div class="mini-kv"><span>Última captura</span><b>${s.captura ? relTime(s.captura) : '–'}</b></div>
-    <div class="mini-kv"><span>Última oferta convertida</span><b>${s.oferta ? relTime(s.oferta) : '–'}</b></div>
-    <div class="mini-kv"><span>Leu a configuração</span><b>${s.configuracao ? relTime(s.configuracao) : '–'}</b></div>
-    ${s.capturaErro ? `<p class="warn-box">${icon('alert')}${esc(s.capturaErro)}</p>` : ''}
-  </a>`
-}
-
 /** Para onde levar quem toca em "ajustar" num ponto da Saúde (chave:número leva já com o número escolhido). */
 function healthLink(chave) {
   const [k, num] = String(chave).split(':')
@@ -312,7 +299,6 @@ function healthLink(chave) {
     'cookie-amazon': '#/automacao/contas',
     shopee: '#/automacao/contas',
     tags: '#/automacao/contas',
-    n8n: '#/automacao/n8n',
     leitores: '#/automacao/grupos',
     fluxo: '#/fluxo',
     status: '#/automacao/status'
@@ -636,8 +622,7 @@ const AUTO_SECTIONS = [
     items: [
       ['contas', 'Contas de afiliado', 'tag', 'Shopee, Amazon e Mercado Livre'],
       ['ia', 'Textos por IA', 'spark', 'Chave do OpenRouter para escrever as legendas'],
-      ['geral', 'Captura e alertas', 'alert', 'Ligar a captura e o número de alerta'],
-      ['n8n', 'Fluxo do n8n', 'flow', 'Para os números que rodam pelo n8n']
+      ['geral', 'Captura e alertas', 'alert', 'Ligar a captura e o número de alerta']
     ]
   },
   {
@@ -648,12 +633,11 @@ const AUTO_SECTIONS = [
     ]
   }
 ]
-// cliente do white label: sem n8n, webhook e WebSocket (são da plataforma)
-const SO_DONO = ['n8n', 'webhook', 'websocket']
+// cliente do white label: sem webhook e WebSocket (são da plataforma)
+const SO_DONO = ['webhook', 'websocket']
 const autoSections = () => (isAdmin() ? AUTO_SECTIONS : AUTO_SECTIONS.map(g => ({ ...g, items: g.items.filter(i => !SO_DONO.includes(i[0])) })).filter(g => g.items.length))
 const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
 const SAVED_MSG = 'Salvo'
-const FLOW_JSON = 'https://github.com/dhqdev/afiliado/blob/main/integrations/n8n/afiliado-em-uso.json'
 
 async function renderAutomation(prev) {
   await refreshInstances()
@@ -665,34 +649,16 @@ async function renderAutomation(prev) {
     view: 'automation',
     title: 'Automação',
     desc: 'Tudo do número escolhido no topo: cada número posta no grupo dele, no ritmo dele. Salva sozinho.',
-    extra: '<span id="sync-chip"></span>',
     base: '#/automacao',
     sections: autoSections(),
     sec: route.sec,
     prev
   })
-  paintSyncChip()
   if (!ws) return
   if (ws.key === 'fluxo') return location.replace('#/fluxo')
   if (NUMBER_SECS.includes(ws.key) && !inst) return noNumber(ws.pane)
   if (!isAdmin() && SO_DONO.includes(ws.key)) return location.replace('#/automacao/envio')
   await (AUTO_RENDER[ws.key] || AUTO_RENDER.envio)(inst, ws.pane, cfg)
-}
-
-const syncChip = s => (s.ligado
-  ? `<a class="sync-chip ok" href="#/automacao/n8n" title="O fluxo do n8n está chamando o painel"><i></i>n8n sincronizado · ${relTime(s.sonda)}</a>`
-  : `<a class="sync-chip bad" href="#/automacao/n8n" title="O fluxo do n8n não chamou o painel nos últimos 5 minutos"><i></i>${s.sonda ? `n8n parado desde ${relTime(s.sonda)}` : 'n8n ainda não chamou o painel'}</a>`)
-
-async function paintSyncChip() {
-  if (!isAdmin()) return
-  try {
-    afState.sync = await api('/afiliados/sync')
-  } catch {
-    return
-  }
-  const el = $('#sync-chip')
-  // só faz sentido mostrar a sincronia quando algum número roda pelo n8n
-  if (el) el.innerHTML = afState.sync.usado ? syncChip(afState.sync) : ''
 }
 
 /** Valores dos campos que mudaram (caixas com o mesmo nome viram lista). */
@@ -710,7 +676,7 @@ function formValues(form, names) {
   return body
 }
 
-/** Salva o que vale para todos os números (contas, alertas, n8n). */
+/** Salva o que vale para todos os números (contas, alertas, IA). */
 async function saveCfg(form, names, extra = {}) {
   const body = { ...formValues(form, names), ...extra }
   if ('shopeeAppSecret' in body && !body.shopeeAppSecret) delete body.shopeeAppSecret
@@ -774,11 +740,8 @@ function secEnvio(inst, pane) {
             ${hint('Dá para usar outro número só como leitor (ele lê os grupos e este posta), o que protege o número que posta.')}</div>
         </div>
         <div class="card" ${isAdmin() ? '' : 'hidden'}>
-          <div class="card-title">${icon('nodes')}<b>Quem roda</b></div>
-          <div class="pace-pick" id="au-motor">
-            <label class="pace ${a.motor === 'interno' ? 'on' : ''}"><input type="radio" name="_motor" value="interno" ${a.motor === 'interno' ? 'checked' : ''}><b>Este painel</b><small>O fluxo do painel troca os links e posta. Sem n8n.</small></label>
-            <label class="pace ${a.motor === 'n8n' ? 'on' : ''}"><input type="radio" name="_motor" value="n8n" ${a.motor === 'n8n' ? 'checked' : ''}><b>n8n</b><small>Como era antes: o fluxo do n8n converte e chama o painel.</small></label>
-          </div>
+          <div class="card-title">${icon('nodes')}<b>Fluxo</b></div>
+          <p class="muted">O fluxo deste número roda aqui no painel: troca os links pelos seus e posta no ritmo escolhido.</p>
           <a class="small-link" href="#/fluxo">${icon('nodes')}Abrir o fluxo deste número ${icon('chevron')}</a>
         </div>
       </div>
@@ -793,7 +756,7 @@ function secEnvio(inst, pane) {
         return
       }
       if (on) {
-        await saveAuto(inst.name, { motor: 'interno' })
+        await saveAuto(inst.name, {})
         fillGroups($('#au-group'), inst.name, '')
       } else {
         await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'DELETE' })
@@ -803,12 +766,7 @@ function secEnvio(inst, pane) {
       $('#au-posta').hidden = !on
       return
     }
-    if (names.includes('_motor')) {
-      const motor = form._motor.value
-      $$('#au-motor .pace').forEach(p => p.classList.toggle('on', p.querySelector('input').checked))
-      await saveAuto(inst.name, { motor })
-    }
-    const body = formValues(form, names.filter(n => n !== '_motor'))
+    const body = formValues(form, names)
     if (Object.keys(body).length) await saveAuto(inst.name, { config: body })
   }, SAVED_MSG)
 }
@@ -930,7 +888,7 @@ function secContas(inst, pane, cfg) {
   const shpOk = cfg.shopeeAppId && cfg.shopeeAppSecretDefinido
   const amzOk = cfg.tagAmazon && ck.amazon.definido && !ck.amazon.vencido
   const mlOk = cfg.tagMercadoLivre && ck.mercadolivre.definido && !ck.mercadolivre.vencido
-  pane.innerHTML = `${paneHead('Contas de afiliado', 'O que cada loja precisa para o n8n trocar o link da oferta pelo seu.', saveBadge)}
+  pane.innerHTML = `${paneHead('Contas de afiliado', 'O que cada loja precisa para o painel trocar o link da oferta pelo seu.', saveBadge)}
     <form id="au-form" class="stack">
       <div class="card acct">
         <div class="card-head"><div class="card-title">${storeBadge('shopee')}</div>${ready(shpOk)}</div>
@@ -996,50 +954,6 @@ function openCookie(loja, done) {
     } catch (err) {
       $('#ck-result').innerHTML = `<div class="result bad">✕ ${esc(err.message)}</div>`
     }
-  })
-}
-
-/** As 4 conversas entre o painel e o n8n, com a última vez de cada uma. */
-function syncRows(s) {
-  const fresh = (iso, min) => iso && Date.now() - new Date(iso).getTime() < min * 60_000
-  const row = (ok, title, when, desc) => `<div class="h-row h-${ok === null ? 'info' : ok ? 'ok' : 'erro'}"><i></i><span><b>${title}</b><small>${when ? relTime(when) : 'ainda não aconteceu'} · ${desc}</small></span></div>`
-  return `<div class="health">
-    ${row(s.ligado, 'O n8n chamou o painel', s.sonda, 'a cada 2 min ele pergunta se é hora de postar')}
-    ${row(s.configuracao ? true : null, 'O n8n leu a configuração', s.configuracao, 'o que você salva aqui vale a partir da próxima leitura')}
-    ${row(s.captura ? !s.capturaErro : null, 'Captura enviada ao n8n', s.captura, s.capturaErro ? `falhou: ${esc(s.capturaErro)}` : 'cada link dos grupos acompanhados vai para o fluxo')}
-    ${row(s.oferta ? fresh(s.oferta, 24 * 60) : null, 'Oferta que voltou do n8n', s.oferta, 'o link convertido entra na fila de Ofertas')}
-  </div>`
-}
-
-// Fluxo do n8n: a sincronia, os endereços e o fluxo no GitHub
-async function secN8n(inst, pane, cfg) {
-  const info = await api('/afiliados/info')
-  afState.sync = info.n8n.sync
-  const pelo = autos.filter(a => a.motor === 'n8n').map(a => a.numero)
-  pane.innerHTML = `${paneHead('Fluxo do n8n', 'Para os números que rodam pelo n8n: o painel manda as capturas, o n8n converte os links e devolve as ofertas, e a cada 2 minutos pergunta se é hora de postar.', saveBadge)}
-    <p class="note">${pelo.length ? `Rodam pelo n8n hoje: <b>${pelo.map(esc).join(', ')}</b>. Os outros números usam o fluxo do próprio painel (em <a href="#/fluxo">Fluxo</a>).` : 'Nenhum número roda pelo n8n: todos usam o fluxo do próprio painel. Esta parte fica só como reserva.'}</p>
-    <div class="card">
-      <div class="card-head"><div class="card-title">${icon('flow')}<b>Sincronia</b></div>${syncChip(info.n8n.sync)}</div>
-      <div id="sync-rows">${syncRows(info.n8n.sync)}</div>
-      <div class="row-end"><button type="button" class="ghost small" id="sync-refresh">${icon('restart')}Conferir de novo</button></div>
-    </div>
-    <form class="card" id="au-form">
-      <div class="card-title">${icon('link')}<b>Endereços</b></div>
-      <div class="kvs">
-        <div class="kv"><small>Recebe as capturas</small><code>${esc(info.n8n.captura || 'não definido')}</code></div>
-        ${info.n8n.editor ? `<div class="kv"><small>Editor do n8n</small><a href="${esc(info.n8n.editor)}" target="_blank" rel="noopener">${esc(info.n8n.editor)} ${aficon('ext')}</a></div>` : ''}
-        <div class="kv"><small>O fluxo como está hoje</small><a href="${FLOW_JSON}" target="_blank" rel="noopener">afiliado-em-uso.json no GitHub ${aficon('ext')}</a></div>
-      </div>
-      <details class="adv"><summary><b>Usar outro n8n</b></summary>
-        <label class="field"><span>URL de captura</span><input name="n8nCapturaUrl" type="url" value="${esc(cfg.n8nCapturaUrl)}" placeholder="https://seu-n8n/webhook/afiliado-captura">${hint('Vazio = o endereço da stack (N8N_URL).')}</label>
-      </details>
-    </form>`
-  autoSave($('#au-form'), names => saveCfg($('#au-form'), names), SAVED_MSG)
-  $('#sync-refresh').addEventListener('click', async e => {
-    e.currentTarget.disabled = true
-    await paintSyncChip()
-    if ($('#sync-rows') && afState.sync) $('#sync-rows').innerHTML = syncRows(afState.sync)
-    e.currentTarget.disabled = false
   })
 }
 
@@ -1209,7 +1123,6 @@ const AUTO_RENDER = {
   comportamento: (inst, pane) => tabComportamento(inst, pane),
   ritmo: secRitmo,
   contas: secContas,
-  n8n: secN8n,
   webhook: (inst, pane) => tabEvents('webhook', inst, pane),
   websocket: (inst, pane) => tabEvents('websocket', inst, pane)
 }

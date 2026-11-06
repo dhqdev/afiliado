@@ -1,4 +1,4 @@
-// Troca os links das lojas pelos seus (Mercado Livre, Shopee e Amazon), do mesmo jeito que o fluxo do n8n fazia.
+// Troca os links das lojas pelos seus (Mercado Livre, Shopee e Amazon).
 // Os links vêm de mensagens de grupos de terceiros: tudo o que sai daqui passa por safeFetch (só http/https,
 // nada de endereço interno) e cookie de loja só vai para o domínio da própria loja.
 import { createHash } from 'node:crypto'

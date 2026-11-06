@@ -189,7 +189,7 @@ export function apiRouter(manager, clientes = null) {
 
   // --- chatbots ---
   r.get('/instances/:name/bots', async (req, res) => res.json(await listBots(load(req).name, req.query.type)))
-  // bots chamam endereços de fora (n8n, OpenAI): só o dono da plataforma configura
+  // bots chamam endereços de fora (OpenAI): só o dono da plataforma configura
   r.post('/instances/:name/bots', async (req, res) => {
     soDono(req)
     res.status(201).json(await saveBot(load(req).name, req.body || {}))
@@ -328,7 +328,7 @@ export function apiRouter(manager, clientes = null) {
   })
 
   // baixa a mídia de uma mensagem recebida/enviada (o webhook manda esse link em data.mediaUrl)
-  // padrão: o arquivo em si; ?format=base64 devolve JSON (útil para n8n e IA)
+  // padrão: o arquivo em si; ?format=base64 devolve JSON (útil para scripts e IA)
   r.get('/instances/:name/messages/:id/media', async (req, res) => {
     const media = await load(req).downloadMedia(req.params.id)
     if (req.query.format === 'base64') {

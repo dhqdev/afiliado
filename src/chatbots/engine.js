@@ -1,4 +1,4 @@
-// Motor dos chatbots (OpenAI e n8n, mesma lógica das integrações da Evolution):
+// Motor dos chatbots (OpenAI, mesma lógica das integrações da Evolution):
 // gatilho -> sessão por conversa -> espera o cliente terminar de digitar (debounce) -> pergunta ao bot
 // -> responde com o envio humano do Ballys (fila, ritmo, "digitando...").
 import { config } from '../config.js'
@@ -20,15 +20,6 @@ export const BOT_TYPES = {
       { key: 'maxTokens', label: 'Tamanho máximo da resposta (tokens)', type: 'number', placeholder: '500', help: 'Corta respostas longas demais. 0 = sem limite.' },
       { key: 'baseUrl', label: 'URL da API (opcional)', placeholder: 'https://api.openai.com/v1', help: 'Troque para usar uma API compatível (OpenRouter, Groq, Ollama...).' },
       { key: 'speechToText', label: 'Entender áudios', type: 'toggle', help: 'Transcreve áudios recebidos (Whisper) e responde como se fosse texto.' }
-    ]
-  },
-  n8n: {
-    label: 'n8n',
-    desc: 'Manda cada mensagem para um fluxo do n8n e responde com o que o fluxo devolver ({ "output": "..." }).',
-    fields: [
-      { key: 'webhookUrl', label: 'URL do webhook', placeholder: 'http://n8n-interno:5678/webhook/atendente', help: 'Nó Webhook (Respond: "When Last Node Finishes") ou Chat Trigger do fluxo.', required: true },
-      { key: 'basicAuthUser', label: 'Usuário (Basic Auth)', help: 'Opcional: se o webhook do n8n pede usuário e senha.' },
-      { key: 'basicAuthPass', label: 'Senha (Basic Auth)', type: 'secret' }
     ]
   }
 }

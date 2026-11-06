@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { confereCookie, lojaKey, validadeMercadoLivre } from '../src/afiliados/cookies.js'
 import { decide, decideStatus, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
@@ -105,7 +104,8 @@ test('config: corrige tipos, mantém o segredo em branco e mascara na saída', (
   const pub = publicConfig(mantido)
   assert.equal(pub.shopeeAppSecret, '')
   assert.equal(pub.shopeeAppSecretDefinido, true)
-  assert.throws(() => normalizeConfig({ n8nCapturaUrl: 'ftp://x' }), /http/)
+  // chave antiga do n8n que ainda esteja salva some da configuração
+  assert.equal('n8nCapturaUrl' in normalizeConfig({ n8nCapturaUrl: 'https://x' }), false)
   assert.equal(normalizeConfig({ ritmo: 'turbo' }).ritmo, CONFIG_DEFAULT.ritmo)
 })
 
@@ -120,25 +120,7 @@ test('oferta: aceita os nomes antigos do fluxo e recusa status inválido', () =>
   assert.throws(() => offerInput({ chaveDedupe: 'x' }), /loja/)
 })
 
-test('fluxo do n8n: sem segredos e com todas as ligações válidas', () => {
-  const raw = readFileSync(new URL('../integrations/n8n/afiliado.json', import.meta.url), 'utf8')
-  const wf = JSON.parse(raw)
-  assert.equal(wf.id, 'AfiliadoFluxo001')
-  const nomes = new Set(wf.nodes.map(n => n.name))
-  assert.equal(nomes.size, wf.nodes.length, 'nomes de nós repetidos')
-  for (const [de, saidas] of Object.entries(wf.connections)) {
-    assert.ok(nomes.has(de), `ligação sai de um nó que não existe: ${de}`)
-    for (const lista of Object.values(saidas)) for (const ramo of lista) for (const c of ramo || []) assert.ok(nomes.has(c.node), `ligação para nó inexistente: ${c.node}`)
-  }
-  // credenciais só pelas duas fixas que o n8n da stack cria
-  for (const n of wf.nodes) {
-    for (const cred of Object.values(n.credentials || {})) assert.ok(['AfiliadoApiKey01', 'AfiliadoWebhook1'].includes(cred.id), `${n.name} usa credencial desconhecida`)
-  }
-  // nada de chave, cookie ou token colado no fluxo
-  assert.doesNotMatch(raw, /nsa_rotok=|session-token=|"apikey"\s*:\s*"[^"{]/i)
-})
-
-test('oferta: erro do n8n vira só a mensagem', () => {
+test('oferta: erro com objeto inteiro vira só a mensagem', () => {
   const stack = JSON.stringify({ error: { message: 'getaddrinfo ENOTFOUND x', stack: 'Error: ...\n at ...' } })
   assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: stack }).error, 'getaddrinfo ENOTFOUND x')
   assert.equal(offerInput({ loja: 'ml', chaveDedupe: 'a', status: 'erro_afiliado', erro: { message: 'cookie vencido' } }).error, 'cookie vencido')

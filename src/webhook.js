@@ -4,7 +4,7 @@ import { logger } from './logger.js'
 import { sleep } from './utils.js'
 
 /**
- * Cabeçalhos de cada entrega. Com WEBHOOK_TOKEN, vão o token (conferência simples, ex.: Header Auth do n8n)
+ * Cabeçalhos de cada entrega. Com WEBHOOK_TOKEN, vão o token (conferência simples no seu sistema)
  * e a assinatura HMAC-SHA256 do corpo (prova que o corpo não foi alterado no caminho).
  * "extra" são os cabeçalhos que a conexão configurou no painel (ex.: Authorization do seu sistema).
  */

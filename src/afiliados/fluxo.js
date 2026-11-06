@@ -1,4 +1,4 @@
-// Fluxo próprio de cada número (o "n8n de dentro do painel"): nós ligados por setas, um gatilho começa,
+// Fluxo próprio de cada número (roda dentro do painel): nós ligados por setas, um gatilho começa,
 // cada nó faz uma coisa e passa a oferta adiante. O painel desenha e edita; aqui ficam o catálogo,
 // o fluxo pronto (preset), a validação e o motor que roda.
 import { logger } from '../logger.js'
@@ -172,7 +172,7 @@ export const NODE_TYPES = {
 
 export const saidasDe = type => NODE_TYPES[type]?.saidas || ['saída']
 
-/** Fluxo pronto: o mesmo caminho do n8n de hoje, em quatro trilhas. */
+/** Fluxo pronto: captura, links, fila e postagem, em quatro trilhas. */
 export function presetFlow() {
   const n = (id, type, x, y, params = {}) => ({ id, type, x, y, params })
   return {

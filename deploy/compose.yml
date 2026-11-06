@@ -1,7 +1,6 @@
 # Plataforma Afiliado completa para qualquer VPS com Docker (sem Swarm):
 #   ballys   -> painel + conexões WhatsApp + API           (https://DOMAIN)
-#   n8n      -> o fluxo AFILIADO já importado e publicado  (https://N8N_DOMAIN)
-#   postgres -> banco só desta stack (bancos "ballys" e "n8n")
+#   postgres -> banco só desta stack
 #
 # O jeito fácil é rodar ./install.sh, que gera o .env e escolhe os arquivos certos.
 # Na mão (na pasta deploy/, com o .env preenchido):
@@ -31,13 +30,6 @@ services:
       - POSTGRES_USER=afiliado
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
       - POSTGRES_DB=ballys
-      # cria o banco do n8n na primeira subida
-      - N8N_DATABASE=n8n
-      # para onde as mensagens dos grupos acompanhados vão (o n8n desta stack)
-      - N8N_WEBHOOK_URL=http://afiliado-n8n:5678/webhook
-      - N8N_PUBLIC_URL=https://${N8N_DOMAIN:?defina N8N_DOMAIN no .env}
-      # vai em x-webhook-token: o n8n só aceita mensagens que trazem este token
-      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN:?defina WEBHOOK_TOKEN no .env}
       - STORE_MESSAGES=true
       - MESSAGES_RETENTION_DAYS=${MESSAGES_RETENTION_DAYS:-30}
       - SYNC_FULL_HISTORY=true
@@ -85,48 +77,6 @@ services:
       - traefik.http.routers.afiliado.service=afiliado
       - traefik.http.services.afiliado.loadbalancer.server.port=3000
 
-  n8n:
-    image: ${IMAGE:-ghcr.io/dhqdev/afiliado}-n8n:${TAG:-latest}
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=afiliado-postgres
-      - DB_POSTGRESDB_PORT=5432
-      - DB_POSTGRESDB_DATABASE=n8n
-      - DB_POSTGRESDB_USER=afiliado
-      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
-      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?defina N8N_ENCRYPTION_KEY no .env}
-      - N8N_HOST=${N8N_DOMAIN}
-      - N8N_PROTOCOL=https
-      - N8N_PROXY_HOPS=1
-      - WEBHOOK_URL=https://${N8N_DOMAIN}/
-      - GENERIC_TIMEZONE=${TZ:-America/Sao_Paulo}
-      - TZ=${TZ:-America/Sao_Paulo}
-      - EXECUTIONS_DATA_PRUNE=true
-      - EXECUTIONS_DATA_MAX_AGE=168
-      # o fluxo fala com a plataforma por aqui, com estas chaves (o n8n cria as credenciais sozinho)
-      - BALLYS_URL=http://afiliado-ballys:3000
-      - API_KEY=${API_KEY}
-      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN}
-    volumes:
-      - n8n_data:/home/node/.n8n
-    depends_on:
-      ballys:
-        condition: service_healthy
-    networks:
-      internal:
-        aliases: [afiliado-n8n]
-      web:
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=${TRAEFIK_NETWORK:-afiliado-web}
-      - traefik.http.routers.afiliado-n8n.rule=Host(`${N8N_DOMAIN}`)
-      - traefik.http.routers.afiliado-n8n.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
-      - traefik.http.routers.afiliado-n8n.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
-      - traefik.http.routers.afiliado-n8n.service=afiliado-n8n
-      - traefik.http.services.afiliado-n8n.loadbalancer.server.port=5678
-
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -150,8 +100,6 @@ services:
 volumes:
   pgdata:
     name: afiliado_pgdata
-  n8n_data:
-    name: afiliado_n8n_data
 
 networks:
   internal:

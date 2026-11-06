@@ -1,8 +1,8 @@
-// Editor de fluxo de cada número: nós ligados por setas, no jeito do n8n, só que dentro do painel.
+// Editor de fluxo de cada número: nós ligados por setas, dentro do painel.
 // Arrastar move o nó; puxar a bolinha da direita liga num outro nó (ou solta no vazio para criar um);
 // tocar no nó abre a edição. Tudo salva sozinho. Usa os ajudantes do app.js e do afiliados.js.
 /* global $, $$, api, esc, icon, toast, openModal, enc, refreshInstances, currentNum, noNumber,
-   saveState, saveBadge, saveQueue, instances, bolinho, fillGroups, relTime, aficon, route, isAdmin */
+   saveState, saveBadge, saveQueue, instances, bolinho, fillGroups, relTime, route */
 /* exported renderFlow */
 
 const FX_W = 236
@@ -135,7 +135,7 @@ function paintFlowEmpty(inst, view) {
   $('#fx-create').addEventListener('click', async e => {
     e.currentTarget.disabled = true
     try {
-      await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'PUT', body: { motor: 'interno' } })
+      await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'PUT', body: {} })
       toast('Fluxo criado. Escolha o grupo de destino no nó "Postar no grupo".')
       renderFlow()
     } catch (err) {
@@ -146,30 +146,9 @@ function paintFlowEmpty(inst, view) {
 }
 
 function paintFlowActs() {
-  const motor = fx.auto.motor
   $('#fx-acts').innerHTML = `${saveBadge}
-    ${isAdmin() ? `<div class="seg fx-motor" id="fx-motor" title="Quem roda este fluxo">
-      <button type="button" data-motor="interno" class="${motor === 'interno' ? 'on' : ''}">Roda no painel</button>
-      <button type="button" data-motor="n8n" class="${motor === 'n8n' ? 'on' : ''}">Pelo n8n</button>
-    </div>` : ''}
     <button type="button" class="ghost" id="fx-runs">${fxIcon('list')}<span class="hide-sm">Execuções</span></button>
     <button type="button" id="fx-test">${fxIcon('play')}Testar</button>`
-  $('#fx-motor')?.addEventListener('click', async e => {
-    const b = e.target.closest('[data-motor]')
-    if (!b || b.dataset.motor === fx.auto.motor) return
-    const msg = b.dataset.motor === 'interno'
-      ? `A partir de agora o painel troca os links e posta pelo ${fx.name}, seguindo este fluxo. O n8n deixa de receber as capturas deste número. Continuar?`
-      : `O ${fx.name} volta a ser rodado pelo fluxo do n8n (captura, links e sonda de 2 em 2 min). Continuar?`
-    if (!confirm(msg)) return
-    try {
-      fx.auto = await api(`/afiliados/automacoes/${enc(fx.name)}`, { method: 'PUT', body: { motor: b.dataset.motor } })
-      toast(b.dataset.motor === 'interno' ? 'Pronto: este número roda pelo painel' : 'Pronto: este número roda pelo n8n')
-      paintFlowActs()
-      paintFlowBanner()
-    } catch (err) {
-      toast(err.message)
-    }
-  })
   $('#fx-test').addEventListener('click', openFlowTest)
   $('#fx-runs').addEventListener('click', openRuns)
 }
@@ -178,9 +157,7 @@ function paintFlowBanner() {
   const el = $('#fx-banner')
   if (!el) return
   const a = fx.auto
-  el.innerHTML = a.motor === 'n8n'
-    ? `<div class="fx-note">${aficon('pulse')}<span>Hoje este número roda <b>pelo n8n</b>: o fluxo abaixo mostra o mesmo caminho e já vale para grupo, ritmo e status. Quando quiser deixar o n8n, toque em <b>Roda no painel</b>.</span></div>`
-    : a.config.envioPausado ? `<div class="fx-note warn">${icon('pause')}<span>O envio deste número está <b>pausado</b>: a captura continua e nada é postado.</span></div>` : ''
+  el.innerHTML = a.config.envioPausado ? `<div class="fx-note warn">${icon('pause')}<span>O envio deste número está <b>pausado</b>: a captura continua e nada é postado.</span></div>` : ''
 }
 
 function paintFlowEditor() {
@@ -414,7 +391,7 @@ function bindCanvas() {
   c.addEventListener('wheel', e => {
     e.preventDefault()
     const r = c.getBoundingClientRect()
-    // como no n8n: rolar move a tela; Ctrl (ou pinça do trackpad) aproxima
+    // rolar move a tela; Ctrl (ou pinça do trackpad) aproxima
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY / 300), e.clientX - r.left, e.clientY - r.top)
     else {
       fx.view.x -= e.deltaX
@@ -522,7 +499,7 @@ function addNode(type) {
   fx.flow.nodes.push(n)
   if (from && !t.trigger) {
     const out = pend?.out ?? 0
-    // como no n8n: com um nó escolhido, o novo entra no meio do caminho (o que vinha depois passa a vir depois dele)
+    // com um nó escolhido, o novo entra no meio do caminho (o que vinha depois passa a vir depois dele)
     if (!pend) for (const l of fx.flow.links) if (l.from === from.id && l.out === out) Object.assign(l, { from: n.id, out: 0 })
     fx.flow.links.push({ from: from.id, out, to: n.id })
     if (!pend) for (const m of fx.flow.nodes) if (m !== n && m.y === from.y && m.x > from.x) m.x += FX_W + 60
@@ -806,7 +783,7 @@ async function openRuns() {
         <span><b>${esc(trig ? trig.name || fxType(trig).nome : fx.types[r.tipo]?.nome || r.tipo)}</b><small>${esc(r.erro || r.resumo || `${st[r.status]?.[1] || r.status} · ${r.passos.length} passos`)}</small></span>
         <em>${relTime(r.em)}</em></button>`
     }).join('')
-    : `<div class="empty small">${bolinho('idle', 48)}<p class="muted">Nada rodou ainda${fx.auto.motor === 'n8n' ? ': este número está pelo n8n' : ''}.</p></div>`
+    : `<div class="empty small">${bolinho('idle', 48)}<p class="muted">Nada rodou ainda.</p></div>`
   p.addEventListener('click', e => {
     const b = e.target.closest('[data-run]')
     if (!b) return

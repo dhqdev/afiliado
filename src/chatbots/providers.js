@@ -45,25 +45,6 @@ export function pickText(data) {
 
 const textReplies = t => (t && String(t).trim() ? [{ text: String(t) }] : [])
 
-/** Variáveis que todo bot recebe para saber com quem está falando. */
-const vars = ctx => ({
-  remoteJid: ctx.jid,
-  pushName: ctx.data.pushName || '',
-  number: ctx.data.phone || '',
-  fromMe: ctx.data.fromMe,
-  instanceName: ctx.inst.name,
-  serverUrl: ctx.serverUrl
-})
-
-// --- n8n: chama o webhook de um fluxo (nó "Webhook" ou "Chat Trigger") ---
-async function n8n(ctx) {
-  const c = ctx.bot.config
-  if (!c.webhookUrl) throw new Error('informe a URL do webhook do n8n')
-  const headers = c.basicAuthUser ? { authorization: `Basic ${Buffer.from(`${c.basicAuthUser}:${c.basicAuthPass || ''}`).toString('base64')}` } : {}
-  const data = await call(c.webhookUrl, { headers, body: { chatInput: ctx.text, sessionId: ctx.sessionKey, ...vars(ctx) } })
-  return { replies: textReplies(pickText(data)) }
-}
-
 // --- OpenAI (ou API compatível, ex.: OpenRouter, Groq): chat completions com memória da conversa ---
 async function openaiKey(ctx) {
   const id = ctx.bot.config.credsId
@@ -113,4 +94,4 @@ async function openai(ctx) {
   return { replies: textReplies(answer), context: { ...ctx.session.context, messages: next } }
 }
 
-export const PROVIDERS = { openai, n8n }
+export const PROVIDERS = { openai }

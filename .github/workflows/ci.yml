@@ -1,7 +1,7 @@
-# Pipeline único da plataforma Afiliado (Ballys + n8n):
-#   PR     -> lint, testes (Node 20/22/24), validação dos Dockerfiles/stacks/install.sh e smoke test da stack inteira
-#   main   -> tudo acima + publica as duas imagens multi-arch (amd64/arm64) no GHCR como :latest
-#             (ghcr.io/<repo> e ghcr.io/<repo>-n8n) e cria um GitHub Release com versão nova
+# Pipeline único da plataforma Afiliado:
+#   PR     -> lint, testes (Node 20/22/24), validação do Dockerfile/stacks/install.sh e smoke test da stack inteira
+#   main   -> tudo acima + publica a imagem multi-arch (amd64/arm64) no GHCR como :latest
+#             (ghcr.io/<repo>) e cria um GitHub Release com versão nova
 #             (patch; [minor]/[major] no commit sobem mais)
 #   tag v* -> tudo acima + publica :1.2.3 e :1.2
 # Atualização do servidor depois de publicar na main (opcional, use um dos dois):
@@ -69,11 +69,8 @@ jobs:
     env:
       # valores de exemplo só para validar a interpolação dos arquivos
       DOMAIN: afiliado.example.com
-      N8N_DOMAIN: n8n.afiliado.example.com
       API_KEY: x
-      WEBHOOK_TOKEN: x
       POSTGRES_PASSWORD: x
-      N8N_ENCRYPTION_KEY: x
       ACME_EMAIL: ci@example.com
     steps:
       - uses: actions/checkout@v7
@@ -82,20 +79,16 @@ jobs:
           dockerfile: Dockerfile
           # avisos e erros reprovam; sugestões "info" (ex.: DL3066) só aparecem no log
           failure-threshold: warning
-      - uses: hadolint/hadolint-action@v3.5.0
-        with:
-          dockerfile: deploy/n8n/Dockerfile
-          failure-threshold: warning
-      - name: ShellCheck (install.sh, start.sh do n8n e smoke test)
-        run: shellcheck deploy/install.sh deploy/n8n/start.sh scripts/smoke-test.sh
+      - name: ShellCheck (install.sh e smoke test)
+        run: shellcheck deploy/install.sh scripts/smoke-test.sh
       - name: docker-compose.yml é válido
         run: docker compose -f docker-compose.yml config -q
       - name: deploy/compose.yml (+ Traefik próprio) é válido
         run: docker compose -f deploy/compose.yml -f deploy/compose.traefik.yml config -q
       - name: deploy/afiliado-stack.yml é válido
         run: docker compose -f deploy/afiliado-stack.yml config -q
-      - name: deploy/afiliado-stack-n8n-externo.yml é válido
-        run: N8N_URL=https://n8n.example.com docker compose -f deploy/afiliado-stack-n8n-externo.yml config -q
+      - name: deploy/white-label-stack.yml é válido
+        run: PANEL_PASSWORD=x docker compose -f deploy/white-label-stack.yml config -q
       - name: Stack mantém 1 réplica (2 réplicas com a mesma sessão derrubam o número)
         run: |
           replicas=$(docker compose -f deploy/afiliado-stack.yml config --format json | jq '.services.ballys.deploy.replicas')
@@ -105,16 +98,13 @@ jobs:
           fi
 
   smoke:
-    name: Smoke test da stack (Ballys + n8n + Postgres)
+    name: Smoke test da stack (painel + Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       API_KEY: ci-smoke-test-key-0123456789abcdef
-      WEBHOOK_TOKEN: ci-webhook-token-0123456789
       POSTGRES_PASSWORD: ci-postgres
-      N8N_ENCRYPTION_KEY: ci-encryption-key-0123456789
       DOMAIN: afiliado.localhost
-      N8N_DOMAIN: n8n.afiliado.localhost
       IMAGE: afiliado-ci
       TAG: ci
     steps:
@@ -130,15 +120,6 @@ jobs:
             type=gha
             type=gha,scope=smoke
           cache-to: type=gha,scope=smoke,mode=max
-      - name: Build da imagem do n8n (amd64)
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/n8n/Dockerfile
-          load: true
-          tags: afiliado-ci-n8n:ci
-          cache-from: type=gha,scope=n8n
-          cache-to: type=gha,scope=n8n,mode=max
       - name: Sobe a stack (deploy/compose.yml, com as portas abertas para o teste)
         run: |
           docker network create afiliado-web
@@ -146,19 +127,15 @@ jobs:
           services:
             ballys:
               ports: ['3000:3000']
-            n8n:
-              ports: ['5678:5678']
           EOF
           docker compose -f deploy/compose.yml -f /tmp/ci-ports.yml up -d --wait --wait-timeout 300
       - name: Testa /health, painel e API
         run: scripts/smoke-test.sh
-      - name: n8n importou o fluxo e as credenciais
-        run: scripts/smoke-n8n.sh
       - name: Logs da stack
         if: always()
         run: |
           docker compose -f deploy/compose.yml ps
-          for s in ballys n8n; do echo "::group::$s"; docker compose -f deploy/compose.yml logs --no-color --tail 150 "$s"; echo "::endgroup::"; done
+          for s in ballys postgres; do echo "::group::$s"; docker compose -f deploy/compose.yml logs --no-color --tail 150 "$s"; echo "::endgroup::"; done
           docker compose -f deploy/compose.yml stop -t 30 ballys
           echo "exit code do ballys: $(docker inspect -f '{{.State.ExitCode}}' "$(docker compose -f deploy/compose.yml ps -aq ballys)")"
 
@@ -216,48 +193,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Tags da imagem do n8n
-        id: meta_n8n
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.IMAGE }}-n8n
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-          labels: |
-            org.opencontainers.image.title=Afiliado n8n
-            org.opencontainers.image.description=n8n com o fluxo AFILIADO e as credenciais da plataforma prontos
-
-      - name: Build e push do n8n (amd64 + arm64)
-        id: build_n8n
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/n8n/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta_n8n.outputs.tags }}
-          labels: ${{ steps.meta_n8n.outputs.labels }}
-          cache-from: type=gha,scope=n8n-publish
-          cache-to: type=gha,scope=n8n-publish,mode=max
-
       - name: Resumo
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          TAGS_N8N: ${{ steps.meta_n8n.outputs.tags }}
-          DIGEST_N8N: ${{ steps.build_n8n.outputs.digest }}
         run: |
           {
-            echo "### Imagens publicadas"
+            echo "### Imagem publicada"
             echo
             echo '```'
             echo "$TAGS"
-            echo "$TAGS_N8N"
             echo '```'
-            echo "Digest Ballys: \`$DIGEST\` · n8n: \`$DIGEST_N8N\`"
+            echo "Digest: \`$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
@@ -349,7 +296,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "Imagens: \`$IMAGE:${TAG#v}\` e \`$IMAGE-n8n:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
+            --notes "Imagem: \`$IMAGE:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
 
       - uses: docker/login-action@v4
         with:
@@ -365,8 +312,6 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           ver=${TAG#v}
-          for img in "$IMAGE" "$IMAGE-n8n"; do
-            docker buildx imagetools create \
-              -t "$img:$ver" -t "$img:${ver%.*}" \
-              "$img:sha-${GITHUB_SHA::7}"
-          done
+          docker buildx imagetools create \
+            -t "$IMAGE:$ver" -t "$IMAGE:${ver%.*}" \
+            "$IMAGE:sha-${GITHUB_SHA::7}"

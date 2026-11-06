@@ -6,7 +6,7 @@
 #   sudo ./install.sh status                  mostra os serviços
 #   sudo ./install.sh importar-ballys ARQ.sql troca o banco do Ballys por um dump do servidor antigo
 #
-# Sem perguntas: DOMAIN=... N8N_DOMAIN=... ACME_EMAIL=... ./install.sh --sim
+# Sem perguntas: DOMAIN=... ACME_EMAIL=... ./install.sh --sim
 # Imagens privadas no GHCR: GHCR_USER=... GHCR_TOKEN=... ./install.sh (token com read:packages)
 #
 # Como escolhe o Traefik:
@@ -156,7 +156,7 @@ subir() {
   fi
 }
 
-container_of() { # container_of postgres|ballys|n8n
+container_of() { # container_of postgres|ballys
   if [ "$MODE" = swarm ]; then
     docker ps -q --filter "label=com.docker.swarm.service.name=${STACK}_$1" | head -n1
   else
@@ -182,10 +182,9 @@ resumo() {
   echo
   ok "${c_b}Plataforma no ar${c_0}"
   echo "  Painel:  https://$DOMAIN   (usuário e senha: PANEL_USER e PANEL_PASSWORD em $(pwd)/$ENV_FILE)"
-  echo "  n8n:     https://$N8N_DOMAIN   (no primeiro acesso, crie o usuário dono)"
   echo
   echo "  Próximos passos:"
-  echo "   1. DNS: $DOMAIN e $N8N_DOMAIN apontando para o IP deste servidor (o certificado sai sozinho)"
+  echo "   1. DNS: $DOMAIN apontando para o IP deste servidor (o certificado sai sozinho)"
   echo "   2. No painel: Números > conecte o número postador e os leitores e marque os grupos para acompanhar"
   echo "   3. Automação: grupo de destino, tags, chaves da Shopee e cookies das contas"
   echo "   4. Para vender acesso: Clientes › Marca e venda (chave do Asaas, plano e webhook). Guia: docs/white-label.md"
@@ -197,20 +196,16 @@ instalar() {
     info "Criando $ENV_FILE"
     ask DOMAIN "Domínio do painel" "painel.seudominio.com.br"
     ask MARCA_NOME "Nome da sua marca (aparece no painel e na página de venda)" "Afiliado"
-    ask N8N_DOMAIN "Domínio do n8n" "n8n.$DOMAIN"
     detect_mode
     if [ "$MODE" = proprio ]; then ask ACME_EMAIL "E-mail para o Let's Encrypt" "admin@${DOMAIN#*.}"; fi
     umask 077
     cat > "$ENV_FILE" << EOF
-# Gerado pelo install.sh em $(date -Iseconds). Guarde uma cópia: sem ele o banco e o n8n não abrem.
+# Gerado pelo install.sh em $(date -Iseconds). Guarde uma cópia: sem ele o banco não abre.
 DOMAIN=$DOMAIN
-N8N_DOMAIN=$N8N_DOMAIN
 PANEL_USER=admin
 PANEL_PASSWORD=$(gen | cut -c1-20)
 API_KEY=$(gen)
-WEBHOOK_TOKEN=$(gen)
 POSTGRES_PASSWORD=$(gen)
-N8N_ENCRYPTION_KEY=$(gen)
 ACME_EMAIL=${ACME_EMAIL:-}
 IMAGE=${IMAGE:-ghcr.io/dhqdev/afiliado}
 TAG=${TAG:-latest}
@@ -256,9 +251,8 @@ EOF
   esac
 
   subir
-  info "Esperando o Ballys e o n8n ficarem prontos (a primeira vez demora uns 2 minutos)..."
-  esperar ballys 240 || warn "o Ballys ainda não respondeu; veja: $0 status"
-  esperar n8n 300 || warn "o n8n ainda não respondeu; veja: $0 status"
+  info "Esperando o painel ficar pronto (a primeira vez demora uns 2 minutos)..."
+  esperar ballys 240 || warn "o painel ainda não respondeu; veja: $0 status"
   resumo
 }
 

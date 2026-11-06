@@ -18,8 +18,8 @@ test('nomes de evento no formato da Evolution', () => {
 })
 
 test('webhook por eventos acrescenta o nome do evento na URL', () => {
-  assert.equal(webhookUrlFor({ url: 'https://n8n.x/webhook/wa', byEvents: false }, 'MESSAGES_UPSERT'), 'https://n8n.x/webhook/wa')
-  assert.equal(webhookUrlFor({ url: 'https://n8n.x/webhook/wa/', byEvents: true }, 'MESSAGES_UPSERT'), 'https://n8n.x/webhook/wa/messages-upsert')
+  assert.equal(webhookUrlFor({ url: 'https://sistema.x/webhook/wa', byEvents: false }, 'MESSAGES_UPSERT'), 'https://sistema.x/webhook/wa')
+  assert.equal(webhookUrlFor({ url: 'https://sistema.x/webhook/wa/', byEvents: true }, 'MESSAGES_UPSERT'), 'https://sistema.x/webhook/wa/messages-upsert')
 })
 
 test('configuração de eventos valida a URL e normaliza os eventos', () => {
@@ -50,11 +50,12 @@ test('gatilhos dos bots', () => {
   assert.ok(!matchesTrigger(bot('regex', '(['), 'x'))
   assert.ok(matchesTrigger({ trigger_type: 'all' }, ''))
   assert.ok(!matchesTrigger({ trigger_type: 'none' }, 'menu'))
-  const bots = [{ id: 1, type: 'n8n', enabled: true, trigger_type: 'all' }, { id: 2, type: 'openai', enabled: true, ...bot('contains', 'pizza') }]
+  const bots = [{ id: 1, type: 'openai', enabled: true, trigger_type: 'all' }, { id: 2, type: 'openai', enabled: true, ...bot('contains', 'pizza') }]
   assert.equal(pickBot(bots, 'quero pizza').id, 2)
   assert.equal(pickBot(bots, 'olá').id, 1)
-  // bot de um tipo que saiu (ex.: Typebot) fica guardado, mas não pega conversa
+  // bot de um tipo que saiu (ex.: Typebot, n8n) fica guardado, mas não pega conversa
   assert.equal(pickBot([{ id: 3, type: 'typebot', enabled: true, trigger_type: 'all' }], 'olá'), null)
+  assert.equal(pickBot([{ id: 4, type: 'n8n', enabled: true, trigger_type: 'all' }], 'olá'), null)
 })
 
 test('opções dos bots e lista de ignorados', () => {
@@ -72,8 +73,8 @@ test('respostas dos provedores', () => {
   assert.equal(pickText({ output: 'oi' }), 'oi')
   assert.equal(pickText([{ text: 'a' }, { text: 'b' }]), 'a\n\nb')
   assert.equal(pickText({ data: { answer: 'x' } }), 'x')
-  // só OpenAI e n8n continuam (Typebot, Dify, Flowise e Bot HTTP saíram do painel)
-  assert.deepEqual(Object.keys(PROVIDERS).sort(), ['n8n', 'openai'])
+  // só o OpenAI continua (Typebot, Dify, Flowise, Bot HTTP e n8n saíram do painel)
+  assert.deepEqual(Object.keys(PROVIDERS), ['openai'])
 })
 
 test('conteúdo das mensagens', () => {

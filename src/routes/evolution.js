@@ -1,5 +1,5 @@
 // Rotas no mesmo formato da Evolution API v2 (mesmos caminhos, corpo e cabeçalho "apikey").
-// Quem já usa a Evolution (nós do n8n, scripts) troca só a URL base e a chave.
+// Quem já usa a Evolution (scripts e integrações prontas) troca só a URL base e a chave.
 import { Router } from 'express'
 import { authMiddleware, canAccess, requireGlobal } from '../auth.js'
 import { BOT_TYPES, changeSessionStatus, deleteBot, listBots, listSessions, saveBot, startBot } from '../chatbots/engine.js'
@@ -351,7 +351,7 @@ export function evolutionRouter(manager) {
     res.json({ groupJid: groupJid(req), leave: true })
   })
 
-  // --- integrações: chatbots (OpenAI e n8n) ---
+  // --- integrações: chatbots (OpenAI) ---
   for (const type of Object.keys(BOT_TYPES)) {
     r.post(`/${type}/create/:instance`, auth, async (req, res) => res.status(201).json(await saveBot(load(req).name, { ...req.body, type })))
     r.get(`/${type}/find/:instance`, auth, async (req, res) => res.json(await listBots(load(req).name, type)))

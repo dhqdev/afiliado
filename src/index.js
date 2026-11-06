@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { config } from './config.js'
-import { ensureDatabase, migrate, pool, pruneMessages, query, waitForDb } from './db.js'
+import { migrate, pool, pruneMessages, query, waitForDb } from './db.js'
 import { afiliadosRouter } from './afiliados/routes.js'
 import { Afiliados } from './afiliados/service.js'
 import { authenticate, login, useClientes } from './auth.js'
@@ -30,14 +30,6 @@ if (!config.apiKey) {
 
 await waitForDb()
 await migrate()
-// stack completa: o n8n usa um banco próprio no mesmo Postgres, criado aqui no primeiro boot
-if (config.afiliados.n8nDatabase) {
-  try {
-    if (await ensureDatabase(config.afiliados.n8nDatabase)) logger.info({ db: config.afiliados.n8nDatabase }, 'banco do n8n criado')
-  } catch (err) {
-    logger.error({ err: err.message, db: config.afiliados.n8nDatabase }, 'não consegui criar o banco do n8n')
-  }
-}
 
 const manager = new InstanceManager()
 // white label: clientes que compram acesso, marca e cobrança pelo Asaas

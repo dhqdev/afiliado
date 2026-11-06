@@ -167,7 +167,7 @@ const migrations = [
   `
   DROP TABLE IF EXISTS chats;
   `,
-  // 7: plataforma de afiliados: ofertas capturadas pelo n8n, configuração da automação,
+  // 7: plataforma de afiliados: ofertas capturadas, configuração da automação,
   // métricas diárias por número e entradas/saídas nos grupos
   `
   CREATE TABLE IF NOT EXISTS aff_settings (
@@ -356,22 +356,4 @@ export async function pruneMessages(days) {
   if (!(days > 0)) return 0
   const { rowCount } = await query("DELETE FROM messages WHERE created_at < now() - make_interval(days => $1::int)", [days])
   return rowCount
-}
-
-/**
- * Cria o banco do n8n no mesmo Postgres, se ainda não existir (stack completa: um Postgres só,
- * um banco para cada serviço). Precisa de um usuário com CREATEDB, como o dono do Postgres da stack.
- */
-export async function ensureDatabase(name) {
-  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name || '')) throw new Error(`nome de banco inválido: ${name}`)
-  const { rowCount } = await query('SELECT 1 FROM pg_database WHERE datname = $1', [name])
-  if (rowCount) return false
-  try {
-    await query(`CREATE DATABASE ${name}`)
-  } catch (err) {
-    // dois processos criando ao mesmo tempo: o outro já criou
-    if (err.code !== '42P04') throw err
-    return false
-  }
-  return true
 }

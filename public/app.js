@@ -381,7 +381,7 @@ function parseRoute() {
     if (tab && isGlobal()) {
       pickNum(parts[1])
       if (OLD_TABS[tab]) return { redirect: `#/automacao/${OLD_TABS[tab]}` }
-      if (tab === 'n8n' || tab === 'openai') return { redirect: `#/bots/${tab}${parts[3] ? `/${enc(parts[3])}` : ''}` }
+      if (tab === 'openai') return { redirect: `#/bots/openai${parts[3] ? `/${enc(parts[3])}` : ''}` }
       if (tab === 'metricas') return { redirect: `#/metricas/${enc(parts[1])}` }
     }
     return { view: 'instance', name: parts[1] }
@@ -1167,7 +1167,7 @@ function payloadExample(name) {
       phone: '5511999990000',
       replyTo: '5511999990000@s.whatsapp.net'
     },
-    destination: 'https://seu-n8n.com/webhook/...',
+    destination: 'https://seu-sistema.com/webhook/...',
     date_time: '2026-01-01T12:00:00.000Z',
     sender: '5511988887777@s.whatsapp.net',
     server_url: location.origin
@@ -1177,7 +1177,7 @@ function payloadExample(name) {
 const EVENT_KINDS = {
   webhook: {
     title: 'Webhook',
-    desc: 'Endereço que o painel chama (POST com JSON) a cada evento deste número. É assim que o n8n fica sabendo das mensagens na hora.'
+    desc: 'Endereço que o painel chama (POST com JSON) a cada evento deste número. Assim o seu sistema fica sabendo das mensagens na hora.'
   },
   websocket: {
     title: 'WebSocket',
@@ -1198,9 +1198,9 @@ async function tabEvents(kind, inst, pane) {
   let specific
   if (kind === 'webhook') {
     specific = `
-      <label class="field"><span>URL</span><input name="url" type="url" inputmode="url" value="${esc(cfg.url || '')}" placeholder="https://seu-n8n.com/webhook/whatsapp">
+      <label class="field"><span>URL</span><input name="url" type="url" inputmode="url" value="${esc(cfg.url || '')}" placeholder="https://seu-sistema.com/webhook/whatsapp">
         ${hint('Precisa responder 2xx. Se falhar, o painel tenta de novo até 3 vezes.')}</label>
-      ${toggleRow('byEvents', 'Webhook por eventos', 'Cada evento vai para um endereço próprio: a URL + o nome do evento, ex.: <code>…/whatsapp/messages-upsert</code>. Útil para separar fluxos no n8n.', cfg.byEvents)}
+      ${toggleRow('byEvents', 'Webhook por eventos', 'Cada evento vai para um endereço próprio: a URL + o nome do evento, ex.: <code>…/whatsapp/messages-upsert</code>. Útil para separar cada evento no seu sistema.', cfg.byEvents)}
       ${toggleRow('base64', 'Webhook Base64', 'Mídias (foto, áudio, documento) vão dentro do JSON em base64, sem precisar baixar depois. Deixa cada chamada bem mais pesada.', cfg.base64)}
       <label class="field"><span>Cabeçalhos extras <span class="opt">(opcional)</span></span>
         <textarea name="headers" rows="2" placeholder="Authorization: Bearer abc123">${esc(headersText(cfg.headers))}</textarea>
@@ -1253,7 +1253,7 @@ async function tabEvents(kind, inst, pane) {
   })
 }
 
-// --- Integrações › Bot n8n e Bot OpenAI (mesmo motor) ---
+// --- Integrações › Bot OpenAI ---
 
 const SESSION_STATUS = { opened: ['Ativa', 'st-open'], paused: ['Pausada', 'st-qr'], closed: ['Encerrada', 'st-close'] }
 
@@ -1463,7 +1463,7 @@ async function tabGroups(inst, pane) {
     ${paneHead('Grupos', 'Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.',
       '<button type="button" class="ghost small" id="gr-refresh">Atualizar lista</button>')}
     <div class="card">
-      ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o n8n.', inst.onlyWatchedGroups)}
+      ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o webhook.', inst.onlyWatchedGroups)}
       <input id="gr-search" type="search" placeholder="Buscar grupo pelo nome ou ID" autocomplete="off">
       <div class="groups" id="gr-list"><p class="muted">Carregando grupos...</p></div>
     </div>`
@@ -1690,7 +1690,7 @@ function numRole(i) {
   const a = autos.find(x => x.numero === i.name)
   const feeds = autos.filter(x => x.numero !== i.name && x.leitores.includes(i.name)).map(x => x.numero)
   const parts = []
-  if (a) parts.push(a.pausado ? 'Posta · pausado' : a.motor === 'n8n' ? 'Posta pelo n8n' : 'Posta')
+  if (a) parts.push(a.pausado ? 'Posta · pausado' : 'Posta')
   if (i.watchedGroups) parts.push(`lê ${i.watchedGroups} grupo${i.watchedGroups > 1 ? 's' : ''}${feeds.length ? ` para ${feeds.join(', ')}` : ''}`)
   return parts.join(' · ') || (i.status === 'open' ? 'Sem automação' : STATUS[i.status]?.label || i.status)
 }
@@ -1858,7 +1858,7 @@ function autoSave(form, save, okMsg) {
 
 // --- Bots: atendem quem fala com o número fora dos grupos ---
 
-const BOT_SECTIONS = [{ items: [['n8n', 'Bot n8n', 'zap', 'Responde pelo fluxo do n8n'], ['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }]
+const BOT_SECTIONS = [{ items: [['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }]
 const botHref = (type, sub) => `#/bots/${type}${sub ? `/${enc(sub)}` : ''}`
 
 async function renderBots(prev) {
@@ -1908,12 +1908,12 @@ function renderGuide() {
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
-        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a sincronia com o n8n, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
+        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
         <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. Em <b>Fila</b>, cada número tem a sua: sai na ordem em que as ofertas chegaram dos grupos, você escolhe a próxima, exclui e define se ela zera todo dia ou a cada tantos dias.</td></tr>
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
-        <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies) e o n8n. Tudo salva sozinho.</td></tr>
-        <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós, como no n8n: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
-        <tr><td><b>Bots</b></td><td>Bot n8n e Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
+        <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies), textos por IA e alertas. Tudo salva sozinho.</td></tr>
+        <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
+        <tr><td><b>Bots</b></td><td>Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
       <ul>
@@ -1926,7 +1926,7 @@ function renderGuide() {
     ['Eventos', `<table>${Object.entries(events).map(([k, d]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
       <p class="hint">Exemplo do JSON de uma mensagem recebida (mesmo formato da Evolution, com campos extras):</p><pre>${esc(payloadExample('vendas'))}</pre>`],
     ['API compatível com a Evolution', `
-      <p>As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integrações prontas funcionam trocando só a URL. Use a API key global ou o token do número no cabeçalho <code>apikey</code>.</p>
+      <p>As rotas seguem a Evolution API v2, então integrações prontas para a Evolution funcionam trocando só a URL. Use a API key global ou o token do número no cabeçalho <code>apikey</code>.</p>
       <pre>curl -X POST ${esc(base)}/message/sendText/vendas \\
   -H "apikey: TOKEN" -H "content-type: application/json" \\
   -d '{"number":"5511999990000","text":"Olá!"}'</pre>
@@ -1936,7 +1936,7 @@ function renderGuide() {
         <tr><td><code>/chat/*</code></td><td>whatsappNumbers, markMessageAsRead, archiveChat, findChats, findContacts, findMessages, sendPresence, getBase64FromMediaMessage…</td></tr>
         <tr><td><code>/group/*</code></td><td>create, fetchAllGroups, participants, updateParticipant, inviteCode, leaveGroup…</td></tr>
         <tr><td><code>/webhook</code> <code>/websocket</code> <code>/settings</code></td><td>set e find</td></tr>
-        <tr><td><code>/openai</code> <code>/n8n</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
+        <tr><td><code>/openai</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
         <tr><td><code>/api/instances/*</code></td><td>a API simples (a que este painel usa) continua valendo</td></tr>
         <tr><td><code>GET /health</code></td><td>saúde do servidor (sem chave), para monitoramento</td></tr>
       </table>`],

@@ -1,5 +1,5 @@
 // Conferência dos cookies das contas de afiliado antes de gravar: um cookie errado
-// derrubaria a geração de links inteira (o n8n usa esses cookies para criar os links).
+// derrubaria a geração de links inteira (o fluxo usa esses cookies para criar os links).
 
 export const LOJAS = {
   mercadolivre: 'Mercado Livre',
@@ -7,7 +7,7 @@ export const LOJAS = {
   amazon: 'Amazon'
 }
 
-/** Normaliza o nome da loja vindo do n8n, do painel ou de versões antigas ("MERCADO LIVRE"). */
+/** Normaliza o nome da loja vindo do fluxo, do painel ou de versões antigas ("MERCADO LIVRE"). */
 export function lojaKey(v) {
   const s = String(v || '').toLowerCase().replace(/[^a-z]/g, '')
   if (s.startsWith('mercado') || s === 'ml') return 'mercadolivre'

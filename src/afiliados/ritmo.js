@@ -1,5 +1,5 @@
 // Ritmo de postagem das ofertas: quando o número postador pode mandar a próxima.
-// Funções puras (sem banco): o n8n chama /api/afiliados/tick a cada 2 minutos e o Ballys decide aqui.
+// Funções puras (sem banco): o fluxo de cada número pergunta aqui se é hora de postar.
 
 export const PRESETS = {
   cauteloso: { postsPorDia: 40, intervaloMin: 25, intervaloMax: 45, picoMin: 9, picoMax: 15 },

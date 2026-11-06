@@ -1,4 +1,4 @@
-# White label: a plataforma com a SUA marca, para vender acesso. Painel + Postgres, sem n8n
+# White label: a plataforma com a SUA marca, para vender acesso. Painel + Postgres
 # (o fluxo roda dentro do painel). Para Docker Swarm com Traefik (o padrão do Portainer).
 #
 # No Portainer: Stacks › Add stack › cole este arquivo e preencha as variáveis abaixo em "Environment variables".

@@ -787,18 +787,14 @@ details.adv[open] > summary { margin-bottom: 14px; }
 .sub-head h3 { font-size: 15px; }
 .acct .card-title .store { font-size: 13px; padding: 4px 12px; }
 
-/* salvar sozinho e sincronia com o n8n */
+/* salvar sozinho */
 .save-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 550; color: var(--muted); padding: 3px 10px; border-radius: 99px; background: var(--surface-2); white-space: nowrap; }
 .save-state svg { width: 13px; height: 13px; stroke-width: 2.2; }
 .save-state[data-state="ok"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .save-state[data-state="bad"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); white-space: normal; }
-.sync-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 550; padding: 5px 12px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); white-space: nowrap; color: var(--text); }
-.sync-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
-.sync-chip.bad { color: var(--danger); }
-.sync-chip.bad i { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 .h-info > i { background: var(--border-2); box-shadow: none; }
 
-/* ---------- Início: atividade, n8n e atualização ---------- */
+/* ---------- Início: atividade e atualização ---------- */
 .feed { display: flex; flex-direction: column; margin: -4px -8px; }
 .feed-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 0; padding: 8px; border: 0; border-radius: 12px;
   background: transparent; color: inherit; text-align: left; font-weight: 400; white-space: normal; }
@@ -964,10 +960,9 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
   .nsw-sm .nsw-text b { font-size: 13px; max-width: 120px; }
 }
 
-/* ---------- Fluxo: nós e setas, como no n8n ---------- */
+/* ---------- Fluxo: nós e setas ---------- */
 .fx { gap: 14px; }
 .fx-head .head-actions { align-items: center; }
-.fx-motor button { min-height: 32px; }
 .fx-note { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.5; padding: 10px 14px; border-radius: 14px; background: var(--violet-soft); color: var(--text); margin-bottom: 12px; }
 .fx-note.warn { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); }
 .fx-note svg { width: 18px; height: 18px; flex: none; color: var(--violet); margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 2; }

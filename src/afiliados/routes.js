@@ -1,6 +1,5 @@
-// Rotas /api/afiliados: as do painel (inclusive o editor de fluxo de cada número) e as que o fluxo do n8n chama.
-// O dono da plataforma (API_KEY ou login) vê os números dele; o cliente do white label, só os dele. As rotas do n8n
-// (/tick, POST /ofertas, ?segredos) são só da chave global.
+// Rotas /api/afiliados: as do painel (inclusive o editor de fluxo de cada número).
+// O dono da plataforma (API_KEY ou login) vê os números dele; o cliente do white label, só os dele.
 import { Router } from 'express'
 import { authMiddleware, donoDe, requireGlobal } from '../auth.js'
 import { config } from '../config.js'
@@ -22,11 +21,6 @@ export function afiliadosRouter(manager, af) {
     for (const n of [req.query.numero, req.body?.numero]) if (n) af.checkDono(String(n), req.dono)
     next()
   })
-  // rotas do n8n: só a chave global
-  const soN8n = (req, res, next) => {
-    requireGlobal(req)
-    next()
-  }
   // número da rota (/automacoes/:name, /numeros/:name)
   r.param('name', (req, res, next, name) => {
     try {
@@ -57,7 +51,7 @@ export function afiliadosRouter(manager, af) {
       padraoNumero: AUTO_DEFAULT,
       padraoBusca: BUSCA_DEFAULT,
       fluxo: { tipos: NODE_TYPES, categorias: CATEGORIAS },
-      n8n: req.dono === null ? { editor: config.afiliados.n8nPublicUrl || null, captura: af.captureUrl() || null, sync: af.syncInfo() } : null,
+      retencaoDias: config.afiliados.retentionDays,
       fuso: config.tz
     })
   })
@@ -72,7 +66,6 @@ export function afiliadosRouter(manager, af) {
   })
 
   r.get('/saude', async (req, res) => res.json(await af.health(req.query.numero || null, req.dono)))
-  r.get('/sync', soN8n, (req, res) => res.json(af.syncInfo()))
 
   r.get('/numeros', async (req, res) => res.json(await af.numbers(req.query.dias, null, req.dono)))
   r.get('/numeros/:name', async (req, res) => {
@@ -86,11 +79,6 @@ export function afiliadosRouter(manager, af) {
   })
 
   r.get('/config', async (req, res) => {
-    // ?segredos=1: o fluxo do n8n precisa das chaves e cookies para gerar os links
-    if (req.query.segredos === '1' || req.query.segredos === 'true') {
-      requireGlobal(req)
-      return res.json(await af.automationConfig())
-    }
     res.json({ ...publicConfig(af.cfgDe(req.dono)), cookies: await af.cookiesStatus(req.dono) })
   })
   r.put('/config', async (req, res) => {
@@ -111,17 +99,12 @@ export function afiliadosRouter(manager, af) {
     res.json({ envioPausado, numeros: nomes })
   })
 
-  // --- automação de cada número (config, motor e fluxo) ---
+  // --- automação de cada número (config e fluxo; o fluxo roda sempre no painel) ---
 
   r.get('/automacoes', (req, res) => res.json(af.automationsDe(req.dono).map(a => ({ numero: a.name, motor: a.engine, grupoDestino: a.cfg.grupoDestino, pausado: a.cfg.envioPausado, leitores: af.readersOf(a) }))))
   r.get('/automacoes/:name', async (req, res) => res.json(await af.automationView(req.params.name)))
-  // corpo: { config: {...parcial}, motor: 'interno'|'n8n', fluxo: { nodes, links } }
-  r.put('/automacoes/:name', async (req, res) => {
-    const body = { ...(req.body || {}) }
-    // o n8n é da plataforma: número de cliente roda sempre no painel
-    if (req.dono !== null) body.motor = 'interno'
-    res.json(await af.saveAutomation(req.params.name, body))
-  })
+  // corpo: { config: {...parcial}, fluxo: { nodes, links } }
+  r.put('/automacoes/:name', async (req, res) => res.json(await af.saveAutomation(req.params.name, req.body || {})))
   r.delete('/automacoes/:name', async (req, res) => {
     await af.deleteAutomation(req.params.name)
     res.json({ ok: true })
@@ -209,18 +192,10 @@ export function afiliadosRouter(manager, af) {
   // fila de cada número, na ordem em que vai sair
   r.get('/fila/:name', async (req, res) => res.json(await af.queue(req.params.name)))
   r.delete('/fila/:name', async (req, res) => res.json(await af.clearQueue(req.params.name)))
-  // o n8n grava aqui cada oferta montada (a mesma chaveDedupe só entra uma vez)
-  r.post('/ofertas', soN8n, async (req, res) => {
-    const out = await af.addOffer(req.body || {})
-    res.status(out.criada ? 201 : 200).json(out)
-  })
+  // "Postar agora" do painel: posta já, sem esperar o ritmo
   r.post('/ofertas/:id/postar', async (req, res) => {
-    // manual=true: botão "Postar agora" do painel (sem esperar o ritmo)
-    const manual = req.body?.manual === true || req.query.manual === '1'
-    // cliente só posta à mão (a reserva pela sonda é do n8n)
-    if (req.dono !== null && !manual) requireGlobal(req)
     await minhaOferta(req)
-    res.json(await af.postOffer(req.params.id, { manual }))
+    res.json(await af.postOffer(req.params.id, { manual: true }))
   })
   // status do WhatsApp: prévia do agendamento e "postar no status agora"
   r.get('/status', async (req, res) => res.json(await af.statusPreview(af.pick(req.query.numero, req.dono))))
@@ -241,10 +216,8 @@ export function afiliadosRouter(manager, af) {
     res.json(await af.setOfferStatus(req.params.id, 'pronta'))
   })
 
-  // --- automação (n8n) ---
+  // --- ritmo e checagem ---
 
-  // sonda a cada 2 min: devolve { postar: false, motivo } ou { postar: true, oferta, esperarSegundos }
-  r.post('/tick', soN8n, async (req, res) => res.json(await af.tick()))
   r.get('/ritmo', async (req, res) => res.json(await af.preview(af.pick(req.query.numero, req.dono))))
   // checagem diária: texto do alerta (ou null se está tudo bem)
   r.get('/relatorio', async (req, res) => res.json(await af.report(req.query.numero || null, req.dono)))

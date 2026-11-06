@@ -1,13 +1,11 @@
 // Plataforma de afiliados: o Ballys guarda as ofertas, a configuração, os cookies e as métricas.
-// Cada número que posta tem a sua automação (grupo de destino, ritmo, horário, status) e escolhe quem roda:
+// Cada número que posta tem a sua automação (grupo de destino, ritmo, horário, status), rodada pelo próprio painel:
 //
-//   motor do painel: grupos acompanhados ──► fluxo do número (fluxo.js) ──► fila ──► ritmo ──► posta
-//   n8n (como antes): grupos ──► Ballys repassa ao n8n ──► POST /ofertas ; n8n a cada 2 min ──► /tick ──► /postar
+//   grupos acompanhados ──► fluxo do número (fluxo.js) ──► fila ──► ritmo ──► posta
 import { config } from '../config.js'
 import { query } from '../db.js'
 import { logger } from '../logger.js'
 import { mediaContent } from '../messages.js'
-import { deliverWebhook } from '../webhook.js'
 import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
@@ -18,11 +16,10 @@ import { decide, decideStatus, localClock } from './ritmo.js'
 import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, layoutOferta, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
-const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
 
 export const STATUS = ['pronta', 'postando', 'enviada', 'sem_imagem', 'erro_afiliado', 'erro_envio', 'descartada']
 
-// status das versões antigas do fluxo (data table do n8n) -> status do Ballys
+// status das versões antigas (nomes em maiúsculas) -> status do Ballys
 const LEGACY_STATUS = { PRONTO: 'pronta', SEM_IMAGEM: 'sem_imagem', ERRO_AFILIADO: 'erro_afiliado', ERRO_ENVIO: 'erro_envio', ENVIADO: 'enviada' }
 
 // métricas diárias por número (tabela stats_daily)
@@ -39,7 +36,7 @@ export const METRICS = {
 }
 
 export const CONFIG_DEFAULT = {
-  // captura ligada: o Ballys repassa ao n8n as ofertas dos grupos acompanhados
+  // captura ligada: as ofertas dos grupos acompanhados entram no fluxo de cada número
   ativo: true,
   // envio pausado: captura continua, nada é postado
   envioPausado: false,
@@ -61,8 +58,6 @@ export const CONFIG_DEFAULT = {
   horaFim: '22:30',
   // só posta ofertas capturadas há menos de N horas (oferta velha costuma ter acabado)
   idadeMaximaHoras: 12,
-  // endereço do n8n que recebe as capturas; vazio = N8N_WEBHOOK_URL/afiliado-captura
-  n8nCapturaUrl: '',
   // status do WhatsApp: repete no status do número que posta algumas ofertas já enviadas ao grupo
   statusAtivo: false,
   statusPorDia: 10,
@@ -71,8 +66,8 @@ export const CONFIG_DEFAULT = {
   openrouterModelo: MODELO_PADRAO
 }
 
-// o que vale para todos os números (contas de afiliado, alerta, n8n, IA)
-export const GLOBAL_KEYS = ['ativo', 'numeroAlerta', 'tagMercadoLivre', 'tagAmazon', 'marketplaceIdAmazon', 'shopeeAppId', 'shopeeAppSecret', 'n8nCapturaUrl', 'openrouterKey', 'openrouterModelo']
+// o que vale para todos os números (contas de afiliado, alerta, IA)
+export const GLOBAL_KEYS = ['ativo', 'numeroAlerta', 'tagMercadoLivre', 'tagAmazon', 'marketplaceIdAmazon', 'shopeeAppId', 'shopeeAppSecret', 'openrouterKey', 'openrouterModelo']
 
 // o que cada número tem de seu: ativo = captura deste número; leitores = números cujos grupos alimentam este (vazio = ele mesmo)
 export const AUTO_DEFAULT = {
@@ -107,8 +102,6 @@ export const AUTO_DEFAULT = {
 // opções de limpeza que o painel mostra (dias)
 export const LIMPEZA_OPCOES = [1, 2, 3, 7, 15, 30]
 
-export const ENGINES = ['interno', 'n8n']
-
 const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia', 'limpezaDias']
 const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
@@ -132,7 +125,6 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   }
   if (out.grupoDestino && !out.grupoDestino.includes('@')) out.grupoDestino = `${out.grupoDestino.replace(/[^\d-]/g, '')}@g.us`
   if ('numeroAlerta' in out) out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
-  if (out.n8nCapturaUrl && !/^https?:\/\//i.test(out.n8nCapturaUrl)) throw httpError(400, 'a URL de captura do n8n deve começar com http:// ou https://')
   if ('ritmo' in out && !['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
@@ -155,7 +147,7 @@ export function publicConfig(cfg) {
   return out
 }
 
-/** Oferta como sai da API (nomes em português, iguais aos do fluxo do n8n). */
+/** Oferta como sai da API (nomes em português). */
 export function offerView(r) {
   return {
     id: Number(r.id),
@@ -187,7 +179,7 @@ export function offerView(r) {
   }
 }
 
-/** Erro legível: o n8n às vezes manda o objeto de erro inteiro (com stack); fica só a mensagem. */
+/** Erro legível: se vier o objeto de erro inteiro (com stack), fica só a mensagem. */
 function erroCurto(v) {
   if (v === undefined || v === null || v === '') return null
   let e = v
@@ -202,7 +194,7 @@ function erroCurto(v) {
   return String(e).slice(0, 500)
 }
 
-/** Corpo que o n8n manda em POST /ofertas (aceita os nomes antigos das data tables). */
+/** Oferta nova vinda do fluxo ou da busca própria (aceita os nomes antigos). */
 export function offerInput(b = {}) {
   const store = lojaKey(b.loja || b.marketplace)
   if (!store) throw httpError(400, 'informe a loja: mercadolivre, shopee ou amazon')
@@ -255,11 +247,7 @@ export class Afiliados {
     this.cupons = new Cupons(this)
     this.counters = new Map()
     this.lastStatus = new Map()
-    this.lastTickAt = null
     this.lastCaptureAt = null
-    this.rr = 0
-    // conversa com o n8n, para o painel mostrar o sync: quando ele leu a configuração, mandou oferta, recebeu captura
-    this.sync = { config: null, oferta: null, captura: null, capturaOk: null, capturaErro: null }
     this.timers = []
   }
 
@@ -280,7 +268,6 @@ export class Afiliados {
     // a cada 10 min: quem limpa todo dia vê a fila zerar logo depois da meia-noite
     this.timers.push(setInterval(cleanup, 600_000))
     cleanup()
-    this.timers.push(setInterval(() => this.statusTick().catch(err => logger.warn({ err: err.message }, 'falha ao postar oferta no status')), 60_000))
     this.timers.push(setInterval(() => this.engine.tick().catch(err => logger.warn({ err: err.message }, 'falha no motor de fluxo')), 60_000))
     // busca própria (opcional, à parte da captura): cada número na hora dele
     this.timers.push(setInterval(() => this.busca.tick().catch(err => logger.warn({ err: err.message }, 'falha na busca própria')), 60_000))
@@ -296,9 +283,12 @@ export class Afiliados {
   // --- automações (uma por número que posta) ---
 
   async loadAutomations() {
+    // números que rodavam pelo n8n passam a rodar no painel, com a mesma configuração e o mesmo fluxo
+    const { rowCount: migrados } = await query("UPDATE aff_automations SET engine = 'interno', updated_at = now() WHERE engine <> 'interno'")
+    if (migrados) logger.info({ numeros: migrados }, 'automações que rodavam pelo n8n agora rodam no painel')
     let { rows } = await query('SELECT * FROM aff_automations ORDER BY created_at')
     if (!rows.length && this.config.instanciaEnvio) {
-      // versão antiga (uma configuração só): vira a automação do número que postava, ainda pelo n8n,
+      // versão antiga (uma configuração só): vira a automação do número que postava, rodando no painel,
       // lendo os grupos de todos os números que acompanhavam grupos
       const { rows: leitores } = await query('SELECT DISTINCT instance_name FROM watched_groups')
       const cfg = normalizeConfig(
@@ -306,7 +296,7 @@ export class Afiliados {
         AUTO_DEFAULT,
         AUTO_DEFAULT
       )
-      await query('INSERT INTO aff_automations (instance_name, config, engine, flow) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [this.config.instanciaEnvio, cfg, 'n8n', presetFlow()])
+      await query('INSERT INTO aff_automations (instance_name, config, engine, flow) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [this.config.instanciaEnvio, cfg, 'interno', presetFlow()])
       ;({ rows } = await query('SELECT * FROM aff_automations ORDER BY created_at'))
     }
     this.autos.clear()
@@ -318,7 +308,7 @@ export class Afiliados {
       ...prev,
       name: r.instance_name,
       cfg: normalizeConfig(r.config || {}, AUTO_DEFAULT, AUTO_DEFAULT),
-      engine: ENGINES.includes(r.engine) ? r.engine : 'interno',
+      engine: 'interno',
       flow: normalizeFlow(r.flow || presetFlow()).flow,
       updatedAt: r.updated_at
     }
@@ -344,7 +334,7 @@ export class Afiliados {
   /** Configuração de contas de afiliado/alerta do dono (cliente ou plataforma). */
   cfgDe(dono) {
     if (dono === null || dono === undefined) return this.config
-    return this.configs.get(Number(dono)) || { ...CONFIG_DEFAULT, n8nCapturaUrl: '' }
+    return this.configs.get(Number(dono)) || { ...CONFIG_DEFAULT }
   }
 
   /** Automações de um dono. */
@@ -398,7 +388,7 @@ export class Afiliados {
     return { existe: true, ...autoOut(a), alimenta, fluxo: flowView(a.flow, a.cfg), ritmo: await this.preview(a), status: await this.statusPreview(a) }
   }
 
-  async saveAutomation(name, { config: input = {}, motor, fluxo } = {}) {
+  async saveAutomation(name, { config: input = {}, fluxo } = {}) {
     if (!this.manager.get(name)) throw httpError(404, `conexão "${name}" não encontrada`)
     const cur = this.auto(name, { required: false })
     let flow = cur?.flow || presetFlow()
@@ -415,12 +405,11 @@ export class Afiliados {
     if (cfg.grupoDestino && this.automations().some(x => x.name !== name && x.cfg.grupoDestino === cfg.grupoDestino)) {
       throw httpError(409, 'outro número já posta nesse grupo: cada número tem o seu grupo de destino')
     }
-    const engine = ENGINES.includes(motor) ? motor : cur?.engine || 'interno'
     const { rows } = await query(
       `INSERT INTO aff_automations (instance_name, config, engine, flow) VALUES ($1, $2, $3, $4)
        ON CONFLICT (instance_name) DO UPDATE SET config = EXCLUDED.config, engine = EXCLUDED.engine, flow = EXCLUDED.flow, updated_at = now()
        RETURNING *`,
-      [name, cfg, engine, flow]
+      [name, cfg, 'interno', flow]
     )
     const a = this.rowToAuto(rows[0], cur || {})
     this.autos.set(name, a)
@@ -482,10 +471,7 @@ export class Afiliados {
 
   async saveConfig(input, dono = null) {
     if (dono !== null && dono !== undefined) {
-      // cliente não aponta a captura para outro endereço
-      const { n8nCapturaUrl, ...rest } = input || {}
-      void n8nCapturaUrl
-      const cfg = normalizeConfig(rest, this.cfgDe(dono))
+      const cfg = normalizeConfig(input || {}, this.cfgDe(dono))
       this.configs.set(Number(dono), cfg)
       await query(
         `INSERT INTO aff_settings (key, value) VALUES ($1, $2)
@@ -568,42 +554,6 @@ export class Afiliados {
     }
   }
 
-  /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
-  async automationConfig() {
-    this.sync.config = new Date()
-    const first = this.automationsDe(null).find(a => a.engine === 'n8n')
-    return {
-      ativo: this.config.ativo,
-      ...(await this.linkConfig()),
-      instanciaEnvio: first?.name || '',
-      grupoDestino: first?.cfg.grupoDestino || '',
-      numeroAlerta: this.config.numeroAlerta
-    }
-  }
-
-  /** Sync com o n8n: o que ele fez por último (o fluxo roda a sonda a cada 2 min e lê a configuração a cada captura). */
-  syncInfo() {
-    const iso = d => (d ? d.toISOString() : null)
-    const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
-    return {
-      sonda: iso(this.lastTickAt),
-      configuracao: iso(this.sync.config),
-      oferta: iso(this.sync.oferta),
-      captura: iso(this.sync.captura),
-      capturaOk: iso(this.sync.capturaOk),
-      capturaErro: this.sync.capturaErro,
-      // em dia: a sonda chamou nos últimos 5 minutos
-      ligado: tickAge !== null && tickAge < 5 * 60_000,
-      usado: this.automations().some(a => a.engine === 'n8n'),
-      retencaoDias: config.afiliados.retentionDays
-    }
-  }
-
-  captureUrl() {
-    if (this.config.n8nCapturaUrl) return this.config.n8nCapturaUrl
-    return config.afiliados.n8nWebhookUrl ? `${config.afiliados.n8nWebhookUrl}/afiliado-captura` : ''
-  }
-
   // --- eventos das conexões: métricas e captura ---
 
   count(instance, metric, n = 1) {
@@ -671,7 +621,7 @@ export class Afiliados {
   }
 
   /**
-   * Mensagem de grupo acompanhado: vai para o fluxo de cada número que esse grupo alimenta (painel ou n8n).
+   * Mensagem de grupo acompanhado: vai para o fluxo de cada número que esse grupo alimenta.
    * Vale também o que o próprio número manda pelo celular (encaminhar uma oferta para testar); o que o painel
    * posta nunca chega aqui (sai como SEND_MESSAGE) e o grupo de destino é sempre ignorado.
    */
@@ -684,13 +634,6 @@ export class Afiliados {
     const autos = this.fedBy(inst.name).filter(a => a.cfg.ativo)
     if (!autos.length) return
     const hasLink = /https?:\/\//i.test(data.text || '')
-    let counted = false
-    const countOnce = () => {
-      if (counted) return
-      counted = true
-      this.count(inst.name, 'capturas')
-      this.lastCaptureAt = new Date()
-    }
     const msg = {
       id: data.id,
       chat: data.chat,
@@ -700,55 +643,19 @@ export class Afiliados {
       temMidia: data.mediaType === 'image' || data.mediaType === 'video',
       mediaType: data.mediaType || null
     }
-    for (const a of autos.filter(x => x.engine === 'interno')) {
-      if (hasLink) countOnce()
-      this.engine.onMessage(a, msg)
+    if (hasLink) {
+      this.count(inst.name, 'capturas')
+      this.lastCaptureAt = new Date()
     }
-    // o n8n é da plataforma: número de cliente não manda captura para ele
-    if (hasLink && inst.clienteId == null && autos.some(a => a.engine === 'n8n')) {
-      countOnce()
-      this.forwardToN8n(inst, data)
-    }
-  }
-
-  forwardToN8n(inst, data) {
-    const url = this.captureUrl()
-    if (!url) return
-    const payload = {
-      event: 'messages.upsert',
-      instance: inst.name,
-      data: {
-        type: data.type,
-        id: data.id,
-        chat: data.chat,
-        isGroup: true,
-        watched: true,
-        fromMe: false,
-        text: data.text,
-        mediaType: data.mediaType,
-        hasMedia: data.hasMedia,
-        groupSubject: inst.watchedGroups.get(data.chat) || null,
-        timestamp: data.timestamp
-      },
-      date_time: new Date().toISOString(),
-      server_url: config.publicUrl || null
-    }
-    this.sync.captura = new Date()
-    deliverWebhook({ url, headers: {} }, 'MESSAGES_UPSERT', payload)?.then(r => {
-      if (r?.ok) {
-        this.sync.capturaOk = new Date()
-        this.sync.capturaErro = null
-      } else if (r) this.sync.capturaErro = r.erro
-    })
+    for (const a of autos) this.engine.onMessage(a, msg)
   }
 
   // --- ofertas ---
 
-  /** Grava uma oferta. Do n8n, o número dono sai de quem capturou; do fluxo do painel, vem junto. */
-  async addOffer(body, owner = null) {
-    if (!owner) this.sync.oferta = new Date()
+  /** Grava uma oferta na fila do número dono (o fluxo ou a busca própria dizem qual é). */
+  async addOffer(body, owner) {
     const o = offerInput(body)
-    o.automation = owner || this.ownerOf(o.source_instance)
+    o.automation = owner
     const cols = Object.keys(o)
     const { rows } = await query(
       `INSERT INTO aff_offers (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})
@@ -757,12 +664,6 @@ export class Afiliados {
     )
     if (!rows.length) return { criada: false, duplicada: true }
     return { criada: true, oferta: offerView(rows[0]) }
-  }
-
-  /** Dono de uma oferta vinda do n8n: a automação (pelo n8n) que esse número alimenta. */
-  ownerOf(reader) {
-    const list = this.automationsDe(null).filter(a => a.engine === 'n8n')
-    return (reader && list.find(a => this.readersOf(a).includes(reader))?.name) || list[0]?.name || (this.autos.size === 1 ? this.automations()[0].name : null)
   }
 
   async offerExists(owner, chave) {
@@ -1011,48 +912,6 @@ export class Afiliados {
     return rows[0] ? offerView(rows[0]) : null
   }
 
-  /** Chamado pelo n8n a cada 2 min: passa pelos números que usam o n8n e reserva a oferta de quem está na hora. */
-  async tick(now = Date.now()) {
-    this.lastTickAt = new Date(now)
-    await this.expireStale()
-    const list = this.automationsDe(null).filter(a => a.engine === 'n8n')
-    if (!list.length) return { postar: false, motivo: 'nenhum número usa o n8n' }
-    const motivos = []
-    // começa por um número diferente a cada sonda, para nenhum ficar sempre por último
-    for (let i = 0; i < list.length; i++) {
-      const a = list[(this.rr + i) % list.length]
-      const bloqueio = this.sendBlocker(a)
-      if (bloqueio && !a.cfg.envioPausado) {
-        a.lastDecision = { postar: false, motivo: bloqueio, em: this.lastTickAt }
-        motivos.push(`${a.name}: ${bloqueio}`)
-        continue
-      }
-      const estado = await this.ritmoState(a)
-      const temFila = (await this.readyCount(a)) > 0
-      const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz })
-      a.lastDecision = { postar: d.postar, motivo: d.motivo, em: this.lastTickAt }
-      if (!d.postar) {
-        motivos.push(`${a.name}: ${d.motivo}`)
-        continue
-      }
-      const o = await this.claimOffer(a)
-      if (!o) {
-        motivos.push(`${a.name}: fila vazia`)
-        continue
-      }
-      this.rr = (this.rr + i + 1) % list.length
-      return {
-        postar: true,
-        numero: a.name,
-        oferta: { id: o.id, loja: o.loja, legenda: o.legenda },
-        // espera de 1 a 2 min antes de postar: a sonda roda em minuto par, a postagem não
-        esperarSegundos: rand(60, 120),
-        resumo: `${a.name} | post ${d.enviadosHoje + 1}/${d.R.postsPorDia} | faixa ${d.faixa} | intervalo ${d.intervalo} min | ritmo ${d.R.modo}`
-      }
-    }
-    return { postar: false, motivo: motivos.join(' · ') }
-  }
-
   /**
    * Posta uma oferta no grupo de destino do número dono. Pelo fluxo (depois de reservar) ou pelo painel
    * (manual = "Postar agora"). Tenta a foto/vídeo da mensagem original; se não der, a foto do produto; no manual, aceita só texto.
@@ -1153,21 +1012,6 @@ export class Afiliados {
     if (!a) return { ativo: false, porDia: AUTO_DEFAULT.statusPorDia, feitosHoje: 0, motivo: 'desligado', proximoEm: null }
     const d = decideStatus({ cfg: a.cfg, estado: await this.statusState(a), tz: this.tz })
     return { ativo: !!a.cfg.statusAtivo, porDia: d.porDia, feitosHoje: d.feitos, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
-  }
-
-  /** A cada minuto, para os números pelo n8n: quando é hora, posta no status a oferta enviada mais recente. */
-  async statusTick() {
-    for (const a of this.automationsDe(null)) {
-      if (a.engine !== 'n8n' || a.statusBusy || !a.cfg.statusAtivo || this.sendBlocker(a)) continue
-      const d = decideStatus({ cfg: a.cfg, estado: await this.statusState(a), tz: this.tz })
-      if (!d.postar) continue
-      a.statusBusy = true
-      try {
-        await this.statusFor(a)
-      } finally {
-        a.statusBusy = false
-      }
-    }
   }
 
   /** Posta no status do número uma oferta (a informada ou a última enviada ao grupo que ainda não foi). */
@@ -1493,16 +1337,6 @@ export class Afiliados {
       }
     }
 
-    // aparece quando algum número roda pelo n8n ou quando o n8n está chamando (stack com n8n ligado)
-    if (dono === null && (list.some(a => a.engine === 'n8n') || (!numero && this.lastTickAt))) {
-      const url = this.captureUrl()
-      const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
-      if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
-      else if (tickAge === null) add('n8n', false, 'n8n', 'O fluxo ainda não chamou o Ballys desde que ele iniciou (a sonda roda a cada 2 min).', 'aviso')
-      else if (tickAge > 6 * 60_000) add('n8n', false, 'n8n', `A última sonda foi há ${Math.round(tickAge / 60_000)} min. O fluxo está ativo?`)
-      else add('n8n', true, 'n8n', `Fluxo ativo · última sonda há ${Math.max(1, Math.round(tickAge / 60_000))} min`)
-    }
-
     const up = numero ? [numero] : []
     const uw = numero ? 'automation = $1' : this.scopeSql(dono, up, 'automation')
     const { rows } = await query(`SELECT max(created_at) AS ultima FROM aff_offers WHERE ${uw}`, up)
@@ -1531,7 +1365,7 @@ export class Afiliados {
     return items
   }
 
-  /** Checagem diária (o n8n às 23:30 ou o nó "Checar problemas"): só devolve texto quando algo está errado. */
+  /** Checagem diária (o nó "Checar problemas" do fluxo): só devolve texto quando algo está errado. */
   async report(numero = null, dono = null) {
     if (numero) dono = this.dono(numero)
     const c = this.cfgDe(dono)
