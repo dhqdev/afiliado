@@ -2,8 +2,9 @@
 // Usa os ajudantes do app.js (api, esc, icon, momo...), carregado logo depois deste arquivo.
 /* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
    STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isGlobal, updateCard, paintUpdate, workspace,
-   paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents */
-/* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS */
+   paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
+   instances, numFilter, refreshAutos, autos */
+/* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon */
 
 const AF_ICONS = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -131,7 +132,7 @@ async function renderOverview() {
       </div>
       <div id="ov-body"><p class="muted">Carregando…</p></div>
     </section>`
-  $('#ov-date').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
+  $('#ov-date').textContent = `${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${numFilter() || 'todos os números'}`
   $('#ov-days').addEventListener('click', e => {
     const b = e.target.closest('button[data-val]')
     if (!b) return
@@ -142,8 +143,9 @@ async function renderOverview() {
   $('#ov-pause').addEventListener('click', async () => {
     const paused = afState.data?.envioPausado
     try {
-      await api('/afiliados/pausa', { method: 'POST', body: { pausado: !paused } })
-      toast(paused ? 'Envio retomado' : 'Envio pausado. A captura continua.')
+      await api('/afiliados/pausa', { method: 'POST', body: { pausado: !paused, numero: numFilter() || undefined } })
+      const quem = numFilter() ? ` do ${numFilter()}` : ' de todos os números'
+      toast(paused ? `Envio${quem} retomado` : `Envio${quem} pausado. A captura continua.`)
       await loadOverview()
     } catch (err) {
       toast(err.message)
@@ -154,8 +156,8 @@ async function renderOverview() {
 
 async function loadOverview() {
   const [data, ultimas, sync] = await Promise.all([
-    api(`/afiliados/visao?dias=${afState.dias}`),
-    api('/afiliados/ofertas?limit=14'),
+    api(`/afiliados/visao?dias=${afState.dias}${numQs()}`),
+    api(`/afiliados/ofertas?limit=14${numQs()}`),
     api('/afiliados/sync').catch(() => null)
   ])
   afState.data = data
@@ -237,7 +239,7 @@ function paintOverview(d, ultimas) {
       </div>
       <div class="ov-side">
         ${healthCard(d.saude)}
-        ${n8nCard(afState.sync)}
+        ${afState.sync?.usado ? n8nCard(afState.sync) : ''}
         <div id="upd-slot"></div>
         ${groupCard(d.grupo)}
       </div>
@@ -290,9 +292,10 @@ function n8nCard(s) {
   </a>`
 }
 
-/** Para onde levar quem toca em "ajustar" num ponto da Saúde. */
+/** Para onde levar quem toca em "ajustar" num ponto da Saúde (chave:número leva já com o número escolhido). */
 function healthLink(chave) {
-  return ({
+  const [k, num] = String(chave).split(':')
+  const to = ({
     postador: '#/automacao/envio',
     destino: '#/automacao/envio',
     'cookie-ml': '#/automacao/contas',
@@ -300,9 +303,15 @@ function healthLink(chave) {
     shopee: '#/automacao/contas',
     tags: '#/automacao/contas',
     n8n: '#/automacao/n8n',
-    leitores: '#/automacao/grupos'
-  })[chave] || ''
+    leitores: '#/automacao/grupos',
+    fluxo: '#/fluxo',
+    status: '#/automacao/status'
+  })[k]
+  return to ? `${to}${num ? `?n=${enc(num)}` : ''}` : ''
 }
+
+/** ?numero=... das telas que filtram pelo número do topo (vazio = todos). */
+const numQs = () => (numFilter() ? `&numero=${enc(numFilter())}` : '')
 
 /** Saúde: o que precisa de atenção aparece inteiro; o que está em dia vira uma linha só. */
 function healthCard(list) {
@@ -335,8 +344,9 @@ function numberCard(n) {
 
 function groupCard(g) {
   if (!g) {
+    const varios = !numFilter() && autos.length > 1
     return `<div class="card"><div class="card-title">${icon('users')}<b>Seu grupo</b></div>
-      <p class="muted">Escolha o grupo de destino em <a href="#/automacao/envio">Automação › Envio</a> para acompanhar entradas e saídas.</p></div>`
+      <p class="muted">${varios ? 'Cada número posta num grupo: escolha um número no topo para ver o dele.' : 'Escolha o grupo de destino em <a href="#/automacao/envio">Automação › Envio</a> para acompanhar entradas e saídas.'}</p></div>`
   }
   const ent = g.entradas.reduce((a, b) => a + b, 0)
   const sai = g.saidas.reduce((a, b) => a + b, 0)
@@ -489,7 +499,7 @@ async function renderOffers() {
   if (qs.has('status')) st.status = qs.get('status')
   $('#view').innerHTML = `
     <section class="view af">
-      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">Tudo o que foi capturado nos grupos acompanhados, com o seu link. As ofertas com mais de ${retencao()} dias são apagadas sozinhas.</p></div></div>
+      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. As ofertas com mais de ${retencao()} dias são apagadas sozinhas.</p></div></div>
       <div class="kpis" id="of-kpis"></div>
       <div class="toolbar">
         <div class="seg" id="of-status">${OFFER_FILTERS.map(([v, l]) => `<button type="button" data-val="${v}" class="${st.status === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -521,7 +531,7 @@ async function renderOffers() {
 /** Números da semana em cima da lista: quanto entrou, quanto saiu, o que espera e o que deu erro. */
 async function paintOfferKpis() {
   try {
-    const d = await api(`/afiliados/visao?dias=${retencao()}`)
+    const d = await api(`/afiliados/visao?dias=${retencao()}${numQs()}`)
     const sum = k => d.serie.reduce((a, s) => a + (s[k] || 0), 0)
     const kpi = (label, value, sub, cls = '') => `<div class="kpi ${cls}"><small>${label}</small><b>${value}</b><span>${sub}</span></div>`
     const el = $('#of-kpis')
@@ -540,6 +550,7 @@ async function loadOffers(reset) {
   if (st.status) params.set('status', st.status)
   if (st.loja) params.set('loja', st.loja)
   if (st.q) params.set('q', st.q)
+  if (numFilter()) params.set('numero', numFilter())
   if (!reset && st.list.length) params.set('antes', st.list[st.list.length - 1].id)
   const page = await api(`/afiliados/ofertas?${params}`)
   st.list = reset ? page : st.list.concat(page)
@@ -557,13 +568,15 @@ function refreshOffersList() {
   if (route.view === 'overview') { afState.loadedAt = 0; updateOverview() }
 }
 
-// --- Automação: escolha o número em cima e veja tudo dele; embaixo, o que vale para todos ---
+// --- Automação: tudo do número escolhido no topo; embaixo, o que vale para todos ---
 
 const AUTO_SECTIONS = [
   {
     group: 'Este número',
     items: [
-      ['envio', 'Envio', 'send', 'Se ele posta as ofertas e em qual grupo'],
+      ['envio', 'Envio', 'send', 'Se ele posta, em qual grupo e quem roda'],
+      ['fluxo', 'Fluxo', 'nodes', 'O caminho das ofertas, nó por nó'],
+      ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
       ['grupos', 'Grupos', 'users', 'De quais grupos ele copia ofertas'],
       ['status', 'Status do WhatsApp', 'story', 'Status automático e postar na mão'],
       ['comportamento', 'Comportamento', 'sliders', 'Ritmo humano, ligações e leitura']
@@ -572,9 +585,9 @@ const AUTO_SECTIONS = [
   {
     group: 'Vale para todos',
     items: [
-      ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
       ['contas', 'Contas de afiliado', 'tag', 'Shopee, Amazon e Mercado Livre'],
-      ['n8n', 'Fluxo do n8n', 'flow', 'A sincronia entre o painel e o n8n']
+      ['geral', 'Captura e alertas', 'alert', 'Ligar a captura e o número de alerta'],
+      ['n8n', 'Fluxo do n8n', 'flow', 'Para os números que rodam pelo n8n']
     ]
   },
   {
@@ -585,26 +598,20 @@ const AUTO_SECTIONS = [
     ]
   }
 ]
-const NUMBER_SECS = ['envio', 'grupos', 'status', 'comportamento', 'webhook', 'websocket']
-const SAVED_MSG = 'Salvo · o n8n usa na próxima rodada'
+const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'comportamento', 'webhook', 'websocket']
+const SAVED_MSG = 'Salvo'
 const FLOW_JSON = 'https://github.com/dhqdev/afiliado/blob/main/integrations/n8n/afiliado-em-uso.json'
 
-/** Papel do número na fileira de cima: posta, lê grupos ou nenhum dos dois. */
-function autoRole(i) {
-  const r = []
-  if (afState.cfg?.instanciaEnvio === i.name) r.push('Posta')
-  if (i.watchedGroups > 0) r.push(`Lê ${i.watchedGroups} grupo${i.watchedGroups > 1 ? 's' : ''}`)
-  return esc(r.join(' · ') || (i.status === 'open' ? 'Sem papel' : STATUS[i.status]?.label || i.status))
-}
-
 async function renderAutomation(prev) {
-  const [cfg] = await Promise.all([api('/afiliados/config'), refreshInstances()])
+  await refreshInstances()
+  const inst = currentNum()
+  const [cfg, auto] = await Promise.all([api('/afiliados/config'), inst ? api(`/afiliados/automacoes/${enc(inst.name)}`) : null])
   afState.cfg = cfg
+  afState.auto = auto
   const ws = workspace({
-    role: autoRole,
     view: 'automation',
     title: 'Automação',
-    desc: 'Escolha o número e veja tudo dele. Tudo salva sozinho e o n8n pega na próxima rodada.',
+    desc: 'Tudo do número escolhido no topo: cada número posta no grupo dele, no ritmo dele. Salva sozinho.',
     extra: '<span id="sync-chip"></span>',
     base: '#/automacao',
     sections: AUTO_SECTIONS,
@@ -613,7 +620,7 @@ async function renderAutomation(prev) {
   })
   paintSyncChip()
   if (!ws) return
-  const inst = currentNum()
+  if (ws.key === 'fluxo') return location.replace('#/fluxo')
   if (NUMBER_SECS.includes(ws.key) && !inst) return noNumber(ws.pane)
   await (AUTO_RENDER[ws.key] || AUTO_RENDER.envio)(inst, ws.pane, cfg)
 }
@@ -629,23 +636,39 @@ async function paintSyncChip() {
     return
   }
   const el = $('#sync-chip')
-  if (el) el.innerHTML = syncChip(afState.sync)
+  // só faz sentido mostrar a sincronia quando algum número roda pelo n8n
+  if (el) el.innerHTML = afState.sync.usado ? syncChip(afState.sync) : ''
 }
 
-/** Lê os campos que mudaram e salva só eles (o servidor junta com o resto). */
-async function saveCfg(form, names, extra = {}) {
-  const body = { ...extra }
+/** Valores dos campos que mudaram (caixas com o mesmo nome viram lista). */
+function formValues(form, names) {
+  const body = {}
   for (const n of names) {
     const el = form.elements[n]
     if (!el || n.startsWith('_')) continue
-    if (el instanceof RadioNodeList) body[n] = el.value
-    else if (el.type === 'checkbox') body[n] = el.checked
+    if (el instanceof RadioNodeList) {
+      const list = [...el]
+      body[n] = list[0]?.type === 'checkbox' ? list.filter(x => x.checked).map(x => x.value) : el.value
+    } else if (el.type === 'checkbox') body[n] = el.dataset.multi !== undefined ? (el.checked ? [el.value] : []) : el.checked
     else body[n] = el.value
   }
+  return body
+}
+
+/** Salva o que vale para todos os números (contas, alertas, n8n). */
+async function saveCfg(form, names, extra = {}) {
+  const body = { ...formValues(form, names), ...extra }
   if ('shopeeAppSecret' in body && !body.shopeeAppSecret) delete body.shopeeAppSecret
   if (!Object.keys(body).length) return afState.cfg
   afState.cfg = await api('/afiliados/config', { method: 'PUT', body })
   return afState.cfg
+}
+
+/** Salva o que é só do número (grupo, ritmo, status...). */
+async function saveAuto(name, body) {
+  afState.auto = await api(`/afiliados/automacoes/${enc(name)}`, { method: 'PUT', body })
+  refreshAutos().then(paintNumPicker)
+  return afState.auto
 }
 
 /** Lista os grupos de um número num <select>, sem os acompanhados (o destino nunca é capturado de volta). */
@@ -661,83 +684,120 @@ async function fillGroups(sel, name, cur) {
   }
 }
 
-// Envio: este número posta? em qual grupo? e as chaves gerais de captura e pausa
-function secEnvio(inst, pane, cfg) {
-  const posts = cfg.instanciaEnvio === inst.name
-  const other = cfg.instanciaEnvio && !posts ? cfg.instanciaEnvio : ''
+/** Seção de um número que ainda não posta: o atalho para ligar. */
+const notPosting = (inst, what) => `<div class="card"><p class="muted">O <b>${esc(inst.name)}</b> ainda não posta ofertas, então ${what}. <a href="#/automacao/envio">Ligar em Envio</a>.</p></div>`
+
+// Envio: este número posta? em qual grupo? quem roda o fluxo dele e de quais números ele lê
+function secEnvio(inst, pane) {
+  const a = afState.auto
+  const c = a.config
+  const posts = a.existe
+  const others = instances.filter(i => i.name !== inst.name)
+  const leitores = c.leitores?.length ? c.leitores : [inst.name]
   pane.innerHTML = `${paneHead('Envio', `O que o <b>${esc(inst.name)}</b> faz com as ofertas.`, saveBadge)}
     <form id="au-form" class="stack">
       <div class="card">
-        ${toggleRow('_posta', 'Este número posta as ofertas', other ? `Hoje quem posta é o <b>${esc(other)}</b>. Ligando aqui, passa a ser este (só um número posta por vez).` : 'Manda as ofertas no seu grupo, no ritmo de Ritmo e horário. Só um número posta por vez.', posts)}
-        <label class="field" id="au-dest" ${posts ? '' : 'hidden'}><span>Grupo de destino</span>
-          <select name="grupoDestino" id="au-group"><option value="${esc(cfg.grupoDestino)}">${esc(cfg.grupoDestino || 'Escolha…')}</option></select>
-          ${hint('Onde as ofertas são postadas. O número precisa estar no grupo (e ser admin, se só admins postam). O destino nunca é capturado de volta.')}</label>
+        ${toggleRow('_posta', 'Este número posta ofertas', 'Posta no grupo dele, no ritmo dele e com o fluxo dele. Vários números podem postar ao mesmo tempo, cada um no seu grupo.', posts)}
+        ${a.alimenta?.length ? `<p class="note">Os grupos deste número alimentam o <b>${a.alimenta.map(esc).join(', ')}</b>.</p>` : ''}
       </div>
-      <div class="card">
-        <div class="card-title">${aficon('inbox')}<b>Captura</b></div>
-        <p class="muted">${inst.watchedGroups
-          ? `Lê ofertas de <b>${inst.watchedGroups}</b> grupo${inst.watchedGroups > 1 ? 's' : ''}. <a href="#/automacao/grupos">Ver os grupos</a>`
-          : 'Não lê nenhum grupo. <a href="#/automacao/grupos">Escolha os grupos</a> de onde ele copia ofertas.'}</p>
-      </div>
-      <div class="card">
-        <div class="card-title">${icon('sliders')}<b>Para todos os números</b></div>
-        ${toggleRow('ativo', 'Capturar ofertas', 'Repassa ao n8n as mensagens com link dos grupos acompanhados. Desligado, nada novo entra na fila.', cfg.ativo)}
-        ${toggleRow('envioPausado', 'Pausar envio', 'A captura continua; nada é postado até você retomar.', cfg.envioPausado)}
-        <label class="field"><span>Número para alertas <span class="opt">(opcional)</span></span><input name="numeroAlerta" value="${esc(cfg.numeroAlerta)}" placeholder="5519999999999" inputmode="tel">
-          ${hint('Às 23:30 o fluxo confere tudo e só manda mensagem para este número se algo estiver errado.')}</label>
+      <div class="stack" id="au-posta" ${posts ? '' : 'hidden'}>
+        <div class="card">
+          <div class="card-title">${icon('send')}<b>Para onde</b></div>
+          <label class="field"><span>Grupo de destino</span>
+            <select name="grupoDestino" id="au-group"><option value="${esc(c.grupoDestino)}">${esc(c.grupoDestino || 'Escolha…')}</option></select>
+            ${hint('Onde as ofertas deste número são postadas. Ele precisa estar no grupo (e ser admin, se só admins postam). Cada número tem o seu grupo.')}</label>
+          ${toggleRow('envioPausado', 'Pausar o envio deste número', 'A captura continua; nada é postado até você retomar.', c.envioPausado)}
+          ${toggleRow('ativo', 'Capturar ofertas para este número', 'Desligado, nada novo entra na fila dele.', c.ativo)}
+        </div>
+        <div class="card">
+          <div class="card-title">${icon('users')}<b>De onde vêm as ofertas</b></div>
+          <div class="field"><span>Ler os grupos acompanhados de</span>
+            <div class="fx-chips">${[inst, ...others].map(i => `<label class="fx-chip"><input type="checkbox" name="leitores" value="${esc(i.name)}" ${leitores.includes(i.name) ? 'checked' : ''}><span>${esc(i.name)}${i.name === inst.name ? ' (este)' : ''} · ${fmtNum(i.watchedGroups)} grupos</span></label>`).join('')}</div>
+            ${hint('Dá para usar outro número só como leitor (ele lê os grupos e este posta), o que protege o número que posta.')}</div>
+        </div>
+        <div class="card">
+          <div class="card-title">${icon('nodes')}<b>Quem roda</b></div>
+          <div class="pace-pick" id="au-motor">
+            <label class="pace ${a.motor === 'interno' ? 'on' : ''}"><input type="radio" name="_motor" value="interno" ${a.motor === 'interno' ? 'checked' : ''}><b>Este painel</b><small>O fluxo do painel troca os links e posta. Sem n8n.</small></label>
+            <label class="pace ${a.motor === 'n8n' ? 'on' : ''}"><input type="radio" name="_motor" value="n8n" ${a.motor === 'n8n' ? 'checked' : ''}><b>n8n</b><small>Como era antes: o fluxo do n8n converte e chama o painel.</small></label>
+          </div>
+          <a class="small-link" href="#/fluxo">${icon('nodes')}Abrir o fluxo deste número ${icon('chevron')}</a>
+        </div>
       </div>
     </form>`
   const form = $('#au-form')
-  if (posts) fillGroups($('#au-group'), inst.name, cfg.grupoDestino)
+  if (posts) fillGroups($('#au-group'), inst.name, c.grupoDestino)
   autoSave(form, async names => {
-    const extra = {}
     if (names.includes('_posta')) {
       const on = form._posta.checked
-      if (on) extra.instanciaEnvio = inst.name
-      else if (afState.cfg.instanciaEnvio === inst.name) extra.instanciaEnvio = ''
-      $('#au-dest').hidden = !on
-      if (on) fillGroups($('#au-group'), inst.name, afState.cfg.grupoDestino)
+      if (!on && !confirm(`O ${inst.name} para de postar e o fluxo dele é apagado. As ofertas já capturadas continuam em Ofertas. Continuar?`)) {
+        form._posta.checked = true
+        return
+      }
+      if (on) {
+        await saveAuto(inst.name, { motor: 'interno' })
+        fillGroups($('#au-group'), inst.name, '')
+      } else {
+        await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'DELETE' })
+        afState.auto = await api(`/afiliados/automacoes/${enc(inst.name)}`)
+        refreshAutos().then(paintNumPicker)
+      }
+      $('#au-posta').hidden = !on
+      return
     }
-    await saveCfg(form, names, extra)
-    paintNumPicker()
+    if (names.includes('_motor')) {
+      const motor = form._motor.value
+      $$('#au-motor .pace').forEach(p => p.classList.toggle('on', p.querySelector('input').checked))
+      await saveAuto(inst.name, { motor })
+    }
+    const body = formValues(form, names.filter(n => n !== '_motor'))
+    if (Object.keys(body).length) await saveAuto(inst.name, { config: body })
   }, SAVED_MSG)
 }
 
-// Status do WhatsApp: o automático (ofertas no status do número que posta) e o feito na mão
-async function secStatus(inst, pane, cfg) {
-  const posts = cfg.instanciaEnvio === inst.name
+// Status do WhatsApp: o automático (ofertas no status do número) e o feito na mão
+async function secStatus(inst, pane) {
+  const a = afState.auto
+  const c = a.config
   pane.innerHTML = `${paneHead('Status do WhatsApp', `Ofertas no status e status feitos na mão no <b>${esc(inst.name)}</b>.`, saveBadge)}
-    <form class="card" id="au-form">
+    ${a.existe ? `<form class="card" id="au-form">
       <div class="card-title">${aficon('story')}<b>Status automático das ofertas</b></div>
-      ${posts ? '' : `<p class="note">O status automático sai no número que posta (${cfg.instanciaEnvio ? `hoje, o <b>${esc(cfg.instanciaEnvio)}</b>` : 'nenhum escolhido ainda'}). Para usar este, ligue <a href="#/automacao/envio">Envio › Este número posta</a>.</p>`}
-      ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', cfg.statusAtivo)}
+      ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', c.statusAtivo)}
       <div class="grid-2">
-        <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(cfg.statusPorDia)}">
+        <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(c.statusPorDia)}">
           ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
         <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
       </div>
-    </form>
+    </form>` : notPosting(inst, 'não tem status automático')}
     <div id="st-manual" class="stack"></div>`
-  autoSave($('#au-form'), names => saveCfg($('#au-form'), names), SAVED_MSG)
-  api('/afiliados/status').then(st => {
-    const el = $('#au-status')
-    if (!el) return
-    const quando = st.proximoEm && new Date(st.proximoEm).toDateString() !== new Date().toDateString() ? 'amanhã ' : ''
-    const prox = st.proximoEm && st.motivo !== 'desligado' ? ` · próximo ${new Date(st.proximoEm) <= new Date() ? 'em instantes' : `${quando}às ${clock(st.proximoEm)}`}` : ''
-    el.textContent = st.ativo ? `${st.feitosHoje} de ${st.porDia} postados${prox}` : 'Desligado'
-  }).catch(() => {})
+  if (a.existe) {
+    autoSave($('#au-form'), names => saveAuto(inst.name, { config: formValues($('#au-form'), names) }), SAVED_MSG)
+    api(`/afiliados/status?numero=${enc(inst.name)}`).then(st => {
+      const el = $('#au-status')
+      if (!el) return
+      const quando = st.proximoEm && new Date(st.proximoEm).toDateString() !== new Date().toDateString() ? 'amanhã ' : ''
+      const prox = st.proximoEm && st.motivo !== 'desligado' ? ` · próximo ${new Date(st.proximoEm) <= new Date() ? 'em instantes' : `${quando}às ${clock(st.proximoEm)}`}` : ''
+      el.textContent = st.ativo ? `${st.feitosHoje} de ${st.porDia} postados${prox}` : 'Desligado'
+    }).catch(() => {})
+  }
   await tabStatus(inst, $('#st-manual'))
 }
 
-// Ritmo e horário: quantos posts, de quanto em quanto tempo e em que janela do dia
-function secRitmo(inst, pane, cfg) {
-  const num = (k, label, help) => `<label class="field"><span>${label}</span><input name="${k}" type="number" min="1" inputmode="numeric" value="${esc(cfg[k])}">${help ? hint(help) : ''}</label>`
-  pane.innerHTML = `${paneHead('Ritmo e horário', 'Vale para o número que posta. Ritmo de pessoa: intervalos sorteados, mais curtos no almoço e à noite, com pulos aleatórios.', saveBadge)}
+// Ritmo e horário do número: quantos posts, de quanto em quanto tempo e em que janela do dia
+function secRitmo(inst, pane) {
+  const a = afState.auto
+  const c = a.config
+  if (!a.existe) {
+    pane.innerHTML = `${paneHead('Ritmo e horário', '')}${notPosting(inst, 'não tem ritmo')}`
+    return
+  }
+  const num = (k, label, help) => `<label class="field"><span>${label}</span><input name="${k}" type="number" min="1" inputmode="numeric" value="${esc(c[k])}">${help ? hint(help) : ''}</label>`
+  pane.innerHTML = `${paneHead('Ritmo e horário', `Só do <b>${esc(inst.name)}</b>. Ritmo de pessoa: intervalos sorteados, mais curtos no almoço e à noite, com pulos aleatórios.`, saveBadge)}
     <form id="au-form" class="stack">
       <div class="card">
         <div class="card-title">${icon('clock')}<b>Ritmo da postagem</b></div>
-        <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${cfg.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${cfg.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
-        <div class="grid-2" id="au-custom" ${cfg.ritmo === 'personalizado' ? '' : 'hidden'}>
+        <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${c.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${c.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
+        <div class="grid-2" id="au-custom" ${c.ritmo === 'personalizado' ? '' : 'hidden'}>
           ${num('postsPorDia', 'Máximo de posts por dia')}
           ${num('intervaloMin', 'Intervalo mínimo (min)')}
           ${num('intervaloMax', 'Intervalo máximo (min)')}
@@ -748,8 +808,8 @@ function secRitmo(inst, pane, cfg) {
       <div class="card">
         <div class="card-title">${icon('clock')}<b>Horário</b></div>
         <div class="grid-2">
-          <label class="field"><span>Começa às</span><input name="horaInicio" type="time" value="${esc(cfg.horaInicio)}"></label>
-          <label class="field"><span>Termina às</span><input name="horaFim" type="time" value="${esc(cfg.horaFim)}"></label>
+          <label class="field"><span>Começa às</span><input name="horaInicio" type="time" value="${esc(c.horaInicio)}"></label>
+          <label class="field"><span>Termina às</span><input name="horaFim" type="time" value="${esc(c.horaFim)}"></label>
         </div>
         ${num('idadeMaximaHoras', 'Idade máxima da oferta (horas)', 'Ofertas mais velhas não são postadas (costumam ter acabado).')}
         <p class="note" id="au-next"></p>
@@ -760,15 +820,26 @@ function secRitmo(inst, pane, cfg) {
     $$('#au-ritmo .pace').forEach(p => p.classList.toggle('on', p.querySelector('input').checked))
     $('#au-custom').hidden = e.target.value !== 'personalizado'
   })
-  const next = () => api('/afiliados/ritmo').then(r => {
+  const next = () => api(`/afiliados/ritmo?numero=${enc(inst.name)}`).then(r => {
     const el = $('#au-next')
     if (el) el.innerHTML = `Hoje: <b>${fmtNum(r.enviadosHoje)}</b> de ${fmtNum(r.postsPorDia)} posts. ${r.proximoEm ? `Próximo ${relTime(r.proximoEm, { future: true })} (${clock(r.proximoEm)}).` : esc(r.motivo || '')}`
   }).catch(() => {})
   next()
   autoSave(form, async names => {
-    await saveCfg(form, names)
+    await saveAuto(inst.name, { config: formValues(form, names) })
     next()
   }, SAVED_MSG)
+}
+
+// Captura e alertas: as chaves gerais
+function secGeral(inst, pane, cfg) {
+  pane.innerHTML = `${paneHead('Captura e alertas', 'Vale para todos os números.', saveBadge)}
+    <form id="au-form" class="card">
+      ${toggleRow('ativo', 'Capturar ofertas', 'Liga a leitura dos grupos acompanhados de todos os números. Desligado, nada novo entra em fila nenhuma.', cfg.ativo)}
+      <label class="field"><span>Número para alertas <span class="opt">(opcional)</span></span><input name="numeroAlerta" value="${esc(cfg.numeroAlerta)}" placeholder="5519999999999" inputmode="tel">
+        ${hint('Às 23:30 o fluxo de cada número confere tudo e só manda mensagem para cá se algo estiver errado.')}</label>
+    </form>`
+  autoSave($('#au-form'), names => saveCfg($('#au-form'), names), SAVED_MSG)
 }
 
 // Contas de afiliado: uma caixa por loja com o que ela precisa
@@ -872,7 +943,9 @@ function syncRows(s) {
 async function secN8n(inst, pane, cfg) {
   const info = await api('/afiliados/info')
   afState.sync = info.n8n.sync
-  pane.innerHTML = `${paneHead('Fluxo do n8n', 'O painel e o n8n conversam sozinhos: o painel manda as capturas, o n8n converte os links e devolve as ofertas, e a cada 2 minutos pergunta se é hora de postar.', saveBadge)}
+  const pelo = autos.filter(a => a.motor === 'n8n').map(a => a.numero)
+  pane.innerHTML = `${paneHead('Fluxo do n8n', 'Para os números que rodam pelo n8n: o painel manda as capturas, o n8n converte os links e devolve as ofertas, e a cada 2 minutos pergunta se é hora de postar.', saveBadge)}
+    <p class="note">${pelo.length ? `Rodam pelo n8n hoje: <b>${pelo.map(esc).join(', ')}</b>. Os outros números usam o fluxo do próprio painel (em <a href="#/fluxo">Fluxo</a>).` : 'Nenhum número roda pelo n8n: todos usam o fluxo do próprio painel. Esta parte fica só como reserva.'}</p>
     <div class="card">
       <div class="card-head"><div class="card-title">${icon('flow')}<b>Sincronia</b></div>${syncChip(info.n8n.sync)}</div>
       <div id="sync-rows">${syncRows(info.n8n.sync)}</div>
@@ -900,6 +973,7 @@ async function secN8n(inst, pane, cfg) {
 
 const AUTO_RENDER = {
   envio: secEnvio,
+  geral: secGeral,
   grupos: (inst, pane) => tabGroups(inst, pane),
   status: secStatus,
   comportamento: (inst, pane) => tabComportamento(inst, pane),

@@ -1,8 +1,8 @@
 // Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho */
-/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus */
+/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho, renderFlow */
+/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -87,6 +87,7 @@ const ICON = {
   plus: 'M12 5v14M5 12h14',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
   bot: 'M12 8V4M8 4h8M5 8h14v11H5zM9 13h.01M15 13h.01M9 16h6',
+  nodes: 'M3 6h6v5H3zM15 13h6v5h-6zM9 8.5h3a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2M15 3h6v5h-6zM12 5.5h3',
   flow: 'M6 3v6M6 15v6M18 9v6M6 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9 12h6',
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6',
   cube: 'm12 3 8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5',
@@ -342,7 +343,7 @@ async function tick() {
       updateDashboard(inst)
     }
   }
-  if (route.view === 'automation' || route.view === 'bots') paintNumPicker()
+  paintSwitcher()
 }
 
 // abas que antes ficavam dentro de cada número e agora moram na Automação ou em Bots
@@ -377,6 +378,10 @@ function parseRoute() {
     if (query.get('n')) pickNum(query.get('n'))
     return { view: 'automation', sec: parts[1] || null }
   }
+  if (first === 'fluxo') {
+    if (query.get('n')) pickNum(query.get('n'))
+    return { view: 'flow' }
+  }
   if (first === 'bots') return { view: 'bots', sec: parts[1] || null, sub: parts[2] || null }
   return { view: 'overview' }
 }
@@ -391,9 +396,10 @@ const MAIN_NAV = [
   { view: 'offers', to: '#/ofertas', label: 'Ofertas', icon: 'tag', af: true },
   { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
   { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true },
+  { view: 'flow', to: '#/fluxo', label: 'Fluxo', icon: 'nodes', af: true, rail: true },
   { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
 const navItems = () => MAIN_NAV.filter(n => !n.af || isGlobal())
 
 function paintNav() {
@@ -430,7 +436,7 @@ function paintFrameLinks() {
 function markNav() {
   const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -453,7 +459,7 @@ function markNav() {
   } else if (route.view === 'bots' && route.sec) {
     title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
     back = route.sub ? `#/bots/${route.sec}` : '#/bots'
-  } else if (['guide', 'settings', 'bots'].includes(route.view)) back = '#/mais'
+  } else if (['guide', 'settings', 'bots', 'flow'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -482,6 +488,7 @@ function renderMore() {
     ${isGlobal() ? `<div><h4>Números</h4><div class="more-grid">
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
+      ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
       ${tile('href="#/bots"', 'bot', 'Bots')}
       ${tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar')}
     </div></div>` : ''}
@@ -515,6 +522,9 @@ async function render() {
   clearInterval(paneTimer)
   clearInterval(modalTimer)
   markNav()
+  closeSwitcher()
+  paintSwitcher()
+  if (isGlobal()) refreshAutos().then(paintSwitcher)
   if (prev.view !== route.view || prev.name !== route.name) $('#main').scrollTo({ top: 0 })
   try {
     if (route.view === 'guide') renderGuide()
@@ -525,11 +535,14 @@ async function render() {
     else if (route.view === 'offers') await renderOffers()
     else if (route.view === 'automation') await renderAutomation(prev)
     else if (route.view === 'bots') await renderBots(prev)
+    else if (route.view === 'flow') await renderFlow(prev)
     else if (route.view === 'metrics') await renderMetrics()
     else renderInstances()
   } catch (err) {
+    console.error(err)
     toast(err.message)
   }
+  paintSwitcher()
 }
 window.addEventListener('hashchange', render)
 
@@ -1606,46 +1619,124 @@ async function tabStatus(inst, pane) {
   })
 }
 
-// --- telas com um número escolhido em cima e as seções ao lado (Automação e Bots) ---
+// --- número escolhido no topo: muda o que Início, Ofertas, Automação, Fluxo e Bots mostram ---
 
 const NUM_KEY = 'afiliado.num'
 let selNum = ''
 try { selNum = localStorage.getItem(NUM_KEY) || '' } catch {}
+// automações (quem posta, por onde roda e quem alimenta quem), para o seletor dizer o papel de cada número
+let autos = []
 function pickNum(name) {
   selNum = name
   try { localStorage.setItem(NUM_KEY, name) } catch {}
 }
 const currentNum = () => instances.find(i => i.name === selNum) || instances[0] || null
+/** Início e Ofertas aceitam "Todos os números": '' = todos. */
+const numFilter = () => (instances.some(i => i.name === selNum) ? selNum : '')
+const SWITCH_VIEWS = ['overview', 'offers', 'automation', 'flow', 'bots']
+const ALL_VIEWS = ['overview', 'offers']
 
-// texto pequeno embaixo do nome na fileira de números (a Automação mostra se posta e se lê)
-let pickerRole = null
-
-/** Fileira de números: tocar escolhe de qual número é a tela. Repinta só quando algo mudou. */
-function paintNumPicker() {
-  const box = $('#num-pick')
-  if (!box) return
-  const cur = currentNum()
-  const html = instances.map(i => `<button type="button" role="tab" class="np${i.name === cur?.name ? ' on' : ''}" data-num="${esc(i.name)}" aria-selected="${i.name === cur?.name}">
-      ${avatar(i, 'sm')}<span class="np-text"><b>${esc(i.name)}</b><small>${pickerRole ? pickerRole(i) : esc(STATUS[i.status]?.label || i.status)}</small></span></button>`).join('')
-  if (box.dataset.html !== html) {
-    box.innerHTML = html
-    box.dataset.html = html
-  }
+async function refreshAutos() {
+  try {
+    autos = await api('/afiliados/automacoes')
+  } catch {}
 }
 
+/** O papel do número numa frase curta: posta (e por onde), lê quantos grupos e para quem. */
+function numRole(i) {
+  const a = autos.find(x => x.numero === i.name)
+  const feeds = autos.filter(x => x.numero !== i.name && x.leitores.includes(i.name)).map(x => x.numero)
+  const parts = []
+  if (a) parts.push(a.pausado ? 'Posta · pausado' : a.motor === 'n8n' ? 'Posta pelo n8n' : 'Posta')
+  if (i.watchedGroups) parts.push(`lê ${i.watchedGroups} grupo${i.watchedGroups > 1 ? 's' : ''}${feeds.length ? ` para ${feeds.join(', ')}` : ''}`)
+  return parts.join(' · ') || (i.status === 'open' ? 'Sem automação' : STATUS[i.status]?.label || i.status)
+}
+
+const allAvatar = (ic = 'grid') => `<span class="avatar sm nsw-all">${icon(ic)}</span>`
+
+/** Cartão do número no topo (notebook: barra de cima; celular: embaixo do título). */
+function paintSwitcher() {
+  const show = isGlobal() && instances.length > 0 && SWITCH_VIEWS.includes(route.view)
+  const all = ALL_VIEWS.includes(route.view) && !numFilter()
+  const cur = all ? null : currentNum()
+  const html = show
+    ? `<button type="button" class="nsw" data-nsw aria-haspopup="listbox" title="Trocar o número">
+      ${cur ? avatar(cur, 'sm') : allAvatar()}
+      <span class="nsw-text"><small class="nsw-cap">Número</small><b>${cur ? esc(cur.name) : 'Todos os números'}</b><small>${cur ? esc(numRole(cur)) : `${instances.length} número${instances.length > 1 ? 's' : ''} somados`}</small></span>
+      <svg class="nsw-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>`
+    : ''
+  for (const slot of $$('.nsw-slot')) {
+    slot.hidden = !show
+    if (slot.dataset.html === html) continue
+    slot.innerHTML = html
+    slot.dataset.html = html
+  }
+}
+// nome antigo: Automação e Bots chamavam a fileira de números
+const paintNumPicker = paintSwitcher
+
+function openSwitcher(btn) {
+  closeSwitcher()
+  const allOk = ALL_VIEWS.includes(route.view)
+  const curName = allOk ? numFilter() : currentNum()?.name
+  const row = (val, av, title, sub) => `<button type="button" role="option" class="nsw-row${val === curName ? ' on' : ''}" data-pick="${esc(val)}" aria-selected="${val === curName}">
+    ${av}<span class="nsw-text"><b>${title}</b><small>${sub}</small></span>${val === curName ? icon('check') : ''}</button>`
+  const pop = document.createElement('div')
+  pop.className = 'nsw-pop'
+  pop.id = 'nsw-pop'
+  pop.setAttribute('role', 'listbox')
+  pop.innerHTML = `<p class="side-label">${allOk ? 'Ver os dados de' : 'Gerenciar o número'}</p>
+    ${allOk ? row('', allAvatar(), 'Todos os números', 'Tudo somado') : ''}
+    ${instances.map(i => row(i.name, avatar(i, 'sm'), esc(i.name), esc(numRole(i)))).join('')}
+    <a class="nsw-row nsw-new" href="#/numeros?novo=1">${allAvatar('plus')}<span class="nsw-text"><b>Conectar outro número</b><small>Cada número tem o seu grupo, ritmo e fluxo</small></span></a>`
+  document.body.append(pop)
+  const r = btn.getBoundingClientRect()
+  pop.style.top = `${r.bottom + 8}px`
+  if (window.matchMedia('(max-width: 767px)').matches) pop.classList.add('sheet')
+  else pop.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - pop.offsetWidth - 12))}px`
+  btn.setAttribute('aria-expanded', 'true')
+  pop.addEventListener('click', e => {
+    if (e.target.closest('.nsw-new')) return closeSwitcher()
+    const b = e.target.closest('[data-pick]')
+    if (!b) return
+    closeSwitcher()
+    if (b.dataset.pick === curName) return
+    flushSaves()
+    pickNum(b.dataset.pick)
+    paintSwitcher()
+    render()
+  })
+  setTimeout(() => document.addEventListener('pointerdown', switcherOutside), 0)
+}
+function switcherOutside(e) {
+  if (!e.target.closest('#nsw-pop, [data-nsw]')) closeSwitcher()
+}
+function closeSwitcher() {
+  $('#nsw-pop')?.remove()
+  for (const b of $$('[data-nsw]')) b.removeAttribute('aria-expanded')
+  document.removeEventListener('pointerdown', switcherOutside)
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-nsw]')
+  if (!b) return
+  if ($('#nsw-pop')) closeSwitcher()
+  else openSwitcher(b)
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeSwitcher()
+})
+
 /**
- * Moldura da Automação e de Bots: título, fileira de números, seções ao lado (notebook) ou em lista
+ * Moldura da Automação e de Bots: título (o número vem do cartão no topo), seções ao lado (notebook) ou em lista
  * (celular, quando nenhuma seção está aberta) e o painel da seção. Devolve o painel, ou null no menu do celular.
  */
-function workspace({ view, title, desc, extra = '', base, sections, sec, prev, role = null }) {
-  pickerRole = role
+function workspace({ view, title, desc, extra = '', base, sections, sec, prev }) {
   const phone = window.matchMedia('(max-width: 767px)').matches
   const menu = !sec && phone
   const same = prev?.view === view && $('#pane')
   if (!same) {
     $('#view').innerHTML = `<section class="view ws">
       <div class="view-head"><div><h1>${title}</h1><p class="muted">${desc}</p></div><div class="head-actions" id="ws-extra">${extra}</div></div>
-      ${instances.length ? '<div class="num-pick" id="num-pick" role="tablist" aria-label="Número"></div>' : ''}
       <div class="ipage" id="ipage">
         <aside class="side"><nav class="side-nav" id="side-nav">${sections.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
           ${g.items.map(([k, label, ic]) => `<a href="${base}/${k}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}</nav></aside>
@@ -1654,17 +1745,9 @@ function workspace({ view, title, desc, extra = '', base, sections, sec, prev, r
             <span class="imenu-text"><b>${label}</b><small>${d}</small></span>${icon('chevron')}</a>`).join('')}</div></div>`).join('')}</div>
         <section class="pane" id="pane"></section>
       </div></section>`
-    $('#num-pick')?.addEventListener('click', e => {
-      const b = e.target.closest('[data-num]')
-      if (!b || b.dataset.num === currentNum()?.name) return
-      flushSaves()
-      pickNum(b.dataset.num)
-      paintNumPicker()
-      render()
-    })
     scrollTop()
   }
-  paintNumPicker()
+  paintSwitcher()
   $('#ipage').classList.toggle('menu-mode', menu)
   const key = sec || sections[0].items[0][0]
   for (const a of $$('#side-nav a')) a.classList.toggle('active', a.dataset.tab === key)
@@ -1778,14 +1861,15 @@ function renderGuide() {
       <ol class="steps" style="color:inherit">
         <li>Em <b>Números</b>, toque em <b>Novo número</b> e dê um nome (ex.: <code>leitor-1</code>).</li>
         <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR que aparece no painel.</li>
-        <li>Em <b>Automação</b>, escolha o número em cima: em <b>Grupos</b> ligue <b>Acompanhar</b> nos grupos de ofertas e em <b>Envio</b> diga qual número posta e em qual grupo.</li>
+        <li>Escolha o número no cartão do topo. Em <b>Automação › Grupos</b> ligue <b>Acompanhar</b> nos grupos de ofertas e em <b>Envio</b> ligue <b>Este número posta ofertas</b> e escolha o grupo. Cada número tem o seu grupo, ritmo e fluxo.</li>
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
         <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a sincronia com o n8n, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
         <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. As ofertas com mais de 7 dias são apagadas sozinhas.</td></tr>
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
-        <tr><td><b>Automação</b></td><td>Escolha o número em cima e veja tudo dele: envio, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: ritmo e horário, contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies) e o fluxo do n8n. Tudo salva sozinho.</td></tr>
+        <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies) e o n8n. Tudo salva sozinho.</td></tr>
+        <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós, como no n8n: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
         <tr><td><b>Bots</b></td><td>Bot n8n e Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
