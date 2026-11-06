@@ -102,7 +102,7 @@ export const NODE_TYPES = {
     desc: 'Separa a próxima oferta pronta deste número.',
     params: [
       { key: 'idadeMaximaHoras', kind: 'number', label: 'Só ofertas de até (horas)', bind: true, hint: 'Oferta velha costuma ter acabado.' },
-      { key: 'ordem', kind: 'select', label: 'Ordem', default: 'recentes', options: [{ v: 'recentes', l: 'Mais recentes primeiro' }, { v: 'antigas', l: 'Mais antigas primeiro' }] }
+      { key: 'ordemFila', kind: 'select', label: 'Ordem da fila', bind: true, options: [{ v: 'captura', l: 'Na ordem em que chegaram dos grupos' }, { v: 'recentes', l: 'Mais recentes primeiro' }], hint: 'A que você escolher em Ofertas › Na fila sai antes de todas.' }
     ]
   },
   'logica.filtro': {
@@ -448,8 +448,7 @@ export class Run {
       }
 
       case 'oferta.proxima': {
-        const ordem = p('ordem') === 'antigas' ? 'ASC' : 'DESC'
-        const row = this.teste ? await af.peekOffer(a, ordem) : await af.claimOffer(a, ordem)
+        const row = this.teste ? await af.peekOffer(a) : await af.claimOffer(a)
         if (!row) return { stop: true, nota: 'fila vazia' }
         item.oferta = row
         item.legenda = row.legenda

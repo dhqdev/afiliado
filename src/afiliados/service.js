@@ -97,13 +97,20 @@ export const AUTO_DEFAULT = {
   // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
   statusOnde: 'grupo',
   // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
-  postFormato: 'cartao'
+  postFormato: 'cartao',
+  // ordem da fila: captura = na ordem em que chegaram dos grupos (a mais antiga sai primeiro); recentes = a mais nova primeiro
+  ordemFila: 'captura',
+  // de quantos em quantos dias as ofertas do número são apagadas; 1 = todo dia à meia-noite (padrão: AFILIADOS_RETENTION_DAYS)
+  limpezaDias: config.afiliados.retentionDays > 0 ? config.afiliados.retentionDays : 7
 }
+
+// opções de limpeza que o painel mostra (dias)
+export const LIMPEZA_OPCOES = [1, 2, 3, 7, 15, 30]
 
 export const ENGINES = ['interno', 'n8n']
 
 const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
-const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia']
+const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia', 'limpezaDias']
 const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
 
 /** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
@@ -132,6 +139,8 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
   if ('postFormato' in out && !['cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
+  if ('ordemFila' in out && !['captura', 'recentes'].includes(out.ordemFila)) out.ordemFila = 'captura'
+  if ('limpezaDias' in out) out.limpezaDias = Math.min(out.limpezaDias, 90)
   if ('statusCor' in out && out.statusCor !== 'auto' && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
   return out
 }
@@ -171,6 +180,8 @@ export function offerView(r) {
     statusEm: r.status_posted_at || null,
     statusErro: r.status_error || null,
     numero: r.automation || null,
+    // escolhida no painel para sair antes das outras ("Postar em seguida")
+    proxima: !!r.queue_next,
     // grupo (capturada nos grupos) ou busca (achada pela busca própria)
     origem: r.origin || 'grupo'
   }
@@ -220,6 +231,14 @@ export function offerInput(b = {}) {
   }
 }
 
+/** Ordem da fila: as escolhidas para sair em seguida (a última escolhida primeiro), depois na ordem do número. */
+export function filaOrderSql(ordem = 'captura') {
+  return `queue_next DESC NULLS LAST, created_at ${ordem === 'recentes' ? 'DESC' : 'ASC'}, id ${ordem === 'recentes' ? 'DESC' : 'ASC'}`
+}
+
+// na fila: pronta e capturada há menos de N horas, ou escolhida à mão para sair em seguida (vale mesmo velha)
+const NA_FILA = "status = 'pronta' AND automation = $2 AND (queue_next IS NOT NULL OR created_at >= now() - make_interval(hours => $1::int))"
+
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
 export class Afiliados {
@@ -258,7 +277,8 @@ export class Afiliados {
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
-    this.timers.push(setInterval(cleanup, 3600_000))
+    // a cada 10 min: quem limpa todo dia vê a fila zerar logo depois da meia-noite
+    this.timers.push(setInterval(cleanup, 600_000))
     cleanup()
     this.timers.push(setInterval(() => this.statusTick().catch(err => logger.warn({ err: err.message }, 'falha ao postar oferta no status')), 60_000))
     this.timers.push(setInterval(() => this.engine.tick().catch(err => logger.warn({ err: err.message }, 'falha no motor de fluxo')), 60_000))
@@ -804,7 +824,8 @@ export class Afiliados {
     if (!['pronta', 'descartada'].includes(status)) throw httpError(400, 'status inválido')
     const { rows } = await query(
       `UPDATE aff_offers SET status = $2, error = CASE WHEN $2 = 'pronta' THEN NULL ELSE error END,
-         claimed_at = CASE WHEN $2 = 'pronta' THEN NULL ELSE claimed_at END
+         claimed_at = CASE WHEN $2 = 'pronta' THEN NULL ELSE claimed_at END,
+         queue_next = CASE WHEN $2 = 'pronta' THEN queue_next ELSE NULL END
        WHERE id = $1 AND status <> 'postando' RETURNING *`,
       [Number(id) || 0, status]
     )
@@ -820,14 +841,87 @@ export class Afiliados {
     )
   }
 
+  /** Escolhe a oferta que sai em seguida na fila do número (volta para a fila se tinha saído). */
+  async setNext(id, on = true) {
+    const { rows } = await query(
+      on
+        ? `UPDATE aff_offers SET status = 'pronta', queue_next = now(), error = NULL, claimed_at = NULL
+           WHERE id = $1 AND status IN ('pronta', 'sem_imagem', 'erro_envio', 'descartada') RETURNING *`
+        : "UPDATE aff_offers SET queue_next = NULL WHERE id = $1 AND status = 'pronta' RETURNING *",
+      [Number(id) || 0]
+    )
+    if (!rows.length) throw httpError(409, on ? 'essa oferta não pode voltar para a fila (já saiu, está saindo ou o link deu erro)' : 'a oferta não está na fila')
+    return offerView(rows[0])
+  }
+
+  /** Apaga uma oferta de vez (menos a que está sendo postada agora). */
+  async deleteOffer(id) {
+    const { rowCount } = await query("DELETE FROM aff_offers WHERE id = $1 AND status <> 'postando'", [Number(id) || 0])
+    if (!rowCount) throw httpError(409, 'a oferta não existe ou está sendo postada agora')
+    return { ok: true }
+  }
+
+  /** Esvazia a fila do número: apaga as ofertas que ainda iam sair. */
+  async clearQueue(name) {
+    const { rowCount } = await query("DELETE FROM aff_offers WHERE automation = $1 AND status = 'pronta'", [name])
+    return { ok: true, apagadas: rowCount }
+  }
+
+  /** A fila do número na ordem em que vai sair; as que passaram da idade máxima vêm no fim, marcadas. */
+  async queue(name) {
+    const a = this.auto(name, { required: false })
+    const cfg = a?.cfg || AUTO_DEFAULT
+    const { rows } = await query(
+      `SELECT o.*, w.subject AS source_group_name,
+              (o.queue_next IS NULL AND o.created_at < now() - make_interval(hours => $1::int)) AS velha
+       FROM aff_offers o
+       LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
+       WHERE o.status = 'pronta' AND o.automation = $2
+       ORDER BY velha, ${filaOrderSql(cfg.ordemFila).replace(/(queue_next|created_at|id)/g, 'o.$1')}
+       LIMIT 300`,
+      [cfg.idadeMaximaHoras, name]
+    )
+    return {
+      numero: name,
+      ordemFila: cfg.ordemFila,
+      limpezaDias: cfg.limpezaDias,
+      idadeMaximaHoras: cfg.idadeMaximaHoras,
+      ofertas: rows.map(r => ({ ...offerView(r), velha: r.velha }))
+    }
+  }
+
+  /** Dias que as ofertas do número ficam guardadas (1 = até a meia-noite). */
+  limpezaDe(name) {
+    const a = name ? this.autos.get(name) : null
+    return a ? a.cfg.limpezaDias : config.afiliados.retentionDays
+  }
+
+  /**
+   * Apaga as ofertas antigas: cada número no prazo dele (1 = tudo o que é de antes de hoje, à meia-noite);
+   * as ofertas sem número seguem AFILIADOS_RETENTION_DAYS.
+   */
   async cleanup() {
     const days = config.afiliados.retentionDays
     await this.expireStale()
     // execuções do fluxo: 3 dias bastam para entender o que aconteceu
     await query("DELETE FROM aff_flow_runs WHERE created_at < now() - interval '3 days'")
+    const list = this.automations()
+    for (const a of list) {
+      const d = a.cfg.limpezaDias
+      if (!(d > 0)) continue
+      // começo do dia (no fuso do painel) de d-1 dias atrás: 1 = hoje à meia-noite, 2 = ontem à meia-noite...
+      await query(
+        `DELETE FROM aff_offers WHERE automation = $1 AND status <> 'postando'
+           AND created_at < (date_trunc('day', now() AT TIME ZONE $2) - make_interval(days => $3::int - 1)) AT TIME ZONE $2`,
+        [a.name, this.tz, d]
+      )
+    }
     if (days > 0) {
-      await query('DELETE FROM aff_offers WHERE created_at < now() - make_interval(days => $1::int)', [days])
-      await query('DELETE FROM group_events WHERE created_at < now() - make_interval(days => $1::int)', [days * 3])
+      await query(
+        "DELETE FROM aff_offers WHERE (automation IS NULL OR NOT (automation = ANY($2))) AND status <> 'postando' AND created_at < now() - make_interval(days => $1::int)",
+        [days, list.map(a => a.name)]
+      )
+      await query('DELETE FROM group_events WHERE created_at < now() - make_interval(days => $1::int)', [Math.max(days, ...list.map(a => a.cfg.limpezaDias)) * 3])
     }
   }
 
@@ -846,8 +940,7 @@ export class Afiliados {
     const params = [a ? a.cfg.idadeMaximaHoras : 12]
     if (a) params.push(a.name)
     const { rows } = await query(
-      `SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)
-       ${a ? 'AND automation = $2' : ''}`,
+      a ? `SELECT count(*)::int AS n FROM aff_offers WHERE ${NA_FILA}` : "SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)",
       params
     )
     return rows[0].n
@@ -897,24 +990,22 @@ export class Afiliados {
     }
   }
 
-  /** Reserva a próxima oferta pronta do número (status "postando"). */
-  async claimOffer(a, ordem = 'DESC') {
+  /** Reserva a próxima oferta da fila do número (status "postando"): a escolhida no painel ou a da vez na ordem do número. */
+  async claimOffer(a, ordem = a.cfg.ordemFila) {
     const { rows } = await query(
-      `UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3
+      `UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3, queue_next = NULL
        WHERE id = (
-         SELECT id FROM aff_offers
-         WHERE status = 'pronta' AND automation = $2 AND created_at >= now() - make_interval(hours => $1::int)
-         ORDER BY created_at ${ordem === 'ASC' ? 'ASC' : 'DESC'} LIMIT 1 FOR UPDATE SKIP LOCKED
+         SELECT id FROM aff_offers WHERE ${NA_FILA}
+         ORDER BY ${filaOrderSql(ordem)} LIMIT 1 FOR UPDATE SKIP LOCKED
        ) RETURNING *`,
       [a.cfg.idadeMaximaHoras, a.name, a.cfg.grupoDestino]
     )
     return rows[0] ? offerView(rows[0]) : null
   }
 
-  async peekOffer(a, ordem = 'DESC') {
+  async peekOffer(a, ordem = a.cfg.ordemFila) {
     const { rows } = await query(
-      `SELECT * FROM aff_offers WHERE status = 'pronta' AND automation = $2 AND created_at >= now() - make_interval(hours => $1::int)
-       ORDER BY created_at ${ordem === 'ASC' ? 'ASC' : 'DESC'} LIMIT 1`,
+      `SELECT * FROM aff_offers WHERE ${NA_FILA} ORDER BY ${filaOrderSql(ordem)} LIMIT 1`,
       [a.cfg.idadeMaximaHoras, a.name]
     )
     return rows[0] ? offerView(rows[0]) : null
@@ -978,7 +1069,7 @@ export class Afiliados {
     }
     const inst = this.manager.get(a.name)
     const grupo = a.cfg.grupoDestino
-    if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3 WHERE id = $1", [row.id, a.name, grupo])
+    if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3, queue_next = NULL WHERE id = $1", [row.id, a.name, grupo])
 
     const link = linkDoStatus(row.caption || '', row.link_affiliate)
     const cartao = (a.cfg.postFormato || 'cartao') === 'cartao' && !!link

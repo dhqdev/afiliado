@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { confereCookie, lojaKey, validadeMercadoLivre } from '../src/afiliados/cookies.js'
 import { decide, decideStatus, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
-import { CONFIG_DEFAULT, normalizeConfig, offerInput, publicConfig } from '../src/afiliados/service.js'
+import { AUTO_DEFAULT, CONFIG_DEFAULT, filaOrderSql, normalizeConfig, offerInput, publicConfig } from '../src/afiliados/service.js'
 
 const TZ = 'America/Sao_Paulo'
 // 05/11/2026 às 15:00 em São Paulo (UTC-3)
@@ -292,4 +292,14 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
   assert.match(content.text, /^🛒 Meia Soquete Mash/)
   assert.equal(content.linkPreview.image, foto)
   assert.equal(content.linkPreview.description, 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
+})
+
+test('fila: ordem de chegada por padrão, escolhida no painel na frente e limpeza por número', () => {
+  assert.equal(AUTO_DEFAULT.ordemFila, 'captura')
+  assert.equal(filaOrderSql(), 'queue_next DESC NULLS LAST, created_at ASC, id ASC')
+  assert.equal(filaOrderSql('recentes'), 'queue_next DESC NULLS LAST, created_at DESC, id DESC')
+  const c = normalizeConfig({ ordemFila: 'qualquer', limpezaDias: '1' }, AUTO_DEFAULT, AUTO_DEFAULT)
+  assert.equal(c.ordemFila, 'captura')
+  assert.equal(c.limpezaDias, 1)
+  assert.equal(normalizeConfig({ limpezaDias: 500 }, AUTO_DEFAULT, AUTO_DEFAULT).limpezaDias, 90)
 })

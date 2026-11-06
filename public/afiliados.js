@@ -16,7 +16,8 @@ const AF_ICONS = {
   play2: 'M5 3l14 9-14 9z',
   undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8',
   x: 'M6 6l12 12M18 6 6 18',
-  ext: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'
+  ext: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  next: 'M5 4l10 8-10 8zM19 5v14'
 }
 
 const OFFER_STATUS = {
@@ -47,6 +48,15 @@ const offerBadge = s => {
 const storeBadge = s => {
   const [label, cls] = STORES[s] || [s, '']
   return `<span class="store s-${cls}">${esc(label)}</span>`
+}
+/** Quando a oferta some sozinha, pelo prazo de limpeza do número dela (1 = à meia-noite). */
+function apagaEm(o) {
+  const d = o.limpezaDias || retencao()
+  const dia = new Date(o.criadaEm)
+  dia.setHours(0, 0, 0, 0)
+  dia.setDate(dia.getDate() + d)
+  const quando = dia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+  return d === 1 ? `à meia-noite (${quando}), a limpeza deste número é diária` : `${quando} à meia-noite (limpeza a cada ${d} dias)`
 }
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0)
 
@@ -440,12 +450,14 @@ function openOffer(o) {
         ${o.produtoId ? `<div class="kv"><small>Produto</small><span><code>${esc(o.produtoId)}</code></span></div>` : ''}
         ${o.grupoDestino ? `<div class="kv"><small>Grupo de destino</small><span><code>${esc(o.grupoDestino)}</code></span></div>` : ''}
         ${o.enviadaEm ? `<div class="kv"><small>Postada</small><span>${new Date(o.enviadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} por ${esc(o.instanciaEnvio || '')}</span></div>` : ''}
-        <div class="kv"><small>Apagada sozinha</small><span>${new Date(new Date(o.criadaEm).getTime() + retencao() * 86_400_000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} (${retencao()} dias depois de capturada)</span></div>
+        <div class="kv"><small>Apagada sozinha</small><span>${apagaEm(o)}</span></div>
         ${o.statusEm ? `<div class="kv"><small>Status do WhatsApp</small><span>${o.statusErro ? `não saiu: ${esc(o.statusErro)}` : `no status desde ${new Date(o.statusEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}</span></div>` : ''}
       </div>
       <div class="row-end">
         <button class="ghost small" data-act="copy">${icon('copy')}Copiar legenda</button>
+        ${o.status !== 'postando' ? `<button class="ghost small danger" data-act="excluir">${icon('trash')}Excluir</button>` : ''}
         ${o.status !== 'descartada' && o.status !== 'postando' ? `<button class="ghost small danger" data-act="descartar">${aficon('x')}Descartar</button>` : ''}
+        ${['pronta', 'sem_imagem', 'erro_envio', 'descartada'].includes(o.status) && !o.proxima ? `<button class="ghost small" data-act="proxima">${aficon('next')}Postar em seguida</button>` : ''}
         ${['erro_envio', 'descartada', 'sem_imagem', 'erro_afiliado'].includes(o.status) ? `<button class="ghost small" data-act="reenfileirar">${aficon('undo')}Voltar para a fila</button>` : ''}
         ${o.status === 'enviada' && (o.imagemMensagemId || o.imagemUrl || o.linkAfiliado) ? `<button class="ghost small" data-act="status">${aficon('story')}Postar no status</button>` : ''}
         ${canPost ? `<button class="small" data-act="postar">${icon('send')}Postar agora</button>` : ''}
@@ -460,6 +472,7 @@ function openOffer(o) {
     const act = b.dataset.act
     if (act === 'copy') return copy(o.legenda || '', 'Legenda copiada')
     if (act === 'postar' && !confirm('Postar esta oferta agora no grupo de destino, fora do ritmo?')) return
+    if (act === 'excluir' && !confirm('Excluir esta oferta de vez? Ela some da fila e da lista.')) return
     if (act === 'status' && !confirm('Postar esta oferta agora no status? Sai onde está escolhido em Automação › Status do WhatsApp (grupo ou número).')) return
     b.disabled = true
     try {
@@ -473,6 +486,13 @@ function openOffer(o) {
         const r = await api(`/afiliados/ofertas/${o.id}/postar`, { method: 'POST', body: { manual: true } })
         toast(r.ok ? `Postada (${r.via})` : `Não deu: ${r.erro}`)
         openOffer(r.oferta)
+      } else if (act === 'excluir') {
+        await api(`/afiliados/ofertas/${o.id}`, { method: 'DELETE' })
+        toast('Oferta excluída')
+        closeModal()
+      } else if (act === 'proxima') {
+        openOffer(await api(`/afiliados/ofertas/${o.id}/proxima`, { method: 'POST', body: {} }))
+        toast('É a próxima a sair na fila')
       } else {
         const r = await api(`/afiliados/ofertas/${o.id}/${act}`, { method: 'POST' })
         toast(act === 'descartar' ? 'Oferta descartada' : 'Voltou para a fila')
@@ -488,7 +508,7 @@ function openOffer(o) {
 
 const OFFER_FILTERS = [
   ['', 'Todas'],
-  ['pronta', 'Na fila'],
+  ['pronta', 'Fila'],
   ['enviada', 'Enviadas'],
   ['erro_afiliado,erro_envio', 'Com erro'],
   ['sem_imagem,descartada', 'Fora da fila']
@@ -500,7 +520,7 @@ async function renderOffers() {
   if (qs.has('status')) st.status = qs.get('status')
   $('#view').innerHTML = `
     <section class="view af">
-      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. As ofertas com mais de ${retencao()} dias são apagadas sozinhas.</p></div></div>
+      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. Em <b>Fila</b> você vê a ordem de cada número, escolhe a próxima, exclui e define de quanto em quanto tempo a fila zera.</p></div></div>
       <div class="kpis" id="of-kpis"></div>
       <div class="toolbar">
         <div class="seg" id="of-status">${OFFER_FILTERS.map(([v, l]) => `<button type="button" data-val="${v}" class="${st.status === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -523,7 +543,8 @@ async function renderOffers() {
     clearTimeout(t)
     t = setTimeout(() => { st.q = e.target.value.trim(); loadOffers(true) }, 300)
   })
-  $('#of-list').addEventListener('click', onOfferClick)
+  $('#of-list').addEventListener('click', e => (st.status === 'pronta' ? onQueueClick(e) : onOfferClick(e)))
+  $('#of-list').addEventListener('change', onQueueChange)
   $('#of-more').addEventListener('click', () => loadOffers(false))
   paintOfferKpis()
   await loadOffers(true)
@@ -547,6 +568,7 @@ async function paintOfferKpis() {
 
 async function loadOffers(reset) {
   const st = afState.offers
+  if (st.status === 'pronta') return loadQueues()
   const params = new URLSearchParams({ limit: 40 })
   if (st.status) params.set('status', st.status)
   if (st.loja) params.set('loja', st.loja)
@@ -558,6 +580,7 @@ async function loadOffers(reset) {
   st.end = page.length < 40
   const box = $('#of-list')
   if (!box) return
+  box.classList.remove('queues')
   box.innerHTML = st.list.length
     ? offerHead + st.list.map(offerRow).join('')
     : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhuma oferta com esse filtro.</b></p><p class="muted">As ofertas chegam quando um grupo acompanhado manda um link do Mercado Livre, da Shopee ou da Amazon.</p></div>`
@@ -1218,4 +1241,111 @@ async function tabMetricas(inst, pane) {
     tabMetricas(inst, pane)
   })
   $('#mt-body .offers')?.addEventListener('click', onOfferClick)
+}
+
+// --- Fila de cada número: a ordem em que as ofertas vão sair, escolher a próxima, excluir e limpeza ---
+
+const LIMPEZA = [[1, 'Todo dia, à meia-noite'], [2, 'A cada 2 dias'], [3, 'A cada 3 dias'], [7, 'A cada 7 dias'], [15, 'A cada 15 dias'], [30, 'A cada 30 dias']]
+
+async function loadQueues() {
+  const st = afState.offers
+  const box = $('#of-list')
+  $('#of-more').hidden = true
+  if (!autos.length) await refreshAutos()
+  const nomes = numFilter() ? [numFilter()] : autos.map(a => a.numero)
+  if (!nomes.length) {
+    box.innerHTML = `<div class="empty">${momo('pensando', 56)}<p><b>Nenhum número posta ainda.</b></p><p class="muted">Cada número que posta tem a sua fila. Crie a automação dele em Automação.</p></div>`
+    return
+  }
+  const filas = await Promise.all(nomes.map(n => api(`/afiliados/fila/${enc(n)}`).catch(err => ({ numero: n, erro: err.message, ofertas: [] }))))
+  if (!$('#of-list') || st.status !== 'pronta') return
+  const filtra = o => (!st.loja || o.loja === st.loja) && (!st.q || cleanText(o).toLowerCase().includes(st.q.toLowerCase()))
+  box.classList.add('queues')
+  box.innerHTML = filas.map(f => queueCard(f, f.ofertas.filter(filtra))).join('')
+}
+
+function queueCard(f, list) {
+  const naFila = f.ofertas.filter(o => !o.velha).length
+  const opt = (v, l, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`
+  const ehAuto = autos.some(a => a.numero === f.numero)
+  return `<div class="qcard" data-num="${esc(f.numero)}">
+    <div class="q-head">
+      <div class="q-title"><b>Fila do ${esc(f.numero)}</b><small>${f.erro ? esc(f.erro) : `${fmtNum(naFila)} na fila${f.ofertas.length > naFila ? ` · ${fmtNum(f.ofertas.length - naFila)} velhas` : ''}`}</small></div>
+      ${ehAuto ? `<div class="q-tools">
+        <label class="q-sel"><span>Ordem</span><select data-q="ordemFila">${opt('captura', 'Na ordem em que chegaram', f.ordemFila)}${opt('recentes', 'Mais recentes primeiro', f.ordemFila)}</select></label>
+        <label class="q-sel"><span>Zerar as ofertas</span><select data-q="limpezaDias">${LIMPEZA.map(([v, l]) => opt(v, l, f.limpezaDias)).join('')}</select></label>
+        ${f.ofertas.length ? `<button type="button" class="ghost small danger" data-qact="esvaziar">${icon('trash')}Esvaziar fila</button>` : ''}
+      </div>` : ''}
+    </div>
+    ${list.length ? list.map((o, i) => queueRow(o, i + 1, f)).join('') : `<p class="muted pad">${f.ofertas.length ? 'Nenhuma oferta da fila com esse filtro.' : 'Fila vazia: as ofertas entram aqui na ordem em que chegam dos grupos.'}</p>`}
+  </div>`
+}
+
+function queueRow(o, pos, f) {
+  const thumb = o.imagemUrl ? `<img src="${esc(o.imagemUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''
+  const tag = o.proxima ? '<span class="badge b-ok">Próxima</span>' : o.velha ? `<span class="badge b-muted">Passou de ${f.idadeMaximaHoras}h</span>` : ''
+  return `<div class="qrow${o.velha ? ' q-old' : ''}" data-id="${o.id}">
+    <span class="q-pos">${o.velha ? '–' : pos}</span>
+    <button type="button" class="q-open" data-open="${o.id}">
+      <span class="thumb s-${(STORES[o.loja] || [])[1] || ''}">${aficon('tag')}${thumb}</span>
+      <span class="o-main"><span class="offer-text">${esc(cleanText(o) || 'Sem legenda')}</span>
+        <small class="o-sub">${tag}${storeBadge(o.loja)}<span>${o.origem === 'busca' ? 'busca própria' : o.grupoOrigemNome ? `de ${esc(o.grupoOrigemNome)}` : ''}</span><span>chegou ${clock(o.criadaEm)} · ${esc(relTime(o.criadaEm))}</span></small></span>
+    </button>
+    <span class="q-acts">
+      ${o.proxima
+        ? `<button type="button" class="ghost small" data-qact="desfazer" title="Volta para a ordem normal">${aficon('undo')}<span>Desfazer</span></button>`
+        : `<button type="button" class="ghost small" data-qact="proxima" title="Esta sai antes de todas">${aficon('next')}<span>Próxima</span></button>`}
+      <button type="button" class="ghost small danger icon-only" data-qact="excluir" title="Excluir" aria-label="Excluir">${icon('trash')}</button>
+    </span>
+  </div>`
+}
+
+async function onQueueClick(e) {
+  const open = e.target.closest('[data-open]')
+  if (open) {
+    try {
+      openOffer(await api(`/afiliados/ofertas/${open.dataset.open}`))
+    } catch (err) {
+      toast(err.message)
+    }
+    return
+  }
+  const b = e.target.closest('[data-qact]')
+  if (!b) return
+  const num = b.closest('[data-num]').dataset.num
+  const id = b.closest('[data-id]')?.dataset.id
+  const act = b.dataset.qact
+  if (act === 'esvaziar' && !confirm(`Esvaziar a fila do ${num}? Todas as ofertas que ainda iam sair são apagadas.`)) return
+  b.disabled = true
+  try {
+    if (act === 'excluir') {
+      await api(`/afiliados/ofertas/${id}`, { method: 'DELETE' })
+      toast('Oferta excluída')
+    } else if (act === 'proxima' || act === 'desfazer') {
+      await api(`/afiliados/ofertas/${id}/proxima`, { method: 'POST', body: { desfazer: act === 'desfazer' } })
+      toast(act === 'proxima' ? 'É a próxima a sair' : 'Voltou para a ordem normal')
+    } else if (act === 'esvaziar') {
+      const r = await api(`/afiliados/fila/${enc(num)}`, { method: 'DELETE' })
+      toast(`${fmtNum(r.apagadas)} ofertas apagadas`)
+    }
+    await loadQueues()
+  } catch (err) {
+    toast(err.message)
+    b.disabled = false
+  }
+}
+
+async function onQueueChange(e) {
+  const sel = e.target.closest('select[data-q]')
+  if (!sel) return
+  const num = sel.closest('[data-num]').dataset.num
+  const key = sel.dataset.q
+  const val = key === 'limpezaDias' ? Number(sel.value) : sel.value
+  try {
+    await api(`/afiliados/automacoes/${enc(num)}`, { method: 'PUT', body: { config: { [key]: val } } })
+    toast(key === 'limpezaDias' ? (val === 1 ? 'A fila zera todo dia, à meia-noite' : `As ofertas ficam ${val} dias`) : 'Ordem da fila salva')
+    await loadQueues()
+  } catch (err) {
+    toast(err.message)
+  }
 }

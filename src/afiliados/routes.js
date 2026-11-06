@@ -192,7 +192,23 @@ export function afiliadosRouter(manager, af) {
   // --- ofertas ---
 
   r.get('/ofertas', async (req, res) => res.json(await af.listOffers({ ...req.query, dono: req.dono })))
-  r.get('/ofertas/:id', async (req, res) => res.json(offerView(await minhaOferta(req))))
+  r.get('/ofertas/:id', async (req, res) => {
+    const row = await minhaOferta(req)
+    res.json({ ...offerView(row), limpezaDias: af.limpezaDe(row.automation) })
+  })
+  // apaga a oferta de vez (some da fila e da lista)
+  r.delete('/ofertas/:id', async (req, res) => {
+    await minhaOferta(req)
+    res.json(await af.deleteOffer(req.params.id))
+  })
+  // "Postar em seguida": a oferta passa na frente da fila do número (desfazer=true volta para a ordem normal)
+  r.post('/ofertas/:id/proxima', async (req, res) => {
+    await minhaOferta(req)
+    res.json(await af.setNext(req.params.id, req.body?.desfazer !== true))
+  })
+  // fila de cada número, na ordem em que vai sair
+  r.get('/fila/:name', async (req, res) => res.json(await af.queue(req.params.name)))
+  r.delete('/fila/:name', async (req, res) => res.json(await af.clearQueue(req.params.name)))
   // o n8n grava aqui cada oferta montada (a mesma chaveDedupe só entra uma vez)
   r.post('/ofertas', soN8n, async (req, res) => {
     const out = await af.addOffer(req.body || {})

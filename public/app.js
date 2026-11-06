@@ -1908,7 +1908,7 @@ function renderGuide() {
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
         <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a sincronia com o n8n, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
-        <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. As ofertas com mais de 7 dias são apagadas sozinhas.</td></tr>
+        <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. Em <b>Fila</b>, cada número tem a sua: sai na ordem em que as ofertas chegaram dos grupos, você escolhe a próxima, exclui e define se ela zera todo dia ou a cada tantos dias.</td></tr>
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
         <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies) e o n8n. Tudo salva sozinho.</td></tr>
         <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós, como no n8n: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>

@@ -64,7 +64,7 @@ function fxSummary(n) {
     case 'oferta.legenda': return [p.tirarConvites && 'Sem convites', lines(p.removerLinhas) && `apaga ${lines(p.removerLinhas)}`, lines(p.trocar) && `troca ${lines(p.trocar)}`, (p.inicio || p.fim) && 'texto extra'].filter(Boolean).join(' · ') || 'Sem mudanças'
     case 'oferta.repetida': return `1 vez a cada ${plural(p.dias, 'dia', 'dias')}`
     case 'oferta.fila': return 'Fila deste número'
-    case 'oferta.proxima': return `até ${p.idadeMaximaHoras}h · ${p.ordem === 'antigas' ? 'antigas primeiro' : 'recentes primeiro'}`
+    case 'oferta.proxima': return `até ${p.idadeMaximaHoras}h · ${p.ordemFila === 'recentes' ? 'recentes primeiro' : 'ordem de chegada'}`
     case 'logica.filtro': return [(p.lojas || []).length < 3 && (p.lojas || []).map(l => LOJA_CURTA[l]).join('/'), lines(p.exigir) && `exige ${lines(p.exigir)}`, lines(p.bloquear) && `bloqueia ${lines(p.bloquear)}`, p.soComFoto && 'com foto'].filter(Boolean).join(' · ') || 'Deixa tudo passar'
     case 'logica.se': {
       const t = fxType(n).params

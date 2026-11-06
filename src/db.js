@@ -308,6 +308,11 @@ const migrations = [
   // 12: status das ofertas passa a variar de cor a cada post (quem tinha o verde padrão vai para "auto")
   `
   UPDATE aff_automations SET config = jsonb_set(config, '{statusCor}', '"auto"') WHERE config->>'statusCor' = '#128c7e';
+  `,
+  // 13: fila de cada número: a oferta escolhida no painel para sair em seguida; ordem da fila e limpeza por número
+  `
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS queue_next TIMESTAMPTZ;
+  CREATE INDEX IF NOT EXISTS aff_offers_fila_idx ON aff_offers (automation, queue_next DESC NULLS LAST, created_at) WHERE status = 'pronta';
   `
 ]
 
