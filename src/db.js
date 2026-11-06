@@ -253,6 +253,17 @@ const migrations = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   CREATE INDEX IF NOT EXISTS aff_flow_runs_idx ON aff_flow_runs (instance_name, id DESC);
+  `,
+  // 10: busca própria (opcional): o painel procura ofertas nas lojas para cada número; origem de cada oferta
+  `
+  CREATE TABLE IF NOT EXISTS aff_searches (
+    instance_name TEXT PRIMARY KEY,
+    config JSONB NOT NULL DEFAULT '{}',
+    last_run_at TIMESTAMPTZ,
+    last_result JSONB,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS origin TEXT;
   `
 ]
 

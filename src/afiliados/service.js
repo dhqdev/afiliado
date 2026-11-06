@@ -10,7 +10,9 @@ import { mediaContent } from '../messages.js'
 import { deliverWebhook } from '../webhook.js'
 import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
+import { BuscaPropria } from './busca.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
+import { MODELO_PADRAO } from './ia.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
@@ -61,11 +63,14 @@ export const CONFIG_DEFAULT = {
   n8nCapturaUrl: '',
   // status do WhatsApp: repete no status do número que posta algumas ofertas já enviadas ao grupo
   statusAtivo: false,
-  statusPorDia: 10
+  statusPorDia: 10,
+  // textos por IA (busca própria): chave e modelo do OpenRouter
+  openrouterKey: '',
+  openrouterModelo: MODELO_PADRAO
 }
 
-// o que vale para todos os números (contas de afiliado, alerta, n8n)
-export const GLOBAL_KEYS = ['ativo', 'numeroAlerta', 'tagMercadoLivre', 'tagAmazon', 'marketplaceIdAmazon', 'shopeeAppId', 'shopeeAppSecret', 'n8nCapturaUrl']
+// o que vale para todos os números (contas de afiliado, alerta, n8n, IA)
+export const GLOBAL_KEYS = ['ativo', 'numeroAlerta', 'tagMercadoLivre', 'tagAmazon', 'marketplaceIdAmazon', 'shopeeAppId', 'shopeeAppSecret', 'n8nCapturaUrl', 'openrouterKey', 'openrouterModelo']
 
 // o que cada número tem de seu: ativo = captura deste número; leitores = números cujos grupos alimentam este (vazio = ele mesmo)
 export const AUTO_DEFAULT = {
@@ -88,7 +93,7 @@ export const AUTO_DEFAULT = {
 
 export const ENGINES = ['interno', 'n8n']
 
-const SECRET_KEYS = ['shopeeAppSecret']
+const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia']
 const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
 
@@ -114,6 +119,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if (out.n8nCapturaUrl && !/^https?:\/\//i.test(out.n8nCapturaUrl)) throw httpError(400, 'a URL de captura do n8n deve começar com http:// ou https://')
   if ('ritmo' in out && !['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
+  if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   return out
 }
 
@@ -151,7 +157,9 @@ export function offerView(r) {
     grupoDestino: r.target_group,
     statusEm: r.status_posted_at || null,
     statusErro: r.status_error || null,
-    numero: r.automation || null
+    numero: r.automation || null,
+    // grupo (capturada nos grupos) ou busca (achada pela busca própria)
+    origem: r.origin || 'grupo'
   }
 }
 
@@ -194,6 +202,7 @@ export function offerInput(b = {}) {
     media_message_id: s(b.imagemMensagemId),
     media_instance: s(b.imagemInstancia),
     image_url: s(b.imagemUrl),
+    origin: b.origem === 'busca' ? 'busca' : null,
     error: erroCurto(b.erro)
   }
 }
@@ -207,6 +216,7 @@ export class Afiliados {
     // automações por número que posta: name -> { name, cfg, engine, flow }
     this.autos = new Map()
     this.engine = new FlowEngine(this)
+    this.busca = new BuscaPropria(this)
     this.counters = new Map()
     this.lastStatus = new Map()
     this.lastTickAt = null
@@ -225,6 +235,7 @@ export class Afiliados {
     const { rows } = await query("SELECT value FROM aff_settings WHERE key = 'config'")
     this.config = normalizeConfig(rows[0]?.value || {}, CONFIG_DEFAULT)
     await this.loadAutomations()
+    await this.busca.load()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
@@ -232,6 +243,8 @@ export class Afiliados {
     cleanup()
     this.timers.push(setInterval(() => this.statusTick().catch(err => logger.warn({ err: err.message }, 'falha ao postar oferta no status')), 60_000))
     this.timers.push(setInterval(() => this.engine.tick().catch(err => logger.warn({ err: err.message }, 'falha no motor de fluxo')), 60_000))
+    // busca própria (opcional, à parte da captura): cada número na hora dele
+    this.timers.push(setInterval(() => this.busca.tick().catch(err => logger.warn({ err: err.message }, 'falha na busca própria')), 60_000))
     for (const t of this.timers) t.unref()
   }
 

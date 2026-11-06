@@ -228,7 +228,7 @@ export function shopeeSignature(appId, timestamp, body, secret) {
   return createHash('sha256').update(`${appId}${timestamp}${body}${secret}`).digest('hex')
 }
 
-async function shopeeGraphql(query, { appId, secret, fetchImpl, check }) {
+export async function shopeeGraphql(query, { appId, secret, fetchImpl, check }) {
   const body = JSON.stringify({ query })
   const ts = String(Math.floor(Date.now() / 1000))
   const res = await safeFetch('https://open-api.affiliate.shopee.com.br/graphql', {

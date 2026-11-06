@@ -4,6 +4,8 @@ import { authMiddleware, requireGlobal } from '../auth.js'
 import { config } from '../config.js'
 import { LOJAS } from './cookies.js'
 import { CATEGORIAS, NODE_TYPES } from './fluxo.js'
+import { BUSCA_DEFAULT } from './busca.js'
+import { MODELOS_SUGERIDOS, legendaModelo } from './ia.js'
 import { PICOS, PRESETS } from './ritmo.js'
 import { AUTO_DEFAULT, CONFIG_DEFAULT, GLOBAL_KEYS, METRICS, STATUS, offerView, publicConfig } from './service.js'
 
@@ -26,6 +28,7 @@ export function afiliadosRouter(manager, af) {
       picos: PICOS,
       padrao: publicConfig(CONFIG_DEFAULT),
       padraoNumero: AUTO_DEFAULT,
+      padraoBusca: BUSCA_DEFAULT,
       fluxo: { tipos: NODE_TYPES, categorias: CATEGORIAS },
       n8n: { editor: config.afiliados.n8nPublicUrl || null, captura: af.captureUrl() || null, sync: af.syncInfo() },
       fuso: config.tz
@@ -90,6 +93,31 @@ export function afiliadosRouter(manager, af) {
   // roda o fluxo sem gravar nem postar: { gatilho, texto, fluxo? }
   r.post('/automacoes/:name/fluxo/testar', async (req, res) => res.json(await af.testFlow(req.params.name, req.body || {})))
   r.get('/automacoes/:name/execucoes', async (req, res) => res.json(await af.listRuns(req.params.name, req.query)))
+
+  // --- busca própria (opcional): o painel procura ofertas nas lojas para o número ---
+
+  r.get('/busca/:name', (req, res) => res.json(af.busca.view(req.params.name)))
+  r.put('/busca/:name', async (req, res) => res.json(await af.busca.save(req.params.name, req.body || {})))
+  r.delete('/busca/:name', async (req, res) => {
+    await af.busca.remove(req.params.name)
+    res.json({ ok: true })
+  })
+  // testar: procura e monta a primeira oferta sem gravar nada (aceita a config da tela, ainda não salva)
+  r.post('/busca/:name/testar', async (req, res) => res.json(await af.busca.rodar(req.params.name, { teste: true, cfg: req.body?.config })))
+  // rodar agora: uma rodada de verdade (as ofertas entram na fila)
+  r.post('/busca/:name/rodar', async (req, res) => res.json(await af.busca.rodar(req.params.name)))
+
+  // --- textos por IA (OpenRouter) ---
+
+  r.get('/ia', (req, res) => res.json({ chave: !!af.config.openrouterKey, modelo: af.config.openrouterModelo, sugeridos: MODELOS_SUGERIDOS }))
+  // confere a chave e escreve uma legenda de exemplo
+  r.post('/ia/testar', async (req, res) => {
+    const exemplo = { loja: 'mercadolivre', titulo: 'Fone de Ouvido Bluetooth Sem Fio com Cancelamento de Ruído', preco: 129.9, precoAntigo: 249.9, desconto: 48, freteGratis: true }
+    const ia = af.busca.ia()
+    const conta = await ia.conta()
+    const out = await ia.legenda(exemplo, 'https://seu.link/exemplo', req.body?.instrucoes || '')
+    res.json({ ok: true, conta, modelo: ia.modelo, exemplo: out.legenda, semIa: legendaModelo(exemplo, 'https://seu.link/exemplo') })
+  })
 
   r.post('/cookies', async (req, res) => {
     const { loja, cookie } = req.body || {}

@@ -378,9 +378,9 @@ function offerRow(o) {
   return `<button type="button" class="orow" data-id="${o.id}">
     <span class="thumb s-${(STORES[o.loja] || [])[1] || ''}">${aficon('tag')}${thumb}</span>
     <span class="o-main"><span class="offer-text">${esc(text || 'Sem legenda')}</span>
-      <small class="o-sub">${storeBadge(o.loja)}${o.grupoOrigemNome ? `<span>de ${esc(o.grupoOrigemNome)}</span>` : ''}<span>${esc(relTime(o.criadaEm))}</span></small></span>
+      <small class="o-sub">${storeBadge(o.loja)}${o.origem === 'busca' ? '<span>busca própria</span>' : o.grupoOrigemNome ? `<span>de ${esc(o.grupoOrigemNome)}</span>` : ''}<span>${esc(relTime(o.criadaEm))}</span></small></span>
     <span class="o-col o-store">${storeBadge(o.loja)}</span>
-    <span class="o-col o-src"><b>${esc(o.grupoOrigemNome || o.grupoOrigem || '–')}</b><small>${o.instanciaOrigem ? `lida por ${esc(o.instanciaOrigem)}` : ''}</small></span>
+    <span class="o-col o-src"><b>${esc(o.origem === 'busca' ? 'Busca própria' : o.grupoOrigemNome || o.grupoOrigem || '–')}</b><small>${o.instanciaOrigem ? `lida por ${esc(o.instanciaOrigem)}` : ''}</small></span>
     <span class="o-col o-time"><b>${clock(o.criadaEm)}</b><small>${shortDay(o.criadaEm)}</small></span>
     <span class="o-col o-st">${offerBadge(o.status)}${side ? `<small>${side}</small>` : ''}</span>
   </button>`
@@ -434,6 +434,7 @@ function openOffer(o) {
       <div class="kvs">
         ${link('Seu link', o.linkAfiliado)}
         ${link('Link original', o.linkOriginal)}
+        ${o.origem === 'busca' ? '<div class="kv"><small>De onde veio</small><span>Busca própria (achada nas lojas pelo painel)</span></div>' : ''}
         ${o.grupoOrigem ? `<div class="kv"><small>Capturada no grupo</small><span>${esc(o.grupoOrigemNome || o.grupoOrigem)}${o.instanciaOrigem ? ` · lida pelo ${esc(o.instanciaOrigem)}` : ''}</span></div>` : ''}
         <div class="kv"><small>Capturada</small><span>${new Date(o.criadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${esc(relTime(o.criadaEm))})</span></div>
         ${o.produtoId ? `<div class="kv"><small>Produto</small><span><code>${esc(o.produtoId)}</code></span></div>` : ''}
@@ -579,6 +580,7 @@ const AUTO_SECTIONS = [
       ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
       ['grupos', 'Grupos', 'users', 'De quais grupos ele copia ofertas'],
       ['status', 'Status do WhatsApp', 'story', 'Status automático e postar na mão'],
+      ['busca', 'Busca própria', 'search', 'Opcional: o painel acha ofertas nas lojas sozinho'],
       ['comportamento', 'Comportamento', 'sliders', 'Ritmo humano, ligações e leitura']
     ]
   },
@@ -586,6 +588,7 @@ const AUTO_SECTIONS = [
     group: 'Vale para todos',
     items: [
       ['contas', 'Contas de afiliado', 'tag', 'Shopee, Amazon e Mercado Livre'],
+      ['ia', 'Textos por IA', 'spark', 'Chave do OpenRouter para escrever as legendas'],
       ['geral', 'Captura e alertas', 'alert', 'Ligar a captura e o número de alerta'],
       ['n8n', 'Fluxo do n8n', 'flow', 'Para os números que rodam pelo n8n']
     ]
@@ -598,7 +601,7 @@ const AUTO_SECTIONS = [
     ]
   }
 ]
-const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'comportamento', 'webhook', 'websocket']
+const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
 const SAVED_MSG = 'Salvo'
 const FLOW_JSON = 'https://github.com/dhqdev/afiliado/blob/main/integrations/n8n/afiliado-em-uso.json'
 
@@ -971,7 +974,165 @@ async function secN8n(inst, pane, cfg) {
   })
 }
 
+// Busca própria (opcional): o painel procura ofertas nas lojas para este número, à parte da captura dos grupos
+async function secBusca(inst, pane) {
+  const a = afState.auto
+  if (!a.existe) {
+    pane.innerHTML = `${paneHead('Busca própria', '')}${notPosting(inst, 'não tem busca própria')}`
+    return
+  }
+  const b = await api(`/afiliados/busca/${enc(inst.name)}`)
+  const c = b.config
+  const num = (k, label, help, extra = '') => `<label class="field"><span>${label}</span><input name="${k}" type="number" min="0" inputmode="numeric" value="${esc(c[k])}" ${extra}>${help ? hint(help) : ''}</label>`
+  pane.innerHTML = `${paneHead('Busca própria', `Opcional e separada da captura dos grupos. O painel procura ofertas no Mercado Livre, na Shopee e na Amazon, gera o seu link, escreve o texto e coloca na fila do <b>${esc(inst.name)}</b>. Quem posta continua sendo o ritmo do número.`, saveBadge)}
+    <form id="bu-form" class="stack">
+      <div class="card">
+        ${toggleRow('ativo', 'Ligar a busca própria', 'Desligada, nada muda: o número segue só com as ofertas dos grupos.', c.ativo)}
+        <p class="note" id="bu-status"></p>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('search')}<b>O que buscar</b></div>
+        <div class="field"><span>Lojas</span>
+          <div class="fx-chips">${['mercadolivre', 'shopee', 'amazon'].map(l => `<label class="fx-chip"><input type="checkbox" name="lojas" value="${l}" ${c.lojas.includes(l) ? 'checked' : ''}><span>${STORES[l][0]}</span></label>`).join('')}</div>
+          ${hint('Cada loja usa a conta de Contas de afiliado. A Shopee vem pela API oficial; Mercado Livre e Amazon pela página de busca.')}</div>
+        <label class="field"><span>Palavras para buscar</span><textarea name="termos" rows="4" placeholder="fone bluetooth&#10;air fryer&#10;whey protein">${esc(c.termos)}</textarea>
+          ${hint('Uma busca por linha; cada rodada usa a próxima. Vazio: ofertas do dia no Mercado Livre e mais vendidos na Shopee (a Amazon precisa de palavra).')}</label>
+        <label class="field"><span>Ignorar produtos com <span class="opt">(opcional)</span></span><textarea name="bloquear" rows="2" placeholder="usado&#10;recondicionado">${esc(c.bloquear)}</textarea>${hint('Uma palavra por linha.')}</label>
+      </div>
+      <div class="card">
+        <div class="card-title">${aficon('tag')}<b>Filtros</b></div>
+        <div class="grid-2">
+          ${num('descontoMinimo', 'Desconto mínimo (%)', 'Só entra com pelo menos esse desconto.')}
+          ${num('naoRepetirDias', 'Não repetir o produto por (dias)', 'Vale também para o que veio dos grupos.')}
+          ${num('precoMinimo', 'Preço mínimo (R$)', '0 = sem mínimo.')}
+          ${num('precoMaximo', 'Preço máximo (R$)', '0 = sem máximo.')}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('clock')}<b>Quanto e quando</b></div>
+        <div class="grid-2">
+          ${num('intervaloMinutos', 'Buscar a cada (minutos)', 'Mínimo 15. Sugestão: 60.')}
+          ${num('porRodada', 'Ofertas novas por busca', 'De 1 a 10. Sugestão: 3.')}
+          ${num('filaMaxima', 'Parar quando a fila tiver', 'Não busca mais enquanto a fila do número tiver esse tanto esperando.')}
+        </div>
+        ${toggleRow('soNoHorario', 'Só no horário do número', 'Usa o começo e o fim de Ritmo e horário.', c.soNoHorario)}
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('spark')}<b>Texto da oferta</b></div>
+        ${toggleRow('usarIa', 'Escrever com IA', b.ia.chave ? `Usa o modelo <b>${esc(b.ia.modelo)}</b> pelo OpenRouter.` : 'Falta a chave do OpenRouter em <a href="#/automacao/ia">Textos por IA</a>. Sem ela, o texto sai de um modelo fixo.', c.usarIa)}
+        <label class="field"><span>Jeito de escrever <span class="opt">(opcional)</span></span><textarea name="instrucoesIa" rows="3" placeholder="Tom animado, chame o leitor de você e termine com uma frase de urgência.">${esc(c.instrucoesIa)}</textarea>
+          ${hint('Vai junto para a IA. Ela nunca inventa preço nem coloca link: o seu link entra sempre no fim.')}</label>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title">${icon('play')}<b>Experimentar</b></div>
+          <div class="row-end"><button type="button" class="ghost small" id="bu-test">${icon('eye')}Testar sem gravar</button><button type="button" class="small" id="bu-run">${icon('play')}Buscar agora</button></div></div>
+        ${hint('Testar mostra o que a busca acha e monta a primeira oferta, sem pôr na fila. Buscar agora faz uma rodada de verdade.')}
+        <div id="bu-out">${b.ultima ? buscaResult(b.ultima) : ''}</div>
+      </div>
+    </form>`
+  const status = v => {
+    const el = $('#bu-status')
+    if (!el) return
+    const ult = v.ultimaEm ? `Última busca ${relTime(v.ultimaEm)}${v.ultima ? `: ${v.ultima.novas.length} oferta(s) nova(s)` : ''}.` : 'Ainda não buscou.'
+    el.innerHTML = v.config.ativo ? `${ult} ${v.proximaEm ? `Próxima ${relTime(v.proximaEm, { future: true })}, se estiver no horário e a fila tiver espaço.` : ''}` : ult
+  }
+  status(b)
+  const form = $('#bu-form')
+  const body = names => {
+    const out = formValues(form, names)
+    if (names.includes('lojas')) out.lojas = $$('input[name=lojas]', form).filter(x => x.checked).map(x => x.value)
+    return out
+  }
+  autoSave(form, async names => status(await api(`/afiliados/busca/${enc(inst.name)}`, { method: 'PUT', body: body(names) })), SAVED_MSG)
+  const go = async (btn, path, label) => {
+    flushSaves()
+    btn.disabled = true
+    $('#bu-out').innerHTML = `<p class="muted">${label}</p>`
+    try {
+      const r = await api(`/afiliados/busca/${enc(inst.name)}/${path}`, { method: 'POST', body: {} })
+      $('#bu-out').innerHTML = buscaResult(r)
+      if (path === 'rodar') status(await api(`/afiliados/busca/${enc(inst.name)}`))
+    } catch (err) {
+      $('#bu-out').innerHTML = `<div class="result bad">✕ ${esc(err.message)}</div>`
+    }
+    btn.disabled = false
+  }
+  $('#bu-test').addEventListener('click', e => go(e.currentTarget, 'testar', 'Procurando nas lojas…'))
+  $('#bu-run').addEventListener('click', e => go(e.currentTarget, 'rodar', 'Procurando, gerando os links e escrevendo os textos…'))
+}
+
+/** Resultado de uma busca (teste ou de verdade). */
+function buscaResult(r) {
+  const brl = v => (v ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '')
+  const head = `<p class="note">${r.teste ? 'Teste' : `Busca ${relTime(r.em)}`}${r.termo ? ` por <b>${esc(r.termo)}</b>` : ' sem palavra (ofertas do dia)'}: ${fmtNum(r.achados)} produtos achados, ${fmtNum(r.aprovados)} passaram nos filtros${r.teste ? '' : `, <b>${fmtNum(r.novas.length)}</b> entraram na fila`}.</p>`
+  const novas = (r.novas || []).map(n => `<div class="card bu-offer">
+      <div class="card-head"><div class="card-title">${storeBadge(n.loja)}<b>${esc(n.titulo)}</b></div>${n.id ? `<span class="badge b-info">Na fila · #${n.id}</span>` : ''}</div>
+      ${n.imagem ? `<img class="bu-img" src="${esc(n.imagem)}" alt="" loading="lazy">` : ''}
+      ${n.legenda ? `<div class="wa-preview">${waFormat(n.legenda)}</div>` : ''}
+      <small class="muted">${n.desconto ? `${n.desconto}% OFF · ` : ''}texto: ${esc(n.texto || '')}</small>
+    </div>`).join('')
+  const lista = r.lista?.length ? `<details class="adv"><summary><b>O que passou nos filtros (${r.lista.length})</b></summary><div class="list">${r.lista.map(p => `<div class="list-row"><span class="grow"><b>${esc(p.titulo)}</b><small class="muted">${STORES[p.loja][0]} · ${brl(p.preco)}${p.precoAntigo ? ` (antes ${brl(p.precoAntigo)})` : ''}${p.desconto ? ` · ${p.desconto}% OFF` : ''}</small></span><a class="small-link" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${aficon('ext')}</a></div>`).join('')}</div></details>` : ''
+  const probs = [...(r.erros || []), ...(r.avisos || [])]
+  const erros = probs.length ? `<div class="result bad">${probs.map(e => `<div>${esc(e)}</div>`).join('')}</div>` : ''
+  return `${head}${erros}${novas}${lista}`
+}
+
+// Textos por IA: a chave do OpenRouter (vale para todos os números)
+async function secIa(inst, pane) {
+  const ia = await api('/afiliados/ia')
+  pane.innerHTML = `${paneHead('Textos por IA', 'A busca própria usa IA para escrever a legenda de cada oferta. A IA vem do OpenRouter: uma conta só, com acesso a vários modelos (GPT, Gemini, Claude, Llama…), paga por uso.', saveBadge)}
+    <form id="au-form" class="stack">
+      <div class="card">
+        <div class="card-head"><div class="card-title">${icon('key')}<b>OpenRouter</b></div>${ia.chave ? '<span class="badge b-ok">Chave salva</span>' : '<span class="badge b-warn">Sem chave</span>'}</div>
+        <label class="field"><span>Chave da API</span><input name="openrouterKey" type="password" data-lazy autocomplete="new-password" placeholder="${ia.chave ? '•••••••• salva (vazio = manter)' : 'sk-or-v1-…'}">
+          ${hint('Fica guardada no servidor e nunca volta para a tela.')}</label>
+        <label class="field"><span>Modelo</span><input name="openrouterModelo" list="ia-modelos" value="${esc(ia.modelo)}" autocomplete="off" autocapitalize="off">
+          <datalist id="ia-modelos">${ia.sugeridos.map(m => `<option value="${esc(m)}">`).join('')}</datalist>
+          ${hint('O nome do modelo como aparece em openrouter.ai/models. O padrão (openai/gpt-4o-mini) é barato e escreve bem em português.')}</label>
+        <label class="field"><span>Jeito de escrever para o teste <span class="opt">(opcional)</span></span><input name="_instrucoes" data-nosave placeholder="Tom animado, com urgência"></label>
+        <div class="row-end"><button type="button" class="ghost small" id="ia-test">${icon('spark')}Testar a chave</button></div>
+        <div id="ia-out"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('help')}<b>Como funciona</b></div>
+        <ol class="steps">
+          <li>Crie uma conta em <a href="https://openrouter.ai" target="_blank" rel="noopener">openrouter.ai</a> e coloque crédito em <b>Credits</b> (US$ 5 já rendem milhares de legendas).</li>
+          <li>Em <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>, crie uma chave (dá para pôr um limite de gasto nela) e cole aqui.</li>
+          <li>Em <b>Busca própria</b> de cada número, deixe <b>Escrever com IA</b> ligado e, se quiser, diga o jeito de escrever.</li>
+        </ol>
+        ${hint('Para cada oferta achada, o painel manda à IA só os fatos do produto (nome, loja, preço, preço antigo, desconto, nota). Ela devolve o texto no formato do WhatsApp; o painel tira qualquer link que ela escreva e põe o seu link de afiliado no fim. Cada legenda custa menos de R$ 0,01 com o modelo padrão. Se a IA falhar ou ficar sem crédito, a oferta sai com um texto fixo (título, de/por e desconto) e não se perde.')}
+      </div>
+    </form>`
+  const form = $('#au-form')
+  autoSave(form, async names => {
+    const body = formValues(form, names)
+    if ('openrouterKey' in body && !body.openrouterKey) delete body.openrouterKey
+    if (!Object.keys(body).length) return
+    afState.cfg = await api('/afiliados/config', { method: 'PUT', body })
+    if (body.openrouterKey) {
+      form.openrouterKey.value = ''
+      form.openrouterKey.placeholder = '•••••••• salva (vazio = manter)'
+    }
+  }, SAVED_MSG)
+  $('#ia-test').addEventListener('click', async e => {
+    flushSaves()
+    const btn = e.currentTarget
+    btn.disabled = true
+    $('#ia-out').innerHTML = '<p class="muted">Escrevendo uma legenda de exemplo…</p>'
+    try {
+      const r = await api('/afiliados/ia/testar', { method: 'POST', body: { instrucoes: form._instrucoes.value } })
+      const gasto = r.conta.gastoUsd !== null ? ` · gasto até hoje: US$ ${Number(r.conta.gastoUsd).toFixed(2)}${r.conta.limiteUsd ? ` de ${r.conta.limiteUsd}` : ''}` : ''
+      $('#ia-out').innerHTML = `<div class="result ok">✓ Chave funcionando (${esc(r.modelo)})${esc(gasto)}</div><div class="wa-preview">${waFormat(r.exemplo)}</div>`
+    } catch (err) {
+      $('#ia-out').innerHTML = `<div class="result bad">✕ ${esc(err.message)}</div>`
+    }
+    btn.disabled = false
+  })
+}
+
 const AUTO_RENDER = {
+  busca: secBusca,
+  ia: secIa,
   envio: secEnvio,
   geral: secGeral,
   grupos: (inst, pane) => tabGroups(inst, pane),

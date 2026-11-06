@@ -1039,3 +1039,8 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
   .fx-wrap.with-panel .fx-tools { display: none; }
   .fx-empty { flex-direction: column; text-align: center; }
 }
+
+/* busca própria e textos por IA */
+.wa-preview { white-space: pre-wrap; font-size: 13px; line-height: 1.45; background: var(--surface-2); border-radius: 12px; padding: 10px 12px; overflow-wrap: anywhere; }
+.bu-offer { gap: 8px; }
+.bu-img { max-width: 140px; border-radius: 10px; }
