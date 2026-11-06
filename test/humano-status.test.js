@@ -44,6 +44,7 @@ test('status: precisa estar ligado e manda para a lista com cor e fonte', async 
   const inst = new Instance({}, { name: 'teste', settings: { statusEnabled: false, timing: {} } })
   inst.sock = sock
   inst.status = 'open'
+  inst.lastRecvAt = Date.now() // tráfego recente: envia sem ping antes
   await assert.rejects(inst.sendStatus({ type: 'text', content: 'oi', statusJidList: ['5511988887777'] }), /desligado/)
   inst.settings = normalizeSettings({ statusEnabled: true })
   inst.settings.timing = {}

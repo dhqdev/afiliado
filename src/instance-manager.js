@@ -21,6 +21,7 @@ import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, t
 import { emitEvent, normalizeEvents } from './events.js'
 import { proxyAgent } from './proxy.js'
 import { mediaSource } from './messages.js'
+import { WA_TIMINGS, backoffDelay, isConnectionError, pingSocket, wsOpen } from './connection.js'
 
 /**
  * Aparelho "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop.
@@ -137,6 +138,13 @@ export class Instance {
     this.reconnectTimer = null
     this.lastError = null
     this.opening = null
+    // queremos este número ligado? (Conectar liga; Pausar e Deslogar desligam). Só religa sozinho quando sim.
+    this.wanted = false
+    // credenciais já pareadas (sem isso, religar não adianta: precisa de QR)
+    this.paired = false
+    // último tráfego recebido do servidor (inclusive a resposta do ping): o vigia usa para achar socket mudo
+    this.lastRecvAt = 0
+    this.openTimer = null
     // envio: uma mensagem por vez, no ritmo do limitador
     this.sendQueue = new SerialQueue(config.rateLimit.maxQueue)
     this.limiter = new RateLimiter(config.rateLimit)
@@ -243,6 +251,7 @@ export class Instance {
 
   /** Abre (ou reabre) o socket. pairingPhone: pede código de pareamento em vez de QR. */
   async connect(opts = {}) {
+    this.wanted = true
     // evita abrir dois sockets se "Conectar" for chamado duas vezes ao mesmo tempo
     if (this.opening) return this.opening
     this.opening = this.openSocket(opts).finally(() => {
@@ -271,6 +280,8 @@ export class Instance {
     const { state, saveCreds } = await usePostgresAuthState(this.name)
     const version = await getWaVersion()
     const log = baileysLogger.child({ instance: this.name })
+    if (this.sock || !this.wanted) return // outra conexão abriu no meio, ou pediram para pausar
+    this.paired = !!state.creds.me
 
     const agent = proxyAgent(this.proxy)
     const fullHistory = !!this.settings.syncFullHistory
@@ -284,10 +295,27 @@ export class Instance {
       ...(agent ? { agent, fetchAgent: agent } : {}),
       msgRetryCounterCache,
       cachedGroupMetadata: async jid => groupCache.get(jid),
-      getMessage: key => this.getStoredMessage(key)
+      getMessage: key => this.getStoredMessage(key),
+      // ping a cada 20s: NAT/proxy do Swarm costuma matar conexão TCP parada sem avisar
+      keepAliveIntervalMs: WA_TIMINGS.keepAliveMs,
+      connectTimeoutMs: 30_000,
+      defaultQueryTimeoutMs: 60_000
     })
     this.sock = sock
     const isCurrent = () => this.sock === sock
+    // qualquer coisa que chega do servidor (inclusive a resposta do ping) prova que o socket está vivo
+    this.lastRecvAt = Date.now()
+    sock.ws?.on?.('message', () => {
+      if (isCurrent()) this.lastRecvAt = Date.now()
+    })
+    // se o servidor do WhatsApp não responder (rede, DNS), não fica preso em "conectando"
+    clearTimeout(this.openTimer)
+    this.openTimer = setTimeout(() => {
+      if (!isCurrent() || this.status === 'open' || this.status === 'qr') return
+      this.dropSocket()
+      this.scheduleReconnect(`o servidor do WhatsApp não respondeu em ${Math.round(WA_TIMINGS.openTimeoutMs / 1000)}s`)
+    }, WA_TIMINGS.openTimeoutMs)
+    this.openTimer.unref?.()
 
     sock.ev.process(async events => {
       // eventos de um socket antigo (já substituído ou parado manualmente) são ignorados
@@ -328,6 +356,7 @@ export class Instance {
 
   async onConnectionUpdate(sock, state, update, pairingPhone) {
     const { connection, lastDisconnect, qr } = update
+    if (qr || connection === 'open' || connection === 'close') clearTimeout(this.openTimer)
 
     if (qr) {
       this.qrAttempts++
@@ -355,11 +384,14 @@ export class Instance {
       this.qr = null
       this.pairingCode = null
       this.qrAttempts = 0
+      const afterAttempts = this.reconnectAttempts
       this.reconnectAttempts = 0
+      this.paired = true
+      this.lastRecvAt = Date.now()
       this.lastError = null
       this.phone = sock.user?.id ? jidNormalizedUser(sock.user.id).split('@')[0] : null
       this.profileName = sock.user?.name || sock.user?.verifiedName || null
-      logger.info({ instance: this.name, phone: this.phone }, 'conectado')
+      logger.info({ instance: this.name, phone: this.phone, afterAttempts }, 'conectado')
       await this.setStatus('open')
       this.online = !!this.settings.alwaysOnline
       if (this.settings.alwaysOnline) sock.sendPresenceUpdate('available').catch(() => {})
@@ -384,6 +416,9 @@ export class Instance {
 
       if (code === DisconnectReason.loggedOut) {
         // o aparelho foi removido no celular: as credenciais não servem mais
+        this.paired = false
+        this.wanted = false
+        this.reconnectAttempts = 0
         await clearAuthState(this.name)
         this.phone = null
         this.profileName = null
@@ -392,26 +427,107 @@ export class Instance {
         return
       }
 
-      const loggedIn = !!state.creds.me
-      // 515 acontece logo depois de ler o QR: é só reabrir o socket
-      const shouldReconnect =
-        code === DisconnectReason.restartRequired ||
-        (loggedIn && code !== DisconnectReason.connectionReplaced && code !== DisconnectReason.forbidden)
+      const loggedIn = this.paired || !!state.creds.me
+      this.paired = loggedIn
+      // 515 acontece logo depois de ler o QR: é só reabrir o socket. Sessão pareada religa sozinha de qualquer
+      // outra queda, sem limite de tentativas (igual ao Planejai); forbidden = o WhatsApp bloqueou o número.
+      const shouldReconnect = this.wanted && (code === DisconnectReason.restartRequired || (loggedIn && code !== DisconnectReason.forbidden))
 
       if (!shouldReconnect) {
         await this.setStatus('close', { reason, code })
         return
       }
-
-      // espera crescente com variação, para não reconectar sempre no mesmo compasso
-      const delay =
-        code === DisconnectReason.restartRequired ? 0 : Math.min(60_000, 2000 * 2 ** this.reconnectAttempts) + rand(0, 3000)
-      this.reconnectAttempts++
-      await this.setStatus('connecting', { reason, code })
-      this.reconnectTimer = setTimeout(() => {
-        this.connect().catch(err => logger.error({ err, instance: this.name }, 'falha ao reconectar'))
-      }, delay)
+      this.scheduleReconnect(`${reason}${code ? ` (${code})` : ''}`, {
+        code,
+        immediate: code === DisconnectReason.restartRequired,
+        // outra conexão com a mesma conta derrubou esta: dá um tempo para não ficarem se derrubando
+        minDelayMs: code === DisconnectReason.connectionReplaced ? 20_000 : 0
+      })
     }
+  }
+
+  /**
+   * Agenda uma nova tentativa com espera crescente (2s, 4s, 8s... até 60s) que nunca desiste enquanto o número
+   * estiver ligado. Falhar ao abrir (banco fora, rede) agenda a próxima.
+   */
+  scheduleReconnect(reason, { code, immediate = false, minDelayMs = 0 } = {}) {
+    if (!this.wanted) return
+    clearTimeout(this.reconnectTimer)
+    const attempt = this.reconnectAttempts + 1
+    const delay = Math.max(immediate ? 0 : backoffDelay(this.reconnectAttempts), minDelayMs)
+    if (code !== DisconnectReason.restartRequired) this.reconnectAttempts++
+    this.lastError = `${reason}. Reconectando sozinho (tentativa ${attempt}).`
+    logger.warn({ instance: this.name, reason, code, attempt, delayMs: delay }, 'conexão caiu; reconectando')
+    this.setStatus('connecting', { reason, code }).catch(() => {})
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      this.connect().catch(err => {
+        logger.error({ err, instance: this.name }, 'falha ao reconectar')
+        this.scheduleReconnect(`falha ao reconectar: ${err.message}`)
+      })
+    }, delay)
+  }
+
+  /** Larga o socket atual sem disparar o tratamento de queda dele (os eventos de socket antigo são ignorados). */
+  dropSocket() {
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
+    clearTimeout(this.openTimer)
+    const sock = this.sock
+    this.sock = null
+    this.qr = null
+    if (sock) {
+      try {
+        sock.end(undefined)
+      } catch {}
+    }
+  }
+
+  /**
+   * Vigia (a cada 15s, chamado pelo InstanceManager): número ligado e pareado sem socket é religado; socket
+   * aberto que não recebe nada há 90s (meio-aberto, sem aviso de queda) é derrubado e religado.
+   */
+  watchdog() {
+    if (!this.wanted || !this.paired || this.reconnectTimer || this.opening) return
+    if (!this.sock) return this.scheduleReconnect('nenhum socket aberto (a conexão sumiu sem aviso)', { immediate: true })
+    if (this.status !== 'open') return // abrindo: o openTimer cuida
+    const idle = Date.now() - this.lastRecvAt
+    if (!wsOpen(this.sock) || idle > WA_TIMINGS.staleMs) {
+      const why = !wsOpen(this.sock) ? 'websocket fechado sem aviso' : `socket mudo há ${Math.round(idle / 1000)}s (meio-aberto)`
+      this.dropSocket()
+      this.scheduleReconnect(why, { immediate: true })
+    }
+  }
+
+  /**
+   * Socket pronto para enviar. Parado há mais que o ping (20s)? Manda um ping antes, para não enviar por um
+   * socket meio-aberto. Caiu? Dispara a religação e espera voltar (até 45s) em vez de falhar na hora.
+   */
+  async ready(timeoutMs = WA_TIMINGS.readyTimeoutMs) {
+    const deadline = Date.now() + timeoutMs
+    for (let probes = 0; ; probes++) {
+      if (this.sock && this.status === 'open') {
+        const sock = this.sock
+        if (probes > 0 || Date.now() - this.lastRecvAt < WA_TIMINGS.keepAliveMs * 1.5) return sock
+        if (await pingSocket(sock, Math.min(8000, Math.max(1000, deadline - Date.now())))) {
+          if (this.sock === sock) this.lastRecvAt = Date.now()
+          return sock
+        }
+        this.reportBroken(sock, new Error('sem resposta ao ping antes do envio'))
+      }
+      if (!this.wanted || !this.paired) return this.requireOpen()
+      if (!this.sock && !this.reconnectTimer && !this.opening) this.scheduleReconnect('envio pedido com a conexão caída', { immediate: true })
+      const left = deadline - Date.now()
+      if (left <= 0) throw httpError(409, `a conexão "${this.name}" está reconectando; não deu para enviar em ${Math.round(timeoutMs / 1000)}s. Tente de novo em instantes.`)
+      await sleep(Math.min(1000, left))
+    }
+  }
+
+  /** Um envio falhou porque o socket morreu por baixo: derruba e religa na hora. */
+  reportBroken(sock, err) {
+    if (this.sock !== sock) return
+    this.dropSocket()
+    this.scheduleReconnect(`envio falhou com a conexão quebrada (${err?.message ?? err})`, { immediate: true })
   }
 
   async onMessagesUpsert({ messages, type }) {
@@ -758,7 +874,7 @@ export class Instance {
    * opts: presence (false pula digitando/leitura), delayMs (espera extra), typingMs (duração exata).
    */
   async send(jid, content, opts = {}) {
-    this.requireOpen()
+    if (!(this.wanted && this.paired)) this.requireOpen()
     const limit = config.rateLimit.newContactsPerDay
     const cold = limit > 0 && !(await this.isKnownChat(jid))
     if (cold && this.newContacts.today() >= limit) {
@@ -772,7 +888,7 @@ export class Instance {
       // confere de novo: outros envios podem ter usado a cota enquanto este esperava na fila
       if (cold && this.newContacts.today() >= limit) throw httpError(429, `limite de ${limit} contatos novos por dia atingido nesta conexão`)
       await this.limiter.acquire()
-      const sock = this.requireOpen()
+      const sock = await this.ready()
       if (jid.endsWith('@g.us')) {
         const meta = await this.groupMetadata(jid)
         const self = this.selfIn(meta, sock)
@@ -807,7 +923,10 @@ export class Instance {
       const live = this.requireOpen()
       const messageId = generateMessageIDV2(live.user?.id)
       this.rememberSent(messageId)
-      const sent = await live.sendMessage(jid, content, { messageId, ...(opts.quoted ? { quoted: opts.quoted } : {}) })
+      const sent = await live.sendMessage(jid, content, { messageId, ...(opts.quoted ? { quoted: opts.quoted } : {}) }).catch(err => {
+        if (isConnectionError(err)) this.reportBroken(live, err)
+        throw err
+      })
       if (sent) this.messageEventData(sent, 'send').then(d => this.emit('SEND_MESSAGE', d)).catch(() => {})
       if (cold) this.newContacts.add()
       this.knownChats.add(jid)
@@ -856,7 +975,7 @@ export class Instance {
 
     return this.sendQueue.run(async () => {
       await this.limiter.acquire()
-      const live = this.requireOpen()
+      const live = await this.ready()
       if (this.timing.enabled) {
         await this.goOnline(live).catch(() => {})
         // escolher a foto ou escrever o status leva alguns segundos
@@ -907,7 +1026,9 @@ export class Instance {
 
   /** Fecha o socket sem deslogar (as credenciais continuam salvas). */
   async stop() {
+    this.wanted = false
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.openTimer)
     clearTimeout(this.offlineTimer)
     const sock = this.sock
     this.sock = null
@@ -919,7 +1040,10 @@ export class Instance {
 
   /** Desconecta o aparelho do WhatsApp e apaga as credenciais. */
   async logout() {
+    this.wanted = false
+    this.paired = false
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.openTimer)
     clearTimeout(this.offlineTimer)
     const sock = this.sock
     this.sock = null
@@ -986,6 +1110,18 @@ export class InstanceManager {
       }
     }
     logger.info({ total: rows.length, restoring: withSession.size }, 'conexões carregadas')
+    // vigia: religa o que sumiu sem aviso e derruba socket meio-aberto (igual ao Planejai)
+    clearInterval(this.watchdogTimer)
+    this.watchdogTimer = setInterval(() => {
+      for (const inst of this.instances.values()) {
+        try {
+          inst.watchdog()
+        } catch (err) {
+          logger.warn({ err, instance: inst.name }, 'falha no vigia da conexão')
+        }
+      }
+    }, WA_TIMINGS.watchdogMs)
+    this.watchdogTimer.unref?.()
   }
 
   list() {
@@ -1084,7 +1220,10 @@ export class InstanceManager {
 
   /** No desligamento do container: fecha os sockets sem deslogar. */
   async shutdown() {
+    clearInterval(this.watchdogTimer)
     for (const inst of this.instances.values()) {
+      inst.wanted = false
+      clearTimeout(inst.openTimer)
       clearTimeout(inst.reconnectTimer)
       clearTimeout(inst.offlineTimer)
       const sock = inst.sock
