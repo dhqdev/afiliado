@@ -65,11 +65,13 @@ app.disable('x-powered-by')
 app.set('trust proxy', true)
 app.use(express.json({ limit: '50mb' }))
 
+// muda a cada reinício: o painel usa para saber que a atualização terminou
+const STARTED = new Date().toISOString()
 app.get('/health', async (req, res) => {
   try {
     await query('SELECT 1')
     const list = manager.list()
-    res.json({ status: 'ok', instances: list.length, open: list.filter(i => i.status === 'open').length })
+    res.json({ status: 'ok', instances: list.length, open: list.filter(i => i.status === 'open').length, revision: process.env.APP_REVISION || '', started: STARTED })
   } catch (err) {
     res.status(503).json({ status: 'error', error: err.message })
   }

@@ -50,6 +50,9 @@ services:
       - LOG_LEVEL=info
       - BAILEYS_LOG_LEVEL=warn
       - NODE_OPTIONS=--max-old-space-size=1024
+      # botão "Atualizar" do painel: webhook do Portainer (ou cole em Ajustes › Atualização) e token do GHCR se o pacote for privado
+      - UPDATE_WEBHOOK_URL=${UPDATE_WEBHOOK_URL:-}
+      - GHCR_TOKEN=${GHCR_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

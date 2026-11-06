@@ -70,7 +70,6 @@ function bEye(shape, x, side, u) {
 
 const bEyes = (face, u) => bEye(face.l, B_LX, 'l', u) + bEye(face.r, B_RX, 'r', u)
 
-/** Gorro azul de lã com pompom (a roupinha que o Bolinho usa no Planejai). */
 /** Boné roxo escrito AFILIADO (aba para a frente, costuras e bordado em relevo). */
 function bCap(u) {
   const stitch = 'stroke="rgba(255,255,255,.28)" stroke-width=".7" stroke-dasharray="1.6 1.4" fill="none"'
@@ -97,18 +96,6 @@ function bCap(u) {
   </g>`
 }
 
-function bBeanie(u) {
-  const ribs = [40, 46, 53, 60, 67, 74, 80].map(x =>
-    `<path d="M${x + (x - 60) * 0.1} 36 Q${x + (x - 60) * 0.2} 46 ${x + (x - 60) * 0.28} 55" stroke="rgba(255,255,255,.16)" stroke-width="2.2" fill="none" stroke-linecap="round"/>`).join('')
-  const cuff = Array.from({ length: 14 }, (_, i) => `<rect x="${25.5 + i * 5.1}" y="54" width="2.6" height="9" rx="1.3" fill="rgba(0,0,0,.14)"/>`).join('')
-  const pom = [[60, 22, 7], [55, 25, 5], [65, 25, 5], [60, 27, 5]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#${u}-white)"/>`).join('')
-  return `<g transform="translate(0 -6.5)">
-    <path d="M28 61 C27 38 42 27 60 27 C78 27 93 38 92 61 Z" fill="url(#${u}-blue)"/>${ribs}
-    <path d="M40 34 C46 30 54 29 58 30" stroke="rgba(255,255,255,.5)" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-    <rect x="22" y="52" width="76" height="13" rx="6.5" fill="url(#${u}-bluecuff)"/>${cuff}
-    <g>${pom}<circle cx="58" cy="19.5" r="2" fill="#fff"/></g></g>`
-}
-
 function bDefs(u) {
   return `<defs>
     <radialGradient id="${u}-body" cx="0.6" cy="0.2" r="0.95" fx="0.62" fy="0.18">
@@ -117,8 +104,6 @@ function bDefs(u) {
     <linearGradient id="${u}-side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0.08"/><stop offset="0.25" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
     <clipPath id="${u}-clip"><path d="${B_BODY}"/></clipPath>
     <radialGradient id="${u}-white" cx="0.38" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9d8e0"/></radialGradient>
-    <linearGradient id="${u}-blue" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#79a5fb"/><stop offset="1" stop-color="#3557c9"/></linearGradient>
-    <linearGradient id="${u}-bluecuff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b6fdc"/><stop offset="1" stop-color="#2c47a6"/></linearGradient>
     <linearGradient id="${u}-cap" x1="0.2" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#9a5cff"/><stop offset="0.55" stop-color="#6510e0"/><stop offset="1" stop-color="#4a0aa8"/></linearGradient>
     <linearGradient id="${u}-capside" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".28"/><stop offset="0.22" stop-color="#000" stop-opacity="0"/><stop offset="0.72" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>
     <linearGradient id="${u}-brim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7b33f0"/><stop offset="0.6" stop-color="#5a0fcc"/><stop offset="1" stop-color="#3c0890"/></linearGradient>

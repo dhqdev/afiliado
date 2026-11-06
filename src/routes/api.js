@@ -22,6 +22,7 @@ import { PROXY_PROTOCOLS, publicProxy, testProxy } from '../proxy.js'
 import { wsClients } from '../transports/websocket.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
 import { testWebhook } from '../webhook.js'
+import { saveUpdateWebhook, systemInfo, triggerUpdate } from '../system.js'
 import { PACE_PRESETS, TIMING_FIELDS, effectiveTiming } from '../humanizer.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
@@ -66,6 +67,21 @@ export function apiRouter(manager) {
       statusMaxRecipients: config.rateLimit.statusMaxRecipients,
       rateLimit: config.rateLimit
     })
+  })
+
+  // --- versão e atualização (botão "Atualizar" do painel) ---
+  r.get('/system', async (req, res) => {
+    requireGlobal(req)
+    res.json(await systemInfo(req.query.refresh === '1'))
+  })
+  r.put('/system', async (req, res) => {
+    requireGlobal(req)
+    await saveUpdateWebhook(req.body?.updateWebhookUrl)
+    res.json(await systemInfo())
+  })
+  r.post('/system/update', async (req, res) => {
+    requireGlobal(req)
+    res.json(await triggerUpdate())
   })
 
   // --- conexões ---

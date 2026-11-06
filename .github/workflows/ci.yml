@@ -186,6 +186,9 @@ jobs:
       - name: Tags da imagem
         id: meta
         uses: docker/metadata-action@v6
+        env:
+          # revisão também nas anotações do índice: o botão "Atualizar" do painel lê sem baixar a imagem
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -206,6 +209,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          build-args: |
+            APP_REVISION=${{ github.sha }}
+            APP_CREATED=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
