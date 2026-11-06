@@ -7,6 +7,7 @@ import { config } from '../config.js'
 import { LOJAS } from './cookies.js'
 import { CATEGORIAS, NODE_TYPES } from './fluxo.js'
 import { BUSCA_DEFAULT } from './busca.js'
+import { lerAlertaCupons } from './cupons.js'
 import { MODELOS_SUGERIDOS, legendaModelo } from './ia.js'
 import { PICOS, PRESETS } from './ritmo.js'
 import { AUTO_DEFAULT, CONFIG_DEFAULT, GLOBAL_KEYS, METRICS, STATUS, offerView, publicConfig } from './service.js'
@@ -142,6 +143,26 @@ export function afiliadosRouter(manager, af) {
   r.post('/busca/:name/testar', async (req, res) => res.json(await af.busca.rodar(req.params.name, { teste: true, cfg: req.body?.config })))
   // rodar agora: uma rodada de verdade (as ofertas entram na fila)
   r.post('/busca/:name/rodar', async (req, res) => res.json(await af.busca.rodar(req.params.name)))
+
+  // --- alerta de cupons (aba Cupons): lista, prévia e postar no grupo ---
+
+  r.get('/cupons/:name', async (req, res) => res.json(await af.cupons.view(req.params.name)))
+  r.put('/cupons/:name', async (req, res) => res.json(await af.cupons.save(req.params.name, req.body || {})))
+  // imagem própria do cartão: { imagem: base64 } (vazio apaga)
+  r.put('/cupons/:name/imagem', async (req, res) => res.json(await af.cupons.saveImagem(req.params.name, req.body?.imagem || null)))
+  r.get('/cupons/:name/imagem', async (req, res) => {
+    const buf = await af.cupons.imagemPropria(req.params.name)
+    if (!buf) return res.status(404).json({ error: 'sem imagem' })
+    res.type(buf[0] === 0x89 ? 'png' : buf[0] === 0xff ? 'jpg' : 'webp').send(buf)
+  })
+  // lê um alerta colado (de outro grupo) e devolve a lista, sem salvar
+  r.post('/cupons/ler', (req, res) => {
+    const out = lerAlertaCupons(req.body?.texto || '')
+    if (!out) throw Object.assign(new Error('não achei nenhum cupom no texto (cada cupom começa com 🎟️ ou "Cupom:")'), { status: 400 })
+    res.json(out)
+  })
+  r.post('/cupons/:name/previa', async (req, res) => res.json(await af.cupons.previa(req.params.name)))
+  r.post('/cupons/:name/postar', async (req, res) => res.json(await af.cupons.postar(req.params.name)))
 
   // --- textos por IA (OpenRouter) ---
 

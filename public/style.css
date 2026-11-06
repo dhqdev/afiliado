@@ -1050,3 +1050,22 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 .login-logo { width: 72px; height: 72px; object-fit: contain; border-radius: 16px; margin: 0 auto; display: block; }
 .brand-logo { width: 28px; height: 28px; object-fit: contain; border-radius: 8px; }
 #login-signup { display: block; text-align: center; margin-top: 4px; color: var(--accent); font-weight: 550; }
+
+/* aba Cupons: lista de cupons e a prévia como no WhatsApp */
+.cp-rows { display: flex; flex-direction: column; gap: 8px; }
+.cp-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.8fr) auto; gap: 8px; align-items: center; }
+.cp-row [data-f=codigo] { text-transform: uppercase; font-weight: 600; }
+@media (max-width: 767px) {
+  .cp-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .cp-row [data-f=descricao] { grid-column: 1 / -1; grid-row: 2; }
+}
+.cp-visto { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cp-img-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cp-img-row img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+.cp-bubble { background: #1f2c33; color: #e9edef; border-radius: 14px; padding: 6px; max-width: 420px; }
+.cp-card { background: #1a2328; border-radius: 10px; overflow: hidden; }
+.cp-card-img img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.cp-card-img small { display: block; padding: 6px 10px 0; color: #aebac1; font-size: 12px; }
+.cp-card > small { display: block; padding: 8px 10px; color: #aebac1; font-size: 12.5px; }
+.cp-bubble .wa-preview { background: transparent; color: inherit; font-size: 14px; }
+.cp-bubble .wa-preview a { color: #53bdeb; }

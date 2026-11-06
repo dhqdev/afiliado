@@ -2,7 +2,7 @@
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
 /* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho, renderFlow,
-   applyMarca, renderClientes, renderVenda, renderAssinatura */
+   applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons */
 /* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
@@ -110,7 +110,8 @@ const ICON = {
   sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
   phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 18.5h2',
   ext: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
-  download: 'M12 4v11M7 10l5 5 5-5M5 20h14'
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  ticket: 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4zM14 5v2M14 11v2M14 17v2'
 }
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.chevron}"/></svg>`
 
@@ -388,6 +389,7 @@ function parseRoute() {
   // quem entrou com o token de um número só vê os números (a plataforma precisa do acesso completo)
   if (first === 'numeros' || !isGlobal()) return { view: 'instances' }
   if (first === 'ofertas') return { view: 'offers' }
+  if (first === 'cupons') return { view: 'cupons' }
   if (first === 'metricas' && parts[1]) return { view: 'metrics', name: parts[1] }
   if (first === 'automacao') {
     if (query.get('n')) pickNum(query.get('n'))
@@ -412,11 +414,12 @@ const MAIN_NAV = [
   { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
   { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true },
   { view: 'flow', to: '#/fluxo', label: 'Fluxo', icon: 'nodes', af: true, rail: true },
+  { view: 'cupons', to: '#/cupons', label: 'Cupons', icon: 'ticket', af: true, rail: true },
   { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true, admin: true },
   { view: 'clientes', to: '#/clientes', label: 'Clientes', icon: 'users', rail: true, admin: true },
   { view: 'assinatura', to: '#/assinatura', label: 'Assinatura', icon: 'key', rail: true, cliente: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', cupons: 'Cupons', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
 const navItems = () => MAIN_NAV.filter(n => (!n.af || isGlobal()) && (!n.admin || isAdmin()) && (!n.cliente || isCliente()))
 
 function paintNav() {
@@ -453,7 +456,7 @@ function paintFrameLinks() {
 function markNav() {
   const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view === 'venda' ? 'clientes' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'clientes', 'assinatura'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'cupons', 'clientes', 'assinatura'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -477,7 +480,7 @@ function markNav() {
     title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
     back = route.sub ? `#/bots/${route.sec}` : '#/bots'
   } else if (route.view === 'venda') back = '#/clientes'
-  else if (['guide', 'settings', 'bots', 'flow', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
+  else if (['guide', 'settings', 'bots', 'flow', 'cupons', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -507,6 +510,7 @@ function renderMore() {
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
       ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
+      ${tile('href="#/cupons"', 'ticket', 'Cupons')}
       ${isAdmin() ? tile('href="#/bots"', 'bot', 'Bots') : ''}
       ${isAdmin() ? tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar') : ''}
     </div></div>` : ''}
@@ -559,6 +563,7 @@ async function render() {
     else if (route.view === 'automation') await renderAutomation(prev)
     else if (route.view === 'bots') await renderBots(prev)
     else if (route.view === 'flow') await renderFlow(prev)
+    else if (route.view === 'cupons') await renderCupons()
     else if (route.view === 'metrics') await renderMetrics()
     else if (route.view === 'clientes') await renderClientes()
     else if (route.view === 'venda') await renderVenda()
@@ -1670,7 +1675,7 @@ function pickNum(name) {
 const currentNum = () => instances.find(i => i.name === selNum) || instances[0] || null
 /** Início e Ofertas aceitam "Todos os números": '' = todos. */
 const numFilter = () => (instances.some(i => i.name === selNum) ? selNum : '')
-const SWITCH_VIEWS = ['overview', 'offers', 'automation', 'flow', 'bots']
+const SWITCH_VIEWS = ['overview', 'offers', 'automation', 'flow', 'cupons', 'bots']
 const ALL_VIEWS = ['overview', 'offers']
 
 async function refreshAutos() {

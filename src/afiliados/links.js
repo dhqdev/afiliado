@@ -170,6 +170,19 @@ export function mlProductFromHtml(html) {
   return { produtoUrl, itemId, relUrl, imagem }
 }
 
+/** "https://www.mercadolivre.com.br/cupons?x=1" -> "mercadolivre.com.br/cupons?x=1" (só páginas do ML). */
+export function paginaMl(url) {
+  try {
+    const u = new URL(url)
+    if (!/(^|\.)mercadoli(vre|bre)\.com(\.br)?$/.test(u.hostname)) return ''
+    // sem o rastreio de quem divulgou antes
+    for (const k of [...u.searchParams.keys()]) if (/^(matt_|utm_)|^(ref|forceInApp|tracking_id)$/i.test(k)) u.searchParams.delete(k)
+    return u.hostname.replace(/^www\./, '') + u.pathname + u.search
+  } catch {
+    return ''
+  }
+}
+
 function mergeCookies(original, setCookies = []) {
   const map = new Map()
   for (const c of String(original || '').split(';')) {
@@ -183,14 +196,19 @@ function mergeCookies(original, setCookies = []) {
   return [...map].map(([k, v]) => `${k}=${v}`).join('; ')
 }
 
-export async function convertMercadoLivre(link, { cookie = '', tag = '', fetchImpl, check } = {}) {
+/**
+ * Link de afiliado do Mercado Livre. pagina=true aceita página que não é produto (cupons, campanha, loja):
+ * o link vira o da própria página que ele abre.
+ */
+export async function convertMercadoLivre(link, { cookie = '', tag = '', pagina = false, fetchImpl, check } = {}) {
   if (!cookie) throw new Error('falta o cookie do Mercado Livre')
   if (!tag) throw new Error('falta a tag do Mercado Livre')
   const net = { fetchImpl, check }
   const mlCookie = h => (isMl(h) ? cookie : '')
   const page = await safeFetch(link, { ...net, headers: HTML_HEADERS, cookieFor: mlCookie, timeoutMs: 45_000 })
   const prod = mlProductFromHtml(await page.text())
-  if (!prod.relUrl) throw new Error('não achei o produto na página do Mercado Livre')
+  if (!prod.relUrl && pagina) prod.relUrl = paginaMl(page.finalUrl || link)
+  if (!prod.relUrl) throw new Error(pagina ? 'o link não abriu uma página do Mercado Livre' : 'não achei o produto na página do Mercado Livre')
 
   const hub = await safeFetch('https://www.mercadolivre.com.br/afiliados/hub', { ...net, headers: { 'User-Agent': UA }, cookieFor: mlCookie })
   const html = await hub.text()

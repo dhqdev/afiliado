@@ -11,6 +11,7 @@ import { deliverWebhook } from '../webhook.js'
 import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
+import { Cupons } from './cupons.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
@@ -232,6 +233,7 @@ export class Afiliados {
     this.autos = new Map()
     this.engine = new FlowEngine(this)
     this.busca = new BuscaPropria(this)
+    this.cupons = new Cupons(this)
     this.counters = new Map()
     this.lastStatus = new Map()
     this.lastTickAt = null
@@ -267,6 +269,7 @@ export class Afiliados {
 
   async stop() {
     for (const t of this.timers) clearInterval(t)
+    this.cupons.stop()
     await this.flush().catch(() => {})
   }
 
@@ -618,6 +621,8 @@ export class Afiliados {
       if (data?.type !== 'notify') return
       this.count(inst.name, data.fromMe ? 'enviadas_celular' : 'recebidas')
       this.maybeCapture(inst, data)
+      // alerta de cupons visto num grupo acompanhado (aba Cupons)
+      this.cupons.onMessage(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao ler alerta de cupons'))
     } else if (key === 'SEND_MESSAGE') {
       this.count(inst.name, 'enviadas')
     } else if (key === 'GROUP_PARTICIPANTS_UPDATE') {
