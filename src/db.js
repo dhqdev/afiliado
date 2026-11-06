@@ -304,6 +304,10 @@ const migrations = [
 
   ALTER TABLE instances ADD COLUMN IF NOT EXISTS cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL;
   CREATE INDEX IF NOT EXISTS instances_cliente_idx ON instances (cliente_id);
+  `,
+  // 12: status das ofertas passa a variar de cor a cada post (quem tinha o verde padrão vai para "auto")
+  `
+  UPDATE aff_automations SET config = jsonb_set(config, '{statusCor}', '"auto"') WHERE config->>'statusCor' = '#128c7e';
   `
 ]
 

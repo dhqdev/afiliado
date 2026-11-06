@@ -246,3 +246,11 @@ test('captura: número de cliente com a assinatura vencida não captura', async 
   Afiliados.prototype.maybeCapture.call(fake, inst, { isGroup: true, watched: true, chat: 'g@g.us', text: 'https://meli.la/x', id: 'A' })
   assert.equal(recebidas.length, 0)
 })
+
+test('status com link: texto curto e formatado, e cor diferente a cada post', async () => {
+  const { textoDoStatus, proximaCor } = await import('../src/afiliados/status-link.js')
+  const leg = 'TRICOT É SINÔNIMO QUALIDADE\n*Camiseta Canelada Tricot (M ao GG)*\nDe ~R$78~ ❌\nPor *R$66* ✅\nAplique o cupom 5%OFF no anúncio\nhttps://meli.la/abc'
+  assert.equal(textoDoStatus(leg, { loja: 'mercadolivre', link: 'https://meli.la/abc' }),
+    '🛒 *Camiseta Canelada Tricot (M ao GG)*\n\n❌ ~De: R$ 78~\n🔥 *Por: R$ 66*\n\n🎟️ Aplique o cupom 5%OFF no anúncio\n✅ Mercado Livre\n\n👉 https://meli.la/abc')
+  for (let i = 0; i < 20; i++) assert.notEqual(proximaCor('#128c7e', () => i / 20), '#128c7e')
+})

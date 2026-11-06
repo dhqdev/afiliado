@@ -14,7 +14,7 @@ import { BuscaPropria } from './busca.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
-import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, linkDoStatus, tituloDaLegenda } from './status-link.js'
+import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
@@ -92,7 +92,7 @@ export const AUTO_DEFAULT = {
   statusPorDia: 10,
   // link = texto com fundo colorido e o cartão clicável do link; foto = a foto com a legenda
   statusFormato: 'link',
-  statusCor: '#128c7e',
+  statusCor: 'auto',
   // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
   statusOnde: 'grupo'
 }
@@ -128,7 +128,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
-  if ('statusCor' in out && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
+  if ('statusCor' in out && out.statusCor !== 'auto' && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
   return out
 }
 
@@ -1102,15 +1102,19 @@ export class Afiliados {
         }
       }
       try {
+        // "auto": uma cor diferente a cada post (nunca a mesma da anterior deste número)
+        this.ultimaCor = this.ultimaCor || new Map()
+        const cor = /^#[0-9a-f]{6}$/i.test(a.cfg.statusCor || '') ? a.cfg.statusCor : proximaCor(this.ultimaCor.get(a.name))
+        this.ultimaCor.set(a.name, cor)
         const out = await publica({
           type: 'text',
-          content: caption,
-          backgroundColor: a.cfg.statusCor,
+          content: textoDoStatus(caption, { loja: row.store, link }),
+          backgroundColor: cor,
           font: 1,
           linkPreview: { url: link, title: tituloDaLegenda(caption), description: descricaoDaLegenda(caption, row.store), image }
         })
         this.count(inst.name, 'status')
-        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'link', onde: grupo ? 'grupo' : 'numero' }
+        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'link', onde: grupo ? 'grupo' : 'numero', cor, cartao: out.cartao || null }
       } catch (err) {
         erros.push(err.message)
         // 409 = número fora do ar: não adianta tentar como foto

@@ -466,7 +466,7 @@ function openOffer(o) {
       if (act === 'status') {
         b.textContent = 'Postando…'
         const r = await api(`/afiliados/ofertas/${o.id}/status`, { method: 'POST' }).catch(err => ({ ok: false, erro: err.message }))
-        toast(r.ok ? `No status para ${r.recipients} contatos` : `Não deu: ${r.erro}`)
+        toast(r.ok ? `${r.onde === 'grupo' ? 'No status do grupo' : `No status para ${r.recipients} contatos`}${r.cartao ? ` · cartão ${r.cartao}` : ''}` : `Não deu: ${r.erro}`)
         openOffer(await api(`/afiliados/ofertas/${o.id}`))
       } else if (act === 'postar') {
         b.textContent = 'Postando…'
@@ -764,7 +764,7 @@ function secEnvio(inst, pane) {
 }
 
 // cores do fundo do status com link (as mesmas de src/afiliados/status-link.js)
-const STATUS_CORES_UI = [['#128c7e', 'Verde WhatsApp'], ['#6510e0', 'Roxo'], ['#1f5fbf', 'Azul'], ['#d9480f', 'Laranja'], ['#c2185b', 'Rosa'], ['#212121', 'Preto']]
+const STATUS_CORES_UI = [['auto', 'Uma cor diferente a cada post'], ['#128c7e', 'Verde WhatsApp'], ['#6510e0', 'Roxo'], ['#1f5fbf', 'Azul'], ['#d9480f', 'Laranja'], ['#c2185b', 'Rosa'], ['#212121', 'Preto']]
 
 // Status do WhatsApp: o automático (ofertas no status do número) e o feito na mão
 async function secStatus(inst, pane) {
@@ -787,7 +787,7 @@ async function secStatus(inst, pane) {
           ${[['link', 'Texto com o cartão do link'], ['foto', 'Foto com a legenda']].map(([v, l]) => `<option value="${v}" ${(c.statusFormato || 'link') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${hint('Com o cartão, quem vê o status toca na foto ou no link e vai direto para a loja.')}</label>
         <label class="field" id="au-cor" ${c.statusFormato === 'foto' ? 'hidden' : ''}><span>Cor do fundo</span><select name="statusCor">
-          ${STATUS_CORES_UI.map(([v, l]) => `<option value="${v}" ${(c.statusCor || '#128c7e') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          ${STATUS_CORES_UI.map(([v, l]) => `<option value="${v}" ${(c.statusCor || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
     </form>` : notPosting(inst, 'não tem status automático')}
     <div id="st-manual" class="stack"></div>`

@@ -97,6 +97,8 @@ const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
 const recipientCache = new NodeCache({ stdTTL: 24 * 3600, useClones: false })
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
+/** Como o cartão do link saiu: grande (foto em alta), pequeno (só miniatura, e por quê) ou sem foto. */
+const cartaoDoLink = info => (!info ? null : info.highQualityThumbnail ? 'grande' : info.jpegThumbnail ? `pequeno${info.erroFoto ? ` (${info.erroFoto})` : ''}` : 'sem foto')
 
 let waVersion = null
 let waVersionAt = 0
@@ -992,6 +994,7 @@ export class Instance {
         await sleep(type === 'text' ? typingDuration(String(content), this.timing) : rand(2000, 5000))
       }
       if (type === 'text' && linkPreview?.url) message.linkPreview = await this.buildLinkPreview(live, linkPreview)
+      const cartao = cartaoDoLink(message.linkPreview)
       const sent = await live.sendMessage('status@broadcast', message, {
         backgroundColor: color,
         font: Number.isInteger(Number(font)) ? Number(font) : 0,
@@ -1005,7 +1008,7 @@ export class Instance {
           type !== 'text' && /^https?:/i.test(String(content)) ? String(content) : null, type === 'text' ? color : null, list.length - (self ? 1 : 0)]
       ).catch(err => logger.warn({ err: err.message }, 'falha ao registrar status postado'))
       if (this.timing.enabled) this.scheduleOffline(live)
-      return { key: sent?.key, recipients: list.length - (self ? 1 : 0), truncated: jids.size > list.length - (self ? 1 : 0) }
+      return { key: sent?.key, recipients: list.length - (self ? 1 : 0), truncated: jids.size > list.length - (self ? 1 : 0), cartao }
     })
   }
 
@@ -1031,6 +1034,7 @@ export class Instance {
         ? { text: String(content) }
         : { [type]: mediaSource(content), ...(caption ? { caption: String(caption) } : {}) }
       if (type === 'text' && linkPreview?.url) message.linkPreview = await this.buildLinkPreview(live, linkPreview)
+      const cartao = cartaoDoLink(message.linkPreview)
       const inner = await generateWAMessageContent(message, {
         upload: live.waUploadToServer,
         backgroundColor: color,
@@ -1053,7 +1057,7 @@ export class Instance {
           type !== 'text' && /^https?:/i.test(String(content)) ? String(content) : null, type === 'text' ? color : null]
       ).catch(err => logger.warn({ err: err.message }, 'falha ao registrar status postado'))
       if (this.timing.enabled) this.scheduleOffline(live)
-      return { key: full.key, grupo: jid, recipients: 0 }
+      return { key: full.key, grupo: jid, recipients: 0, cartao }
     })
   }
 
@@ -1078,6 +1082,7 @@ export class Instance {
       }
     } catch (err) {
       logger.warn({ err: err.message, instance: this.name }, 'foto do cartão do link não subiu; vai a miniatura pequena')
+      info.erroFoto = err.message
     }
     return info
   }
