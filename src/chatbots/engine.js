@@ -1,4 +1,4 @@
-// Motor dos chatbots (mesma lógica das integrações da Evolution):
+// Motor dos chatbots (OpenAI e n8n, mesma lógica das integrações da Evolution):
 // gatilho -> sessão por conversa -> espera o cliente terminar de digitar (debounce) -> pergunta ao bot
 // -> responde com o envio humano do Ballys (fila, ritmo, "digitando...").
 import { config } from '../config.js'
@@ -8,14 +8,6 @@ import { PROVIDERS, openaiTranscribe } from './providers.js'
 
 /** Tipos de bot e o que cada campo da configuração significa (o painel usa este texto). */
 export const BOT_TYPES = {
-  typebot: {
-    label: 'Typebot',
-    desc: 'Fluxos visuais de conversa feitos no Typebot. O Ballys inicia o fluxo e continua a cada resposta do cliente.',
-    fields: [
-      { key: 'url', label: 'URL do Typebot', placeholder: 'https://typebot.seudominio.com', help: 'Endereço do viewer (onde o bot publicado abre), sem barra no fim.', required: true },
-      { key: 'typebot', label: 'ID público do bot', placeholder: 'meu-bot-abc123', help: 'Em Share › o final do link publicado.', required: true }
-    ]
-  },
   openai: {
     label: 'OpenAI',
     desc: 'Atendente com IA (ChatGPT ou qualquer API compatível com OpenAI). Lembra as últimas 20 falas de cada conversa.',
@@ -30,23 +22,6 @@ export const BOT_TYPES = {
       { key: 'speechToText', label: 'Entender áudios', type: 'toggle', help: 'Transcreve áudios recebidos (Whisper) e responde como se fosse texto.' }
     ]
   },
-  dify: {
-    label: 'Dify',
-    desc: 'Apps do Dify: chatbot, agente, gerador de texto ou workflow.',
-    fields: [
-      { key: 'botType', label: 'Tipo de app', type: 'select', options: [['chatBot', 'Chatbot'], ['agent', 'Agente'], ['textGenerator', 'Gerador de texto'], ['workflow', 'Workflow']], help: 'O mesmo tipo do app no Dify.' },
-      { key: 'apiUrl', label: 'URL da API', placeholder: 'https://api.dify.ai/v1', help: 'Em "Acesso à API" do app.', required: true },
-      { key: 'apiKey', label: 'Chave da API', type: 'secret', help: 'Chave do app (app-...).', required: true }
-    ]
-  },
-  flowise: {
-    label: 'Flowise',
-    desc: 'Chatflows do Flowise.',
-    fields: [
-      { key: 'apiUrl', label: 'URL da prediction', placeholder: 'https://flowise.seudominio.com/api/v1/prediction/ID', help: 'Em "API Endpoint" do chatflow.', required: true },
-      { key: 'apiKey', label: 'Chave da API (opcional)', type: 'secret', help: 'Só se o chatflow exigir.' }
-    ]
-  },
   n8n: {
     label: 'n8n',
     desc: 'Manda cada mensagem para um fluxo do n8n e responde com o que o fluxo devolver ({ "output": "..." }).',
@@ -54,14 +29,6 @@ export const BOT_TYPES = {
       { key: 'webhookUrl', label: 'URL do webhook', placeholder: 'http://n8n-interno:5678/webhook/atendente', help: 'Nó Webhook (Respond: "When Last Node Finishes") ou Chat Trigger do fluxo.', required: true },
       { key: 'basicAuthUser', label: 'Usuário (Basic Auth)', help: 'Opcional: se o webhook do n8n pede usuário e senha.' },
       { key: 'basicAuthPass', label: 'Senha (Basic Auth)', type: 'secret' }
-    ]
-  },
-  evolutionBot: {
-    label: 'Bot HTTP',
-    desc: 'Qualquer API sua que receba { query, inputs } e responda { message }. Igual ao "Evolution Bot".',
-    fields: [
-      { key: 'apiUrl', label: 'URL da API', placeholder: 'https://meu-sistema.com/bot', required: true },
-      { key: 'apiKey', label: 'Token (Bearer)', type: 'secret', help: 'Vai no cabeçalho Authorization.' }
     ]
   }
 }
@@ -132,7 +99,8 @@ export function matchesTrigger(bot, text) {
 
 /** Escolhe o bot para uma conversa nova: palavra-chave primeiro (mais específica), depois "todas". */
 export function pickBot(bots, text) {
-  const active = bots.filter(b => b.enabled)
+  // tipos removidos do painel (Typebot, Dify, Flowise, Bot HTTP) ficam guardados, mas não respondem mais
+  const active = bots.filter(b => b.enabled && BOT_TYPES[b.type])
   return active.find(b => b.trigger_type === 'keyword' && matchesTrigger(b, text)) || active.find(b => b.trigger_type === 'all') || null
 }
 
@@ -266,7 +234,7 @@ async function runBot({ inst, bot, sessionId, jid, data }, text) {
   const session = rows[0]
   if (!session || session.status !== 'opened') return
   const provider = PROVIDERS[bot.type]
-  if (!provider) throw new Error(`tipo de bot desconhecido: ${bot.type}`)
+  if (!provider) return // tipo que saiu do painel: a conversa fica parada
   const ctx = { inst, bot, session, jid, data, text, sessionKey: `${inst.name}-${jid}`, serverUrl: config.publicUrl || null }
   const result = await provider(ctx)
   await query(
@@ -305,7 +273,7 @@ export async function listBots(instanceName, type) {
     `SELECT * FROM bots WHERE instance_name = $1 ${type ? 'AND type = $2' : ''} ORDER BY id`,
     type ? [instanceName, type] : [instanceName]
   )
-  return rows.map(publicBot)
+  return rows.filter(b => BOT_TYPES[b.type]).map(publicBot)
 }
 
 /** Esconde segredos (chaves) na resposta: o painel manda em branco para manter. */

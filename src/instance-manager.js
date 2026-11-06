@@ -62,10 +62,10 @@ export function normalizeSettings(input = {}, base = defaultSettings()) {
   return out
 }
 
-/** Destinos de eventos (webhook, WebSocket, RabbitMQ) com eventos normalizados para MAIÚSCULAS. */
+/** Destinos de eventos (webhook e WebSocket) com eventos normalizados para MAIÚSCULAS. */
 export function normalizeEventsConfig(input = {}, base = {}) {
   const out = { ...base }
-  for (const kind of ['webhook', 'websocket', 'rabbitmq']) {
+  for (const kind of ['webhook', 'websocket']) {
     const v = input[kind]
     if (!v) continue
     const cur = { enabled: false, events: [], ...(base[kind] || {}) }
@@ -121,7 +121,6 @@ export class Instance {
     this.settings = normalizeSettings(row.settings || {})
     this.events = normalizeEventsConfig(row.events || {})
     this.proxy = row.proxy || {}
-    this.chatwoot = row.chatwoot || {}
     this.profilePicUrl = row.profile_pic_url || null
     // grupos acompanhados: jid -> nome (carregados do banco pelo InstanceManager)
     this.watchedGroups = new Map()
@@ -955,7 +954,7 @@ export class Instance {
 export class InstanceManager {
   constructor() {
     this.instances = new Map()
-    // integrações que reagem a mensagens recebidas (chatbots, Chatwoot): (instância, msg, dadosDoEvento) => void
+    // integrações que reagem a mensagens recebidas (chatbots): (instância, msg, dadosDoEvento) => void
     this.messageHooks = []
     // ouvintes de todos os eventos de todas as conexões: (instância, EVENTO, dados) => void
     this.listeners = []
@@ -998,7 +997,7 @@ export class InstanceManager {
   }
 
   /**
-   * Cria uma conexão. opts: token, settings, events ({ webhook, websocket, rabbitmq }), proxy.
+   * Cria uma conexão. opts: token, settings, events ({ webhook, websocket }), proxy.
    * webhookUrl/webhookEvents (formato da v1) continuam aceitos.
    */
   async create(name, opts = {}) {

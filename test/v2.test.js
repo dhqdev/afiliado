@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { isIgnored, matchesTrigger, normalizeOptions, defaultOptions, splitText, pickBot } from '../src/chatbots/engine.js'
-import { parseTypebot, pickText, typebotMarkdown } from '../src/chatbots/providers.js'
+import { PROVIDERS, pickText } from '../src/chatbots/providers.js'
 import { DEFAULT_EVENTS, normalizeEvents, toEventKey, toEventName } from '../src/events.js'
 import { normalizeEventsConfig, normalizeSettings } from '../src/instance-manager.js'
 import { contactContent, locationContent, mediaContent, pollContent, reactionContent } from '../src/messages.js'
@@ -50,9 +50,11 @@ test('gatilhos dos bots', () => {
   assert.ok(!matchesTrigger(bot('regex', '(['), 'x'))
   assert.ok(matchesTrigger({ trigger_type: 'all' }, ''))
   assert.ok(!matchesTrigger({ trigger_type: 'none' }, 'menu'))
-  const bots = [{ id: 1, enabled: true, trigger_type: 'all' }, { id: 2, enabled: true, ...bot('contains', 'pizza') }]
+  const bots = [{ id: 1, type: 'n8n', enabled: true, trigger_type: 'all' }, { id: 2, type: 'openai', enabled: true, ...bot('contains', 'pizza') }]
   assert.equal(pickBot(bots, 'quero pizza').id, 2)
   assert.equal(pickBot(bots, 'olá').id, 1)
+  // bot de um tipo que saiu (ex.: Typebot) fica guardado, mas não pega conversa
+  assert.equal(pickBot([{ id: 3, type: 'typebot', enabled: true, trigger_type: 'all' }], 'olá'), null)
 })
 
 test('opções dos bots e lista de ignorados', () => {
@@ -70,11 +72,8 @@ test('respostas dos provedores', () => {
   assert.equal(pickText({ output: 'oi' }), 'oi')
   assert.equal(pickText([{ text: 'a' }, { text: 'b' }]), 'a\n\nb')
   assert.equal(pickText({ data: { answer: 'x' } }), 'x')
-  assert.equal(typebotMarkdown('Olá **Maria**, tudo *bem*? [site](https://a.b)'), 'Olá *Maria*, tudo _bem_? site: https://a.b')
-  const t = parseTypebot({ messages: [{ type: 'text', content: { markdown: 'Escolha:' } }, { type: 'image', content: { url: 'https://i/x.png' } }], input: { items: [{ content: 'Pizza' }, { content: 'Lanche' }] } })
-  assert.deepEqual(t.replies, [{ text: 'Escolha:' }, { mediaType: 'image', url: 'https://i/x.png' }, { text: '1. Pizza\n2. Lanche' }])
-  assert.equal(t.ended, false)
-  assert.equal(parseTypebot({ messages: [] }).ended, true)
+  // só OpenAI e n8n continuam (Typebot, Dify, Flowise e Bot HTTP saíram do painel)
+  assert.deepEqual(Object.keys(PROVIDERS).sort(), ['n8n', 'openai'])
 })
 
 test('conteúdo das mensagens', () => {
