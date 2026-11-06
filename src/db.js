@@ -226,6 +226,33 @@ const migrations = [
   ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS status_posted_at TIMESTAMPTZ;
   ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS status_error TEXT;
   CREATE INDEX IF NOT EXISTS aff_offers_status_posted_idx ON aff_offers (status_posted_at DESC) WHERE status_posted_at IS NOT NULL;
+  `,
+  // 9: cada número com a sua automação (config, motor e fluxo) e o log das execuções do fluxo
+  `
+  CREATE TABLE IF NOT EXISTS aff_automations (
+    instance_name TEXT PRIMARY KEY,
+    config JSONB NOT NULL DEFAULT '{}',
+    engine TEXT NOT NULL DEFAULT 'interno',
+    flow JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS automation TEXT;
+  UPDATE aff_offers SET automation = NULLIF((SELECT value->>'instanciaEnvio' FROM aff_settings WHERE key = 'config'), '') WHERE automation IS NULL;
+  CREATE INDEX IF NOT EXISTS aff_offers_automation_idx ON aff_offers (automation, status, created_at DESC);
+  CREATE TABLE IF NOT EXISTS aff_flow_runs (
+    id BIGSERIAL PRIMARY KEY,
+    instance_name TEXT NOT NULL,
+    trigger_id TEXT,
+    trigger_type TEXT,
+    status TEXT NOT NULL,
+    error TEXT,
+    steps JSONB NOT NULL DEFAULT '[]',
+    summary TEXT,
+    ms INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS aff_flow_runs_idx ON aff_flow_runs (instance_name, id DESC);
   `
 ]
 

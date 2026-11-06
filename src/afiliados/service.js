@@ -1,14 +1,16 @@
-// Plataforma de afiliados: o Ballys guarda as ofertas, a configuração, os cookies e as métricas
-// de cada número; o n8n (um fluxo só) troca os links pelos seus e chama o Ballys para postar.
+// Plataforma de afiliados: o Ballys guarda as ofertas, a configuração, os cookies e as métricas.
+// Cada número que posta tem a sua automação (grupo de destino, ritmo, horário, status) e escolhe quem roda:
 //
-//   grupos acompanhados ──► Ballys repassa ao n8n ──► n8n gera os links ──► POST /api/afiliados/ofertas
-//   n8n a cada 2 min ──► POST /api/afiliados/tick (o Ballys decide o ritmo) ──► POST /ofertas/:id/postar
+//   motor do painel: grupos acompanhados ──► fluxo do número (fluxo.js) ──► fila ──► ritmo ──► posta
+//   n8n (como antes): grupos ──► Ballys repassa ao n8n ──► POST /ofertas ; n8n a cada 2 min ──► /tick ──► /postar
 import { config } from '../config.js'
 import { query } from '../db.js'
 import { logger } from '../logger.js'
 import { mediaContent } from '../messages.js'
 import { deliverWebhook } from '../webhook.js'
+import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
+import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
@@ -62,30 +64,56 @@ export const CONFIG_DEFAULT = {
   statusPorDia: 10
 }
 
+// o que vale para todos os números (contas de afiliado, alerta, n8n)
+export const GLOBAL_KEYS = ['ativo', 'numeroAlerta', 'tagMercadoLivre', 'tagAmazon', 'marketplaceIdAmazon', 'shopeeAppId', 'shopeeAppSecret', 'n8nCapturaUrl']
+
+// o que cada número tem de seu: ativo = captura deste número; leitores = números cujos grupos alimentam este (vazio = ele mesmo)
+export const AUTO_DEFAULT = {
+  ativo: true,
+  envioPausado: false,
+  grupoDestino: '',
+  leitores: [],
+  ritmo: 'cauteloso',
+  postsPorDia: 40,
+  intervaloMin: 25,
+  intervaloMax: 45,
+  picoMin: 9,
+  picoMax: 15,
+  horaInicio: '07:00',
+  horaFim: '22:30',
+  idadeMaximaHoras: 12,
+  statusAtivo: false,
+  statusPorDia: 10
+}
+
+export const ENGINES = ['interno', 'n8n']
+
 const SECRET_KEYS = ['shopeeAppSecret']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia']
 const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
 
 /** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
-export function normalizeConfig(input = {}, current = CONFIG_DEFAULT) {
-  const out = { ...CONFIG_DEFAULT, ...current }
-  for (const key of Object.keys(CONFIG_DEFAULT)) {
+export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults = CONFIG_DEFAULT) {
+  const out = { ...defaults, ...current }
+  for (const key of Object.keys(defaults)) {
     if (!(key in input) || input[key] === undefined) continue
     const v = input[key]
     if (BOOL_KEYS.includes(key)) out[key] = v === true || v === 'true' || v === 1 || v === 'on'
     else if (NUM_KEYS.includes(key)) {
       const n = Number(v)
       if (Number.isFinite(n) && n > 0) out[key] = Math.min(Math.round(n), 10_000)
+    } else if (key === 'leitores') {
+      out[key] = (Array.isArray(v) ? v : String(v || '').split(',')).map(x => String(x).trim()).filter(Boolean).slice(0, 50)
     } else if (SECRET_KEYS.includes(key)) {
       // em branco = mantém o segredo atual
       if (v !== '' && v !== null) out[key] = String(v).trim()
     } else out[key] = String(v ?? '').trim()
   }
   if (out.grupoDestino && !out.grupoDestino.includes('@')) out.grupoDestino = `${out.grupoDestino.replace(/[^\d-]/g, '')}@g.us`
-  out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
+  if ('numeroAlerta' in out) out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
   if (out.n8nCapturaUrl && !/^https?:\/\//i.test(out.n8nCapturaUrl)) throw httpError(400, 'a URL de captura do n8n deve começar com http:// ou https://')
-  if (!['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
-  out.statusPorDia = Math.min(out.statusPorDia, 30)
+  if ('ritmo' in out && !['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
+  if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
   return out
 }
 
@@ -122,7 +150,8 @@ export function offerView(r) {
     instanciaEnvio: r.sent_instance,
     grupoDestino: r.target_group,
     statusEm: r.status_posted_at || null,
-    statusErro: r.status_error || null
+    statusErro: r.status_error || null,
+    numero: r.automation || null
   }
 }
 
@@ -169,15 +198,20 @@ export function offerInput(b = {}) {
   }
 }
 
+const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
+
 export class Afiliados {
   constructor(manager) {
     this.manager = manager
     this.config = { ...CONFIG_DEFAULT }
+    // automações por número que posta: name -> { name, cfg, engine, flow }
+    this.autos = new Map()
+    this.engine = new FlowEngine(this)
     this.counters = new Map()
     this.lastStatus = new Map()
     this.lastTickAt = null
-    this.lastDecision = null
     this.lastCaptureAt = null
+    this.rr = 0
     // conversa com o n8n, para o painel mostrar o sync: quando ele leu a configuração, mandou oferta, recebeu captura
     this.sync = { config: null, oferta: null, captura: null, capturaOk: null, capturaErro: null }
     this.timers = []
@@ -190,18 +224,156 @@ export class Afiliados {
   async init() {
     const { rows } = await query("SELECT value FROM aff_settings WHERE key = 'config'")
     this.config = normalizeConfig(rows[0]?.value || {}, CONFIG_DEFAULT)
+    await this.loadAutomations()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
     this.timers.push(setInterval(cleanup, 3600_000))
     cleanup()
     this.timers.push(setInterval(() => this.statusTick().catch(err => logger.warn({ err: err.message }, 'falha ao postar oferta no status')), 60_000))
+    this.timers.push(setInterval(() => this.engine.tick().catch(err => logger.warn({ err: err.message }, 'falha no motor de fluxo')), 60_000))
     for (const t of this.timers) t.unref()
   }
 
   async stop() {
     for (const t of this.timers) clearInterval(t)
     await this.flush().catch(() => {})
+  }
+
+  // --- automações (uma por número que posta) ---
+
+  async loadAutomations() {
+    let { rows } = await query('SELECT * FROM aff_automations ORDER BY created_at')
+    if (!rows.length && this.config.instanciaEnvio) {
+      // versão antiga (uma configuração só): vira a automação do número que postava, ainda pelo n8n,
+      // lendo os grupos de todos os números que acompanhavam grupos
+      const { rows: leitores } = await query('SELECT DISTINCT instance_name FROM watched_groups')
+      const cfg = normalizeConfig(
+        { ...this.config, leitores: leitores.map(r => r.instance_name).filter(n => n !== this.config.instanciaEnvio).concat(this.config.instanciaEnvio) },
+        AUTO_DEFAULT,
+        AUTO_DEFAULT
+      )
+      await query('INSERT INTO aff_automations (instance_name, config, engine, flow) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [this.config.instanciaEnvio, cfg, 'n8n', presetFlow()])
+      ;({ rows } = await query('SELECT * FROM aff_automations ORDER BY created_at'))
+    }
+    this.autos.clear()
+    for (const r of rows) this.autos.set(r.instance_name, this.rowToAuto(r))
+  }
+
+  rowToAuto(r, prev = {}) {
+    return {
+      ...prev,
+      name: r.instance_name,
+      cfg: normalizeConfig(r.config || {}, AUTO_DEFAULT, AUTO_DEFAULT),
+      engine: ENGINES.includes(r.engine) ? r.engine : 'interno',
+      flow: normalizeFlow(r.flow || presetFlow()).flow,
+      updatedAt: r.updated_at
+    }
+  }
+
+  automations() {
+    return [...this.autos.values()]
+  }
+
+  auto(name, { required = true } = {}) {
+    const a = this.autos.get(name)
+    if (!a && required) throw httpError(404, `o número "${name}" ainda não tem automação`)
+    return a || null
+  }
+
+  /** Números cujos grupos alimentam a automação (vazio = o próprio número). */
+  readersOf(a) {
+    return a.cfg.leitores?.length ? a.cfg.leitores : [a.name]
+  }
+
+  /** Automações que um número alimenta (normalmente uma: a dele). */
+  fedBy(reader) {
+    return this.automations().filter(a => this.readersOf(a).includes(reader))
+  }
+
+  /** O que o painel mostra de um número: a automação (ou o padrão, se ainda não tem) e quem ele alimenta. */
+  async automationView(name) {
+    const a = this.auto(name, { required: false })
+    const alimenta = this.fedBy(name).filter(x => x.name !== name).map(x => x.name)
+    if (!a) return { existe: false, numero: name, motor: 'interno', config: { ...AUTO_DEFAULT }, alimenta, fluxo: flowView(presetFlow(), AUTO_DEFAULT) }
+    return { existe: true, ...autoOut(a), alimenta, fluxo: flowView(a.flow, a.cfg), ritmo: await this.preview(a), status: await this.statusPreview(a) }
+  }
+
+  async saveAutomation(name, { config: input = {}, motor, fluxo } = {}) {
+    if (!this.manager.get(name)) throw httpError(404, `conexão "${name}" não encontrada`)
+    const cur = this.auto(name, { required: false })
+    let flow = cur?.flow || presetFlow()
+    let patch = input
+    if (fluxo) {
+      const n = normalizeFlow(fluxo)
+      flow = n.flow
+      patch = { ...n.bound, ...input }
+    }
+    const cfg = normalizeConfig(patch, cur?.cfg || AUTO_DEFAULT, AUTO_DEFAULT)
+    if (cfg.grupoDestino && this.automations().some(x => x.name !== name && x.cfg.grupoDestino === cfg.grupoDestino)) {
+      throw httpError(409, 'outro número já posta nesse grupo: cada número tem o seu grupo de destino')
+    }
+    const engine = ENGINES.includes(motor) ? motor : cur?.engine || 'interno'
+    const { rows } = await query(
+      `INSERT INTO aff_automations (instance_name, config, engine, flow) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (instance_name) DO UPDATE SET config = EXCLUDED.config, engine = EXCLUDED.engine, flow = EXCLUDED.flow, updated_at = now()
+       RETURNING *`,
+      [name, cfg, engine, flow]
+    )
+    const a = this.rowToAuto(rows[0], cur || {})
+    this.autos.set(name, a)
+    return this.automationView(name)
+  }
+
+  async deleteAutomation(name) {
+    await query('DELETE FROM aff_automations WHERE instance_name = $1', [name])
+    this.autos.delete(name)
+  }
+
+  async resetFlow(name) {
+    const a = this.auto(name)
+    return this.saveAutomation(name, { fluxo: flowView(presetFlow(), a.cfg) })
+  }
+
+  /** Teste do fluxo a partir de um gatilho: anda pelos nós sem guardar, postar nem mandar nada. */
+  async testFlow(name, { gatilho, texto, fluxo } = {}) {
+    const saved = this.auto(name)
+    const a = fluxo ? { ...saved, flow: normalizeFlow(fluxo).flow } : saved
+    const t = a.flow.nodes.find(n => n.id === gatilho) || a.flow.nodes.find(n => n.type === 'gatilho.mensagem')
+    if (!t) throw httpError(400, 'o fluxo não tem esse gatilho')
+    const item = t.type === 'gatilho.mensagem'
+      ? { mensagem: { id: 'TESTE', chat: 'teste@g.us', grupoNome: 'Teste', instancia: name, texto: texto || '', temMidia: false }, legenda: texto || '' }
+      : {}
+    const run = await this.engine.run(a, t, item, { teste: true })
+    return run.toJSON()
+  }
+
+  async saveRun(name, trigger, run, item) {
+    const resumo = item?.mensagem ? (item.mensagem.texto || '').slice(0, 140) : null
+    await query(
+      `INSERT INTO aff_flow_runs (instance_name, trigger_id, trigger_type, status, error, steps, summary, ms)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [name, trigger.id, trigger.type, run.status, run.error || null, JSON.stringify(run.steps), resumo, Date.now() - run.started]
+    )
+  }
+
+  async listRuns(name, { limit = 30, antes } = {}) {
+    const params = [name, Math.min(Math.max(Number(limit) || 30, 1), 100)]
+    let extra = ''
+    if (antes) {
+      params.push(Number(antes))
+      extra = 'AND id < $3'
+    }
+    const { rows } = await query(`SELECT * FROM aff_flow_runs WHERE instance_name = $1 ${extra} ORDER BY id DESC LIMIT $2`, params)
+    return rows.map(r => ({ id: Number(r.id), em: r.created_at, gatilho: r.trigger_id, tipo: r.trigger_type, status: r.status, erro: r.error, resumo: r.summary, ms: r.ms, passos: r.steps }))
+  }
+
+  async sendText(name, to, text) {
+    const inst = this.manager.get(name)
+    if (!inst || inst.status !== 'open') throw httpError(409, `a conexão "${name}" está desconectada`)
+    const jid = toJid(to)
+    if (!jid) throw httpError(400, 'destino inválido')
+    await inst.send(jid, { text })
   }
 
   // --- configuração e cookies ---
@@ -260,23 +432,31 @@ export class Afiliados {
     await query('DELETE FROM aff_settings WHERE key = $1', [`cookie:${key}`])
   }
 
-  /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
-  async automationConfig() {
-    this.sync.config = new Date()
+  /** Tags, chaves e cookies para gerar os links (motor do painel). */
+  async linkConfig() {
     const c = this.config
     const cookies = await this.cookies()
     return {
-      ativo: c.ativo,
       tagMercadoLivre: c.tagMercadoLivre,
       tagAmazon: c.tagAmazon,
       marketplaceIdAmazon: c.marketplaceIdAmazon,
       shopeeAppId: c.shopeeAppId,
       shopeeAppSecret: c.shopeeAppSecret,
       cookieMercadoLivre: cookies.mercadolivre?.valor || '',
-      cookieAmazon: cookies.amazon?.valor || '',
-      instanciaEnvio: c.instanciaEnvio,
-      grupoDestino: c.grupoDestino,
-      numeroAlerta: c.numeroAlerta
+      cookieAmazon: cookies.amazon?.valor || ''
+    }
+  }
+
+  /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
+  async automationConfig() {
+    this.sync.config = new Date()
+    const first = this.automations().find(a => a.engine === 'n8n')
+    return {
+      ativo: this.config.ativo,
+      ...(await this.linkConfig()),
+      instanciaEnvio: first?.name || '',
+      grupoDestino: first?.cfg.grupoDestino || '',
+      numeroAlerta: this.config.numeroAlerta
     }
   }
 
@@ -293,6 +473,7 @@ export class Afiliados {
       capturaErro: this.sync.capturaErro,
       // em dia: a sonda chamou nos últimos 5 minutos
       ligado: tickAge !== null && tickAge < 5 * 60_000,
+      usado: this.automations().some(a => a.engine === 'n8n'),
       retencaoDias: config.afiliados.retentionDays
     }
   }
@@ -366,16 +547,43 @@ export class Afiliados {
     await query(`INSERT INTO group_events (instance_name, group_jid, participant, action) VALUES ${values.join(', ')}`, params)
   }
 
+  /** Mensagem de grupo acompanhado: vai para o fluxo de cada número que esse grupo alimenta (painel ou n8n). */
   maybeCapture(inst, data) {
-    const c = this.config
-    if (!c.ativo || data.fromMe || !data.isGroup || !data.watched) return
-    // o próprio grupo de destino nunca é capturado (o fluxo pegaria de volta o que postou)
-    if (c.grupoDestino && data.chat === c.grupoDestino) return
-    if (!/https?:\/\//i.test(data.text || '')) return
+    if (!this.config.ativo || data.fromMe || !data.isGroup || !data.watched) return
+    // grupo de destino de qualquer número nunca é capturado (pegaria de volta o que foi postado)
+    if (this.automations().some(a => a.cfg.grupoDestino === data.chat)) return
+    const autos = this.fedBy(inst.name).filter(a => a.cfg.ativo)
+    if (!autos.length) return
+    const hasLink = /https?:\/\//i.test(data.text || '')
+    let counted = false
+    const countOnce = () => {
+      if (counted) return
+      counted = true
+      this.count(inst.name, 'capturas')
+      this.lastCaptureAt = new Date()
+    }
+    const msg = {
+      id: data.id,
+      chat: data.chat,
+      grupoNome: inst.watchedGroups.get(data.chat) || null,
+      instancia: inst.name,
+      texto: data.text || '',
+      temMidia: data.mediaType === 'image' || data.mediaType === 'video',
+      mediaType: data.mediaType || null
+    }
+    for (const a of autos.filter(x => x.engine === 'interno')) {
+      if (hasLink) countOnce()
+      this.engine.onMessage(a, msg)
+    }
+    if (hasLink && autos.some(a => a.engine === 'n8n')) {
+      countOnce()
+      this.forwardToN8n(inst, data)
+    }
+  }
+
+  forwardToN8n(inst, data) {
     const url = this.captureUrl()
     if (!url) return
-    this.count(inst.name, 'capturas')
-    this.lastCaptureAt = new Date()
     const payload = {
       event: 'messages.upsert',
       instance: inst.name,
@@ -406,9 +614,11 @@ export class Afiliados {
 
   // --- ofertas ---
 
-  async addOffer(body) {
-    this.sync.oferta = new Date()
+  /** Grava uma oferta. Do n8n, o número dono sai de quem capturou; do fluxo do painel, vem junto. */
+  async addOffer(body, owner = null) {
+    if (!owner) this.sync.oferta = new Date()
     const o = offerInput(body)
+    o.automation = owner || this.ownerOf(o.source_instance)
     const cols = Object.keys(o)
     const { rows } = await query(
       `INSERT INTO aff_offers (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})
@@ -417,6 +627,17 @@ export class Afiliados {
     )
     if (!rows.length) return { criada: false, duplicada: true }
     return { criada: true, oferta: offerView(rows[0]) }
+  }
+
+  /** Dono de uma oferta vinda do n8n: a automação (pelo n8n) que esse número alimenta. */
+  ownerOf(reader) {
+    const list = this.automations().filter(a => a.engine === 'n8n')
+    return (reader && list.find(a => this.readersOf(a).includes(reader))?.name) || list[0]?.name || (this.autos.size === 1 ? this.automations()[0].name : null)
+  }
+
+  async offerExists(owner, chave) {
+    const { rows } = await query('SELECT 1 FROM aff_offers WHERE dedupe_key = $1', [`${owner}|${chave}`])
+    return rows.length > 0
   }
 
   async getOffer(id) {
@@ -430,7 +651,7 @@ export class Afiliados {
     return rows[0]
   }
 
-  async listOffers({ status, loja, q, limit = 50, antes } = {}) {
+  async listOffers({ status, loja, q, limit = 50, antes, numero } = {}) {
     const params = []
     const where = []
     if (status) {
@@ -443,6 +664,10 @@ export class Afiliados {
     if (loja && lojaKey(loja)) {
       params.push(lojaKey(loja))
       where.push(`o.store = $${params.length}`)
+    }
+    if (numero) {
+      params.push(String(numero))
+      where.push(`o.automation = $${params.length}`)
     }
     if (q) {
       params.push(`%${String(q).toLowerCase()}%`)
@@ -475,10 +700,10 @@ export class Afiliados {
     return offerView(rows[0])
   }
 
-  /** Ofertas reservadas há mais de 10 min sem retorno (o n8n caiu no meio): viram erro de envio. */
+  /** Ofertas reservadas há mais de 10 min sem retorno (o envio caiu no meio): viram erro de envio. */
   async expireStale() {
     await query(
-      `UPDATE aff_offers SET status = 'erro_envio', error = 'o envio não terminou (o n8n parou no meio?)'
+      `UPDATE aff_offers SET status = 'erro_envio', error = 'o envio não terminou (o fluxo parou no meio?)'
        WHERE status = 'postando' AND claimed_at < now() - interval '10 minutes'`
     )
   }
@@ -486,120 +711,159 @@ export class Afiliados {
   async cleanup() {
     const days = config.afiliados.retentionDays
     await this.expireStale()
+    // execuções do fluxo: 3 dias bastam para entender o que aconteceu
+    await query("DELETE FROM aff_flow_runs WHERE created_at < now() - interval '3 days'")
     if (days > 0) {
       await query('DELETE FROM aff_offers WHERE created_at < now() - make_interval(days => $1::int)', [days])
       await query('DELETE FROM group_events WHERE created_at < now() - make_interval(days => $1::int)', [days * 3])
     }
   }
 
-  /** Postagens do dia (contam as reservadas, para duas sondas seguidas não postarem coladas). */
-  async ritmoState() {
+  /** Postagens do dia do número (contam as reservadas, para duas sondas seguidas não postarem coladas). */
+  async ritmoState(a) {
     const { rows } = await query(
       `SELECT count(*) FILTER (WHERE (claimed_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date)::int AS hoje,
               max(claimed_at) AS ultimo
-       FROM aff_offers WHERE claimed_at IS NOT NULL AND status IN ('postando', 'enviada', 'erro_envio')`,
-      [this.tz]
+       FROM aff_offers WHERE claimed_at IS NOT NULL AND status IN ('postando', 'enviada', 'erro_envio') AND sent_instance = $2`,
+      [this.tz, a.name]
     )
     return { enviadosHoje: rows[0].hoje, ultimoMs: rows[0].ultimo ? new Date(rows[0].ultimo).getTime() : 0 }
   }
 
-  async readyCount() {
+  async readyCount(a) {
+    const params = [a ? a.cfg.idadeMaximaHoras : 12]
+    if (a) params.push(a.name)
     const { rows } = await query(
-      `SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)`,
-      [this.config.idadeMaximaHoras]
+      `SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)
+       ${a ? 'AND automation = $2' : ''}`,
+      params
     )
     return rows[0].n
   }
 
-  /** Problema que impede postar agora (ou null). */
-  sendBlocker() {
-    const c = this.config
-    if (!c.instanciaEnvio) return 'escolha a conexão que posta em Automação'
-    if (!c.grupoDestino) return 'informe o grupo de destino em Automação'
-    const inst = this.manager.get(c.instanciaEnvio)
-    if (!inst) return `a conexão "${c.instanciaEnvio}" não existe`
-    if (inst.status !== 'open') return `a conexão "${c.instanciaEnvio}" está desconectada`
+  /** Problema que impede o número de postar agora (ou null). */
+  sendBlocker(a) {
+    if (!a) return 'escolha um número em Automação e defina o grupo de destino'
+    if (!a.cfg.grupoDestino) return `informe o grupo de destino de "${a.name}" em Automação`
+    const inst = this.manager.get(a.name)
+    if (!inst) return `a conexão "${a.name}" não existe`
+    if (inst.status !== 'open') return `a conexão "${a.name}" está desconectada`
     return null
   }
 
   /** Estado do ritmo sem efeito colateral (para o painel mostrar o próximo post). */
-  async preview(now = Date.now()) {
-    const estado = await this.ritmoState()
-    const temFila = (await this.readyCount()) > 0
-    const d = decide({ agora: now, cfg: this.config, estado, temFila, tz: this.tz, random: () => 1 })
-    const bloqueio = this.sendBlocker()
+  async preview(a, now = Date.now()) {
+    if (!a) return { modo: AUTO_DEFAULT.ritmo, motivo: this.sendBlocker(null), bloqueado: true, enviadosHoje: 0, postsPorDia: AUTO_DEFAULT.postsPorDia, horaInicio: AUTO_DEFAULT.horaInicio, horaFim: AUTO_DEFAULT.horaFim }
+    const estado = await this.ritmoState(a)
+    const temFila = (await this.readyCount(a)) > 0
+    const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz, random: () => 1 })
+    const bloqueio = this.sendBlocker(a)
+    const semGatilho = a.engine === 'interno' && !a.flow.nodes.some(n => n.type === 'gatilho.ritmo' && !n.off)
     return {
+      numero: a.name,
+      motor: a.engine,
       modo: d.R.modo,
       postsPorDia: d.R.postsPorDia,
       horaInicio: d.R.horaInicio,
       horaFim: d.R.horaFim,
       enviadosHoje: estado.enviadosHoje,
       ultimoEnvio: estado.ultimoMs ? new Date(estado.ultimoMs).toISOString() : null,
-      motivo: bloqueio || (d.postar ? 'na próxima sonda' : d.motivo),
-      bloqueado: !!bloqueio,
-      proximoEm: !bloqueio && d.proximoEm ? new Date(d.proximoEm).toISOString() : null,
+      motivo: bloqueio || (semGatilho ? 'o fluxo não tem o gatilho "No ritmo do número"' : d.postar ? 'na próxima sonda' : d.motivo),
+      bloqueado: !!bloqueio || semGatilho,
+      proximoEm: !bloqueio && !semGatilho && d.proximoEm ? new Date(d.proximoEm).toISOString() : null,
       faixa: d.faixa || null,
       intervalo: d.intervalo || null
     }
   }
 
-  /** Chamado pelo n8n a cada 2 min: decide e, se for a hora, reserva a próxima oferta. */
-  async tick(now = Date.now()) {
-    this.lastTickAt = new Date(now)
-    await this.expireStale()
-    const bloqueio = this.sendBlocker()
-    if (bloqueio && !this.config.envioPausado) {
-      this.lastDecision = { postar: false, motivo: bloqueio, em: this.lastTickAt }
-      return { postar: false, motivo: bloqueio }
-    }
-    const estado = await this.ritmoState()
-    const temFila = (await this.readyCount()) > 0
-    const d = decide({ agora: now, cfg: this.config, estado, temFila, tz: this.tz })
-    this.lastDecision = { postar: d.postar, motivo: d.motivo, em: this.lastTickAt }
-    if (!d.postar) return { postar: false, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
-
+  /** Reserva a próxima oferta pronta do número (status "postando"). */
+  async claimOffer(a, ordem = 'DESC') {
     const { rows } = await query(
       `UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3
        WHERE id = (
          SELECT id FROM aff_offers
-         WHERE status = 'pronta' AND created_at >= now() - make_interval(hours => $1::int)
-         ORDER BY created_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED
+         WHERE status = 'pronta' AND automation = $2 AND created_at >= now() - make_interval(hours => $1::int)
+         ORDER BY created_at ${ordem === 'ASC' ? 'ASC' : 'DESC'} LIMIT 1 FOR UPDATE SKIP LOCKED
        ) RETURNING *`,
-      [this.config.idadeMaximaHoras, this.config.instanciaEnvio, this.config.grupoDestino]
+      [a.cfg.idadeMaximaHoras, a.name, a.cfg.grupoDestino]
     )
-    if (!rows.length) return { postar: false, motivo: 'fila vazia' }
-    const o = rows[0]
-    return {
-      postar: true,
-      oferta: { id: Number(o.id), loja: o.store, legenda: o.caption },
-      // espera de 1 a 2 min antes de postar: a sonda roda em minuto par, a postagem não
-      esperarSegundos: rand(60, 120),
-      resumo: `post ${d.enviadosHoje + 1}/${d.R.postsPorDia} | faixa ${d.faixa} | intervalo ${d.intervalo} min | ritmo ${d.R.modo}`
+    return rows[0] ? offerView(rows[0]) : null
+  }
+
+  async peekOffer(a, ordem = 'DESC') {
+    const { rows } = await query(
+      `SELECT * FROM aff_offers WHERE status = 'pronta' AND automation = $2 AND created_at >= now() - make_interval(hours => $1::int)
+       ORDER BY created_at ${ordem === 'ASC' ? 'ASC' : 'DESC'} LIMIT 1`,
+      [a.cfg.idadeMaximaHoras, a.name]
+    )
+    return rows[0] ? offerView(rows[0]) : null
+  }
+
+  /** Chamado pelo n8n a cada 2 min: passa pelos números que usam o n8n e reserva a oferta de quem está na hora. */
+  async tick(now = Date.now()) {
+    this.lastTickAt = new Date(now)
+    await this.expireStale()
+    const list = this.automations().filter(a => a.engine === 'n8n')
+    if (!list.length) return { postar: false, motivo: 'nenhum número usa o n8n' }
+    const motivos = []
+    // começa por um número diferente a cada sonda, para nenhum ficar sempre por último
+    for (let i = 0; i < list.length; i++) {
+      const a = list[(this.rr + i) % list.length]
+      const bloqueio = this.sendBlocker(a)
+      if (bloqueio && !a.cfg.envioPausado) {
+        a.lastDecision = { postar: false, motivo: bloqueio, em: this.lastTickAt }
+        motivos.push(`${a.name}: ${bloqueio}`)
+        continue
+      }
+      const estado = await this.ritmoState(a)
+      const temFila = (await this.readyCount(a)) > 0
+      const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz })
+      a.lastDecision = { postar: d.postar, motivo: d.motivo, em: this.lastTickAt }
+      if (!d.postar) {
+        motivos.push(`${a.name}: ${d.motivo}`)
+        continue
+      }
+      const o = await this.claimOffer(a)
+      if (!o) {
+        motivos.push(`${a.name}: fila vazia`)
+        continue
+      }
+      this.rr = (this.rr + i + 1) % list.length
+      return {
+        postar: true,
+        numero: a.name,
+        oferta: { id: o.id, loja: o.loja, legenda: o.legenda },
+        // espera de 1 a 2 min antes de postar: a sonda roda em minuto par, a postagem não
+        esperarSegundos: rand(60, 120),
+        resumo: `${a.name} | post ${d.enviadosHoje + 1}/${d.R.postsPorDia} | faixa ${d.faixa} | intervalo ${d.intervalo} min | ritmo ${d.R.modo}`
+      }
     }
+    return { postar: false, motivo: motivos.join(' · ') }
   }
 
   /**
-   * Posta uma oferta no grupo de destino. Pelo n8n (depois do tick) ou pelo painel (manual = "Postar agora").
-   * Tenta a foto/vídeo da mensagem original; se não der, a foto do produto; no manual, aceita só texto.
+   * Posta uma oferta no grupo de destino do número dono. Pelo fluxo (depois de reservar) ou pelo painel
+   * (manual = "Postar agora"). Tenta a foto/vídeo da mensagem original; se não der, a foto do produto; no manual, aceita só texto.
    */
-  async postOffer(id, { manual = false } = {}) {
+  async postOffer(id, { manual = false, a = null } = {}) {
     const row = await this.getOffer(id)
     const allowed = manual ? ['pronta', 'sem_imagem', 'erro_envio', 'descartada', 'enviada'] : ['postando']
     if (!allowed.includes(row.status)) throw httpError(409, `a oferta está "${row.status}"`)
-    const bloqueio = this.sendBlocker()
+    a = a || this.auto(row.sent_instance || row.automation || '', { required: false }) || (this.autos.size === 1 ? this.automations()[0] : null)
+    const bloqueio = this.sendBlocker(a)
     if (bloqueio) {
       if (!manual) await this.markOffer(row.id, 'erro_envio', { error: bloqueio })
       throw httpError(409, bloqueio)
     }
-    const c = this.config
-    const inst = this.manager.get(c.instanciaEnvio)
-    if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3 WHERE id = $1", [row.id, c.instanciaEnvio, c.grupoDestino])
+    const inst = this.manager.get(a.name)
+    const grupo = a.cfg.grupoDestino
+    if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3 WHERE id = $1", [row.id, a.name, grupo])
 
     const caption = row.caption || ''
     const attempts = []
     if (row.media_message_id) {
       attempts.push(['mídia original', async () => {
-        const source = this.manager.get(row.media_instance || row.source_instance || c.instanciaEnvio)
+        const source = this.manager.get(row.media_instance || row.source_instance || a.name)
         if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
         const stored = await source.downloadMedia(row.media_message_id)
         if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
@@ -613,7 +877,7 @@ export class Afiliados {
     for (const [via, build] of attempts) {
       try {
         const content = await build()
-        const sent = await inst.send(c.grupoDestino, content)
+        const sent = await inst.send(grupo, content)
         await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null })
         this.count(inst.name, 'postadas')
         return { ok: true, via, oferta: offerView(await this.getOffer(row.id)) }
@@ -629,58 +893,75 @@ export class Afiliados {
 
   // --- status do WhatsApp ---
 
-  async statusState() {
+  async statusState(a) {
     const { rows } = await query(
       `SELECT count(*) FILTER (WHERE status_error IS NULL)::int AS feitos, max(status_posted_at) AS ultimo
        FROM aff_offers
-       WHERE status_posted_at IS NOT NULL AND (status_posted_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
-      [this.tz]
+       WHERE status_posted_at IS NOT NULL AND sent_instance = $2 AND (status_posted_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
+      [this.tz, a.name]
     )
     return { feitosHoje: rows[0].feitos, ultimoMs: rows[0].ultimo ? new Date(rows[0].ultimo).getTime() : 0 }
   }
 
-  async statusPreview() {
-    const d = decideStatus({ cfg: this.config, estado: await this.statusState(), tz: this.tz })
-    return { ativo: !!this.config.statusAtivo, porDia: d.porDia, feitosHoje: d.feitos, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
+  async statusPreview(a) {
+    if (!a) return { ativo: false, porDia: AUTO_DEFAULT.statusPorDia, feitosHoje: 0, motivo: 'desligado', proximoEm: null }
+    const d = decideStatus({ cfg: a.cfg, estado: await this.statusState(a), tz: this.tz })
+    return { ativo: !!a.cfg.statusAtivo, porDia: d.porDia, feitosHoje: d.feitos, motivo: d.motivo, proximoEm: d.proximoEm ? new Date(d.proximoEm).toISOString() : null }
   }
 
-  /** Roda a cada minuto: quando é hora, posta no status a oferta enviada mais recente que ainda não foi. */
+  /** A cada minuto, para os números pelo n8n: quando é hora, posta no status a oferta enviada mais recente. */
   async statusTick() {
-    if (this.statusBusy || !this.config.statusAtivo) return null
-    if (this.sendBlocker()) return null
-    const d = decideStatus({ cfg: this.config, estado: await this.statusState(), tz: this.tz })
-    if (!d.postar) return null
-    this.statusBusy = true
-    try {
-      // só ofertas que já saíram no grupo hoje (há menos de 12 h), com foto, uma vez cada
+    for (const a of this.automations()) {
+      if (a.engine !== 'n8n' || a.statusBusy || !a.cfg.statusAtivo || this.sendBlocker(a)) continue
+      const d = decideStatus({ cfg: a.cfg, estado: await this.statusState(a), tz: this.tz })
+      if (!d.postar) continue
+      a.statusBusy = true
+      try {
+        await this.statusFor(a)
+      } finally {
+        a.statusBusy = false
+      }
+    }
+  }
+
+  /** Posta no status do número uma oferta (a informada ou a última enviada ao grupo que ainda não foi). */
+  async statusFor(a, id = null) {
+    let row
+    if (id) {
+      await this.markStatusClaim(id)
+      row = await this.getOffer(id)
+    } else {
+      // só ofertas que já saíram no grupo há menos de 12 h, com foto, uma vez cada
       const { rows } = await query(
         `UPDATE aff_offers SET status_posted_at = now(), status_error = NULL
          WHERE id = (
            SELECT id FROM aff_offers
-           WHERE status = 'enviada' AND status_posted_at IS NULL AND sent_at > now() - interval '12 hours'
+           WHERE status = 'enviada' AND sent_instance = $1 AND status_posted_at IS NULL AND sent_at > now() - interval '12 hours'
              AND (media_message_id IS NOT NULL OR image_url IS NOT NULL)
            ORDER BY sent_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING *`
+         RETURNING *`,
+        [a.name]
       )
-      if (!rows[0]) return null
-      return await this.postStatus(rows[0])
-    } finally {
-      this.statusBusy = false
+      row = rows[0]
     }
+    if (!row) return null
+    return this.postStatus(row, a)
   }
 
   async markStatusClaim(id) {
     await query('UPDATE aff_offers SET status_posted_at = now(), status_error = NULL WHERE id = $1', [id])
   }
 
-  /** Posta a oferta no status do número que posta (foto original, ou a do produto, com a legenda). */
-  async postStatus(row) {
-    const inst = this.manager.get(this.config.instanciaEnvio)
+  /** Posta a oferta no status do número (foto original, ou a do produto, com a legenda). */
+  async postStatus(row, a = null) {
+    a = a || this.auto(row.sent_instance || row.automation || '', { required: false })
+    const inst = a && this.manager.get(a.name)
+    if (!inst) return { ok: false, oferta: Number(row.id), erro: 'a oferta não tem número que posta' }
     const caption = row.caption || ''
     const fontes = []
     if (row.media_message_id) {
       fontes.push(async () => {
-        const source = this.manager.get(row.media_instance || row.source_instance || this.config.instanciaEnvio)
+        const source = this.manager.get(row.media_instance || row.source_instance || a.name)
         if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
         const stored = await source.downloadMedia(row.media_message_id)
         if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
@@ -694,7 +975,7 @@ export class Afiliados {
         const { type, content } = await fonte()
         const out = await inst.sendStatus({ type, content, caption, allContacts: true }, { force: true })
         this.count(inst.name, 'status')
-        return { ok: true, oferta: row.id, recipients: out.recipients }
+        return { ok: true, oferta: Number(row.id), recipients: out.recipients }
       } catch (err) {
         erros.push(err.message)
         if (err.status === 409) break
@@ -702,7 +983,7 @@ export class Afiliados {
     }
     // marca o erro (não conta no limite do dia) para não tentar a mesma oferta de novo
     await query('UPDATE aff_offers SET status_error = $2 WHERE id = $1', [row.id, erros.join(' | ').slice(0, 500) || 'sem foto'])
-    return { ok: false, oferta: row.id, erro: erros.join(' | ') }
+    return { ok: false, oferta: Number(row.id), erro: erros.join(' | ') || 'a oferta não tem foto' }
   }
 
   async markOffer(id, status, { error = null, sent_message_id = null } = {}) {
@@ -716,17 +997,21 @@ export class Afiliados {
 
   // --- painel: visão geral, números e saúde ---
 
-  async summary(dias = 7) {
+  async summary(dias = 7, numero = null) {
     dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
     const tz = this.tz
+    const a = numero ? this.auto(numero, { required: false }) : null
+    // filtro do número escolhido no topo do painel ($3 em todas as consultas)
+    const f = numero ? 'AND o.automation = $3' : ''
+    const p = (...args) => (numero ? [...args, numero] : args)
     const [{ rows: hoje }, { rows: serie }, { rows: lojas }, { rows: fontes }] = await Promise.all([
       query(
         `SELECT count(*)::int AS capturadas,
                 count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
                 count(*) FILTER (WHERE status IN ('erro_afiliado', 'erro_envio'))::int AS erros,
                 count(*) FILTER (WHERE status = 'sem_imagem')::int AS sem_imagem
-         FROM aff_offers WHERE (created_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
-        [tz]
+         FROM aff_offers o WHERE (created_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date AND $2::int > 0 ${f}`,
+        p(tz, 1)
       ),
       query(
         `SELECT d::date AS dia,
@@ -734,37 +1019,39 @@ export class Afiliados {
                 count(o.id) FILTER (WHERE o.status = 'enviada')::int AS enviadas,
                 count(o.id) FILTER (WHERE o.status IN ('erro_afiliado', 'erro_envio'))::int AS erros
          FROM generate_series((now() AT TIME ZONE $1)::date - ($2::int - 1), (now() AT TIME ZONE $1)::date, interval '1 day') d
-         LEFT JOIN aff_offers o ON (o.created_at AT TIME ZONE $1)::date = d::date
+         LEFT JOIN aff_offers o ON (o.created_at AT TIME ZONE $1)::date = d::date ${f}
          GROUP BY d ORDER BY d`,
-        [tz, dias]
+        p(tz, dias)
       ),
       query(
         `SELECT store AS loja, count(*)::int AS capturadas,
                 count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
                 count(*) FILTER (WHERE status IN ('erro_afiliado', 'erro_envio'))::int AS erros
-         FROM aff_offers WHERE created_at >= now() - make_interval(days => $1::int)
+         FROM aff_offers o WHERE created_at >= now() - make_interval(days => $2::int) AND $1::text IS NOT NULL ${f}
          GROUP BY store ORDER BY capturadas DESC`,
-        [dias]
+        p(tz, dias)
       ),
       query(
         `SELECT o.source_group AS grupo, max(w.subject) AS nome, count(*)::int AS capturadas,
                 count(*) FILTER (WHERE o.status = 'enviada')::int AS enviadas
          FROM aff_offers o LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
-         WHERE o.created_at >= now() - make_interval(days => $1::int) AND o.source_group IS NOT NULL
+         WHERE o.created_at >= now() - make_interval(days => $2::int) AND o.source_group IS NOT NULL AND $1::text IS NOT NULL ${f}
          GROUP BY o.source_group ORDER BY capturadas DESC LIMIT 8`,
-        [dias]
+        p(tz, dias)
       )
     ])
-    const fila = await this.readyCount()
+    const ritmoDe = a || (!numero && this.autos.size === 1 ? this.automations()[0] : null)
     return {
       dias,
-      hoje: { ...hoje[0], fila },
+      numero: numero || null,
+      hoje: { ...hoje[0], fila: await this.readyCount(a || null) },
       serie: serie.map(r => ({ ...r, dia: localDay(r.dia) })),
       lojas: lojas.map(r => ({ ...r, nome: LOJAS[r.loja] || r.loja })),
       fontes,
-      ritmo: await this.preview(),
-      envioPausado: this.config.envioPausado,
-      ativo: this.config.ativo
+      ritmo: await this.preview(ritmoDe),
+      envioPausado: ritmoDe ? ritmoDe.cfg.envioPausado : this.automations().every(x => x.cfg.envioPausado) && this.autos.size > 0,
+      ativo: this.config.ativo && (!a || a.cfg.ativo),
+      motor: a?.engine || null
     }
   }
 
@@ -783,15 +1070,15 @@ export class Afiliados {
     const today = localClock(Date.now(), this.tz).dia
     const days = []
     for (let i = dias - 1; i >= 0; i--) days.push(localClock(Date.now() - i * 86_400_000, this.tz).dia)
-    const c = this.config
     return this.manager.list().filter(i => !only || i.name === only).map(inst => {
       const mine = rows.filter(r => r.instance_name === inst.name)
       const per = metric => days.map(d => mine.find(r => r.metric === metric && localDay(r.day) === d)?.value || 0)
       const serie = Object.fromEntries(Object.keys(METRICS).map(m => [m, per(m)]))
       const total = Object.fromEntries(Object.keys(METRICS).map(m => [m, serie[m].reduce((a, b) => a + b, 0)]))
       const hoje = Object.fromEntries(Object.keys(METRICS).map(m => [m, serie[m][days.indexOf(today)] || 0]))
+      const a = this.autos.get(inst.name)
       const papeis = []
-      if (inst.name === c.instanciaEnvio) papeis.push('postador')
+      if (a) papeis.push('postador')
       if (inst.watchedGroups.size) papeis.push('leitor')
       return {
         name: inst.name,
@@ -801,6 +1088,8 @@ export class Afiliados {
         profilePicUrl: inst.profilePicUrl,
         gruposAcompanhados: inst.watchedGroups.size,
         papeis,
+        automacao: a ? { motor: a.engine, grupoDestino: a.cfg.grupoDestino, pausado: a.cfg.envioPausado } : null,
+        alimenta: this.fedBy(inst.name).filter(x => x.name !== inst.name).map(x => x.name),
         dias: days,
         serie,
         total,
@@ -821,6 +1110,7 @@ export class Afiliados {
       [name, Math.min(Math.max(Number(dias) || 30, 1), 180)]
     )
     const names = new Map((inst.groupList || []).map(g => [g.id, g]))
+    const destino = this.autos.get(name)?.cfg.grupoDestino
     return rows.map(r => ({
       grupo: r.group_jid,
       nome: names.get(r.group_jid)?.subject || inst.watchedGroups.get(r.group_jid) || null,
@@ -828,19 +1118,19 @@ export class Afiliados {
       entradas: r.entradas,
       saidas: r.saidas,
       ultimo: r.ultimo,
-      destino: r.group_jid === this.config.grupoDestino
+      destino: r.group_jid === destino
     }))
   }
 
-  /** Grupo de destino: nome, membros e entradas/saídas por dia. */
-  async targetGroup(dias = 7) {
-    const c = this.config
-    if (!c.grupoDestino) return null
-    const out = { id: c.grupoDestino, nome: null, membros: null, admin: null, entradas: [], saidas: [] }
-    const inst = this.manager.get(c.instanciaEnvio)
+  /** Grupo de destino de um número: nome, membros e entradas/saídas por dia. */
+  async targetGroup(dias = 7, a = null) {
+    if (!a?.cfg.grupoDestino) return null
+    const grupo = a.cfg.grupoDestino
+    const out = { id: grupo, numero: a.name, nome: null, membros: null, admin: null, entradas: [], saidas: [] }
+    const inst = this.manager.get(a.name)
     if (inst?.status === 'open') {
       try {
-        const meta = await inst.groupMetadata(c.grupoDestino)
+        const meta = await inst.groupMetadata(grupo)
         out.nome = meta.subject
         out.membros = meta.participants?.length ?? null
         const self = inst.selfIn(meta, inst.sock)
@@ -857,7 +1147,7 @@ export class Afiliados {
        FROM generate_series((now() AT TIME ZONE $1)::date - ($2::int - 1), (now() AT TIME ZONE $1)::date, interval '1 day') d
        LEFT JOIN group_events e ON e.group_jid = $3 AND (e.created_at AT TIME ZONE $1)::date = d::date
        GROUP BY d ORDER BY d`,
-      [this.tz, Math.min(Math.max(Number(dias) || 7, 1), 90), c.grupoDestino]
+      [this.tz, Math.min(Math.max(Number(dias) || 7, 1), 90), grupo]
     )
     out.dias = rows.map(r => localDay(r.dia))
     out.entradas = rows.map(r => r.entradas)
@@ -865,41 +1155,63 @@ export class Afiliados {
     return out
   }
 
-  /** Checklist de saúde: o que está certo e o que falta para a automação rodar. */
-  async health() {
+  /** Automação que o painel mostra: a do número escolhido, ou a única que existe. */
+  pick(numero) {
+    if (numero) return this.auto(numero, { required: false })
+    return this.autos.size === 1 ? this.automations()[0] : null
+  }
+
+  /** Checklist de saúde de um número (ou de todos): o que está certo e o que falta para a automação rodar. */
+  async health(numero = null) {
     const c = this.config
     const items = []
     const add = (chave, ok, titulo, detalhe, nivel) => items.push({ chave, ok, nivel: nivel || (ok ? 'ok' : 'erro'), titulo, detalhe })
+    const list = numero ? [this.auto(numero, { required: false })].filter(Boolean) : this.automations()
 
-    const postador = c.instanciaEnvio ? this.manager.get(c.instanciaEnvio) : null
-    if (!c.instanciaEnvio) add('postador', false, 'Conexão que posta', 'Escolha o número que posta as ofertas.')
-    else if (!postador) add('postador', false, 'Conexão que posta', `A conexão "${c.instanciaEnvio}" não existe mais.`)
-    else add('postador', postador.status === 'open', 'Conexão que posta', postador.status === 'open' ? `${c.instanciaEnvio} conectada` : `${c.instanciaEnvio} está desconectada`)
+    if (!list.length) {
+      add('postador', false, 'Número que posta', numero ? `"${numero}" ainda não posta. Em Automação, escolha o grupo de destino dele.` : 'Nenhum número posta ainda. Em Automação, escolha o grupo de destino.')
+    }
+    for (const a of list) {
+      const pre = list.length > 1 ? `${a.name} · ` : ''
+      const inst = this.manager.get(a.name)
+      if (!inst) add(`postador:${a.name}`, false, `${pre}Conexão`, `A conexão "${a.name}" não existe mais.`)
+      else add(`postador:${a.name}`, inst.status === 'open', `${pre}Conexão`, inst.status === 'open' ? `${a.name} conectada` : `${a.name} está desconectada`)
 
-    if (!c.grupoDestino) add('destino', false, 'Grupo de destino', 'Escolha o grupo onde as ofertas são postadas.')
-    else {
-      const g = await this.targetGroup(1).catch(() => null)
-      if (g?.participa === false) add('destino', false, 'Grupo de destino', 'O número que posta não está nesse grupo.')
-      else if (g?.nome) add('destino', true, 'Grupo de destino', `${g.nome} · ${g.membros ?? '?'} membros${g.admin ? ' · admin' : ''}`)
-      else add('destino', true, 'Grupo de destino', c.grupoDestino, 'aviso')
+      if (!a.cfg.grupoDestino) add(`destino:${a.name}`, false, `${pre}Grupo de destino`, 'Escolha o grupo onde as ofertas são postadas.')
+      else {
+        const g = await this.targetGroup(1, a).catch(() => null)
+        if (g?.participa === false) add(`destino:${a.name}`, false, `${pre}Grupo de destino`, 'O número não está nesse grupo.')
+        else if (g?.nome) add(`destino:${a.name}`, true, `${pre}Grupo de destino`, `${g.nome} · ${g.membros ?? '?'} membros${g.admin ? ' · admin' : ''}`)
+        else add(`destino:${a.name}`, true, `${pre}Grupo de destino`, a.cfg.grupoDestino, 'aviso')
+      }
+
+      const leitores = this.readersOf(a).map(n => this.manager.get(n)).filter(Boolean)
+      const grupos = leitores.reduce((n, i) => n + i.watchedGroups.size, 0)
+      const fora = leitores.filter(i => i.status !== 'open' && i.watchedGroups.size)
+      if (!grupos) add(`leitores:${a.name}`, false, `${pre}Grupos acompanhados`, 'Nenhum grupo marcado. Em Automação › Grupos, ligue Acompanhar nos grupos de ofertas.')
+      else if (fora.length) add(`leitores:${a.name}`, false, `${pre}Grupos acompanhados`, `Fora do ar: ${fora.map(i => i.name).join(', ')}`)
+      else add(`leitores:${a.name}`, true, `${pre}Grupos acompanhados`, `${grupos} grupo${grupos > 1 ? 's' : ''}${leitores.length > 1 || leitores[0]?.name !== a.name ? ` em ${leitores.map(i => i.name).join(', ')}` : ''}`)
+
+      if (a.engine === 'interno') {
+        const faltam = ['gatilho.mensagem', 'gatilho.ritmo', 'oferta.fila', 'whatsapp.postar'].filter(t => !a.flow.nodes.some(n => n.type === t && !n.off))
+        const { rows } = await query("SELECT count(*) FILTER (WHERE status = 'erro')::int AS erros, max(created_at) AS ultima FROM aff_flow_runs WHERE instance_name = $1 AND created_at > now() - interval '24 hours'", [a.name])
+        if (faltam.length) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `Faltam nós essenciais: ${faltam.map(t => t.split('.')[1]).join(', ')}. Restaure o fluxo pronto se precisar.`, 'aviso')
+        else if (rows[0].erros) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `${rows[0].erros} execução(ões) com erro nas últimas 24h. Veja em Fluxo › Execuções.`, 'aviso')
+        else add(`fluxo:${a.name}`, true, `${pre}Fluxo`, `Roda aqui no painel · ${a.flow.nodes.length} nós`)
+      }
     }
 
-    const leitores = this.manager.list().filter(i => i.watchedGroups.size)
-    const grupos = leitores.reduce((n, i) => n + i.watchedGroups.size, 0)
-    const fora = leitores.filter(i => i.status !== 'open')
-    if (!leitores.length) add('leitores', false, 'Grupos acompanhados', 'Nenhum grupo marcado. Em Automação › Grupos, ligue Acompanhar nos grupos de ofertas.')
-    else if (fora.length) add('leitores', false, 'Grupos acompanhados', `Fora do ar: ${fora.map(i => i.name).join(', ')}`)
-    else add('leitores', true, 'Grupos acompanhados', `${grupos} grupo${grupos > 1 ? 's' : ''} em ${leitores.length} número${leitores.length > 1 ? 's' : ''}`)
+    if (list.some(a => a.engine === 'n8n')) {
+      const url = this.captureUrl()
+      const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
+      if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
+      else if (tickAge === null) add('n8n', false, 'n8n', 'O fluxo ainda não chamou o Ballys desde que ele iniciou (a sonda roda a cada 2 min).', 'aviso')
+      else if (tickAge > 6 * 60_000) add('n8n', false, 'n8n', `A última sonda foi há ${Math.round(tickAge / 60_000)} min. O fluxo está ativo?`)
+      else add('n8n', true, 'n8n', `Fluxo ativo · última sonda há ${Math.max(1, Math.round(tickAge / 60_000))} min`)
+    }
 
-    const url = this.captureUrl()
-    const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
-    if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
-    else if (tickAge === null) add('n8n', false, 'n8n', 'O fluxo ainda não chamou o Ballys desde que ele iniciou (a sonda roda a cada 2 min).', 'aviso')
-    else if (tickAge > 6 * 60_000) add('n8n', false, 'n8n', `A última sonda foi há ${Math.round(tickAge / 60_000)} min. O fluxo está ativo?`)
-    else add('n8n', true, 'n8n', `Fluxo ativo · última sonda há ${Math.max(1, Math.round(tickAge / 60_000))} min`)
-
-    const { rows } = await query('SELECT max(created_at) AS ultima FROM aff_offers')
-    const ultima = rows[0].ultima || this.lastCaptureAt
+    const { rows } = await query(`SELECT max(created_at) AS ultima FROM aff_offers ${numero ? 'WHERE automation = $1' : ''}`, numero ? [numero] : [])
+    const ultima = rows[0].ultima || (!numero && this.lastCaptureAt)
     add('captura', !!ultima, 'Última oferta', ultima ? new Date(ultima).toISOString() : 'Nenhuma oferta capturada ainda.', ultima ? 'ok' : 'aviso')
 
     const ck = await this.cookiesStatus()
@@ -911,45 +1223,49 @@ export class Afiliados {
     add('shopee', !!(c.shopeeAppId && c.shopeeAppSecret), 'Chaves da Shopee', c.shopeeAppId && c.shopeeAppSecret ? 'Definidas' : 'Informe o App ID e o segredo da API de afiliados.', c.shopeeAppId ? 'ok' : 'aviso')
     const tags = [c.tagMercadoLivre && 'Mercado Livre', c.tagAmazon && 'Amazon'].filter(Boolean)
     add('tags', tags.length === 2, 'Tags de afiliado', tags.length ? `Definidas: ${tags.join(', ')}` : 'Informe as tags do Mercado Livre e da Amazon.', tags.length ? (tags.length === 2 ? 'ok' : 'aviso') : 'erro')
-    if (c.statusAtivo) {
-      const st = await this.statusPreview()
+    for (const a of list.filter(x => x.cfg.statusAtivo)) {
+      const st = await this.statusPreview(a)
       const { rows: falhas } = await query(
-        `SELECT status_error FROM aff_offers WHERE status_error IS NOT NULL AND status_posted_at > now() - interval '6 hours'
-         ORDER BY status_posted_at DESC LIMIT 1`
+        `SELECT status_error FROM aff_offers WHERE status_error IS NOT NULL AND sent_instance = $1 AND status_posted_at > now() - interval '6 hours'
+         ORDER BY status_posted_at DESC LIMIT 1`,
+        [a.name]
       )
       const det = `${st.feitosHoje} de ${st.porDia} hoje${falhas[0] ? ` · última falha: ${falhas[0].status_error}` : ''}`
-      add('status', !falhas[0], 'Status do WhatsApp', det, falhas[0] ? 'aviso' : 'ok')
+      add(`status:${a.name}`, !falhas[0], `${list.length > 1 ? `${a.name} · ` : ''}Status do WhatsApp`, det, falhas[0] ? 'aviso' : 'ok')
     }
     return items
   }
 
-  /** Checagem diária (o n8n chama às 23:30): só devolve texto quando algo está errado. */
-  async report() {
+  /** Checagem diária (o n8n às 23:30 ou o nó "Checar problemas"): só devolve texto quando algo está errado. */
+  async report(numero = null) {
     const c = this.config
+    const params = numero ? [numero] : []
     const { rows } = await query(
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
               count(*) FILTER (WHERE status = 'erro_afiliado')::int AS erro_afiliado,
               count(*) FILTER (WHERE status = 'erro_envio')::int AS erro_envio,
               count(*) FILTER (WHERE status = 'sem_imagem')::int AS sem_imagem,
-              count(*) FILTER (WHERE error LIKE 'SITESTRIPE_FALHOU%')::int AS sitestripe
-       FROM aff_offers WHERE created_at >= now() - interval '24 hours'`
+              count(*) FILTER (WHERE error LIKE '%SITESTRIPE_FALHOU%')::int AS sitestripe
+       FROM aff_offers WHERE created_at >= now() - interval '24 hours' ${numero ? 'AND automation = $1' : ''}`,
+      params
     )
     const s = rows[0]
     const problemas = []
-    const health = await this.health()
+    const health = await this.health(numero)
     for (const h of health) if (!h.ok && h.nivel === 'erro' && h.chave !== 'tags') problemas.push(`*${h.titulo}:* ${h.detalhe}`)
     if (s.total === 0) problemas.push('*Nenhuma oferta capturada nas últimas 24h.* Pode ser a conexão leitora fora do ar, nenhum grupo acompanhado ou só silêncio nos grupos.')
     if (s.erro_afiliado >= 3) problemas.push(`*${s.erro_afiliado} de ${s.total} capturas não viraram link de afiliado.* Quase sempre é cookie do Mercado Livre vencido.`)
     if (s.sitestripe >= 3) problemas.push(`*O encurtador da Amazon falhou ${s.sitestripe} vezes.* Os links saem longos (a comissão continua sua). Atualize o cookie da Amazon.`)
-    if (s.erro_envio >= 3) problemas.push(`*${s.erro_envio} ofertas falharam no envio.* Confira a conexão "${c.instanciaEnvio}" e se ela ainda é admin do grupo.`)
+    if (s.erro_envio >= 3) problemas.push(`*${s.erro_envio} ofertas falharam no envio.* Confira a conexão${numero ? ` "${numero}"` : ''} e se ela ainda é admin do grupo.`)
     const ml = (await this.cookiesStatus()).mercadolivre
     if (ml.definido && !ml.vencido && ml.diasRestantes !== null && ml.diasRestantes <= 3) problemas.push(`*O cookie do Mercado Livre vence em ${ml.diasRestantes} dia(s).* Cole um novo no painel.`)
 
     const texto = problemas.length
-      ? `🚨 *Alerta · plataforma de afiliados*\n\n${problemas.join('\n\n')}\n\n_Últimas 24h: ${s.total} capturas · ${s.enviadas} enviadas · ${s.erro_afiliado} erro de afiliado · ${s.erro_envio} erro de envio · ${s.sem_imagem} sem imagem._`
+      ? `🚨 *Alerta · plataforma de afiliados${numero ? ` · ${numero}` : ''}*\n\n${problemas.join('\n\n')}\n\n_Últimas 24h: ${s.total} capturas · ${s.enviadas} enviadas · ${s.erro_afiliado} erro de afiliado · ${s.erro_envio} erro de envio · ${s.sem_imagem} sem imagem._`
       : null
-    return { ok: !problemas.length, problemas, texto, numeroAlerta: c.numeroAlerta || null, instancia: c.instanciaEnvio || null, ultimas24h: s }
+    const instancia = numero || this.automations().find(a => this.manager.get(a.name)?.status === 'open')?.name || null
+    return { ok: !problemas.length, problemas, texto, numeroAlerta: c.numeroAlerta || null, instancia, ultimas24h: s }
   }
 }
 
