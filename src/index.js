@@ -11,6 +11,7 @@ import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
 import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
+import { bodyParsers, gate, loginFails, securityHeaders } from './security.js'
 import { apiRouter } from './routes/api.js'
 import { evolutionRouter } from './routes/evolution.js'
 import { attachWebSocket } from './transports/websocket.js'
@@ -62,8 +63,12 @@ if (config.messagesRetentionDays > 0) {
 
 const app = express()
 app.disable('x-powered-by')
-app.set('trust proxy', true)
-app.use(express.json({ limit: '50mb' }))
+// só confia no X-Forwarded-For que vem do Traefik (rede interna): ninguém de fora inventa o próprio IP
+app.set('trust proxy', 'loopback, linklocal, uniquelocal')
+const validKey = key => !!key && !!authenticate(manager, key)
+app.use(securityHeaders)
+app.use(gate())
+app.use(bodyParsers(express, validKey))
 
 // muda a cada reinício: o painel usa para saber que a atualização terminou
 const STARTED = new Date().toISOString()
@@ -78,22 +83,17 @@ app.get('/health', async (req, res) => {
 })
 
 // login do painel por usuário e senha (PANEL_USER / PANEL_PASSWORD); 10 tentativas erradas por IP a cada 15 min
-const loginFails = new Map()
 app.get('/api/login', (req, res) => res.json({ senha: !!config.panelPassword }))
 app.post('/api/login', (req, res) => {
   const ip = req.ip || 'x'
-  const now = Date.now()
-  const f = loginFails.get(ip)
-  if (f && f.until > now && f.count >= 10) return res.status(429).json({ error: 'muitas tentativas: espere 15 minutos' })
+  if (loginFails.blocked(ip)) return res.status(429).json({ error: 'muitas tentativas: espere 15 minutos' })
   if (!config.panelPassword) return res.status(400).json({ error: 'login por senha desligado: defina PANEL_PASSWORD na stack' })
   const s = login(req.body?.usuario, req.body?.senha)
   if (!s) {
-    const cur = f && f.until > now ? f : { count: 0, until: now + 15 * 60_000 }
-    cur.count++
-    loginFails.set(ip, cur)
+    loginFails.hit(ip)
     return res.status(401).json({ error: 'usuário ou senha errados' })
   }
-  loginFails.delete(ip)
+  loginFails.reset(ip)
   res.json(s)
 })
 

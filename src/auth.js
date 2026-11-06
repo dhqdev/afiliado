@@ -2,6 +2,7 @@
 // (igual à Evolution: cada instância tem o seu "apikey").
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { config } from './config.js'
+import { authFails } from './security.js'
 
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a))
@@ -48,6 +49,8 @@ export function authMiddleware(manager) {
   return (req, res, next) => {
     const bearer = req.get('authorization')?.replace(/^Bearer\s+/i, '')
     req.auth = authenticate(manager, req.get('apikey') || bearer)
+    // quem erra a chave muitas vezes fica bloqueado um tempo (ver security.js)
+    if (!req.auth) authFails.hit(req.ip || 'x')
     if (!req.auth) return res.status(401).json({ status: 401, error: 'API key inválida', response: { message: ['Unauthorized'] } })
     next()
   }

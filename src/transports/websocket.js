@@ -4,16 +4,32 @@
 // Cada mensagem é o mesmo JSON que vai para o webhook. Só chegam eventos de conexões com o WebSocket ligado.
 import { WebSocketServer } from 'ws'
 import { logger } from '../logger.js'
+import { authFails } from '../security.js'
 
 let wss = null
 
+/** IP de quem conectou: o último X-Forwarded-For (posto pelo Traefik) quando vem da rede interna. */
+function clientIp(req) {
+  const peer = req.socket.remoteAddress || 'x'
+  const internal = /^(::ffff:)?(127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)|^::1$|^f[cd]/.test(peer)
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean)
+  return internal && fwd.length ? fwd[fwd.length - 1] : peer
+}
+
 /** Liga o servidor no mesmo HTTP do Express. authenticate(key) -> { global } | { instance } | null */
 export function attachWebSocket(server, authenticate) {
-  wss = new WebSocketServer({ noServer: true })
+  // só recebe eventos: mensagem do cliente maior que 64 KB derruba a conexão
+  wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://x')
     if (url.pathname !== '/ws') return socket.destroy()
+    const ip = clientIp(req)
+    if (authFails.blocked(ip)) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n')
+      return socket.destroy()
+    }
     const auth = authenticate(url.searchParams.get('apikey') || req.headers.apikey)
+    if (!auth) authFails.hit(ip)
     const wanted = url.searchParams.get('instance') || null
     if (!auth || (auth.instance && wanted && wanted !== auth.instance)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
