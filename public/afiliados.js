@@ -768,12 +768,15 @@ async function secStatus(inst, pane) {
   pane.innerHTML = `${paneHead('Status do WhatsApp', `Ofertas no status e status feitos na mão no <b>${esc(inst.name)}</b>.`, saveBadge)}
     ${a.existe ? `<form class="card" id="au-form">
       <div class="card-title">${aficon('story')}<b>Status automático das ofertas</b></div>
-      ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', c.statusAtivo)}
+      ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento.', c.statusAtivo)}
       <div class="grid-2">
         <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(c.statusPorDia)}">
           ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
         <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
       </div>
+      <label class="field"><span>Onde sai</span><select name="statusOnde">
+        ${[['grupo', 'No status do grupo de destino'], ['numero', 'No status do número (para os contatos)']].map(([v, l]) => `<option value="${v}" ${(c.statusOnde || 'grupo') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        ${hint('No grupo, aparece para quem está nele, com "Adicionado por" o seu número, igual aos grupos grandes de ofertas.')}</label>
       <div class="grid-2">
         <label class="field"><span>Como sai</span><select name="statusFormato">
           ${[['link', 'Texto com o cartão do link'], ['foto', 'Foto com a legenda']].map(([v, l]) => `<option value="${v}" ${(c.statusFormato || 'link') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>

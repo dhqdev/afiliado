@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import NodeCache from '@cacheable/node-cache'
 import makeWASocket, {
   DisconnectReason,
@@ -9,6 +9,8 @@ import makeWASocket, {
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   extractImageThumb,
+  generateWAMessageContent,
+  generateWAMessageFromContent,
   normalizeMessageContent,
   prepareWAMessageMedia,
   proto
@@ -1002,6 +1004,54 @@ export class Instance {
       ).catch(err => logger.warn({ err: err.message }, 'falha ao registrar status postado'))
       if (this.timing.enabled) this.scheduleOffline(live)
       return { key: sent?.key, recipients: list.length - (self ? 1 : 0), truncated: jids.size > list.length - (self ? 1 : 0) }
+    })
+  }
+
+  /**
+   * Status do GRUPO (o "status" que aparece no grupo com "Adicionado por"): a mensagem vai para o próprio grupo
+   * embrulhada em groupStatusMessageV2. Aceita texto (com fundo, fonte e cartão do link) ou foto/vídeo com legenda.
+   */
+  async sendGroupStatus(groupJid, { type = 'text', content, caption, backgroundColor, font, linkPreview } = {}) {
+    const jid = toJid(groupJid)
+    if (!jid.endsWith('@g.us')) throw httpError(400, 'o status de grupo precisa do id do grupo (termina em @g.us)')
+    if (!['text', 'image', 'video'].includes(type)) throw httpError(400, 'status de grupo aceita texto, foto ou vídeo')
+    if (!content) throw httpError(400, 'informe o conteúdo do status')
+    this.requireOpen()
+    const color = /^#[0-9a-f]{6}$/i.test(backgroundColor || '') ? backgroundColor : '#128c7e'
+    return this.sendQueue.run(async () => {
+      await this.limiter.acquire()
+      const live = await this.ready()
+      if (this.timing.enabled) {
+        await this.goOnline(live).catch(() => {})
+        await sleep(type === 'text' ? typingDuration(String(content), this.timing) : rand(2000, 5000))
+      }
+      const message = type === 'text'
+        ? { text: String(content) }
+        : { [type]: mediaSource(content), ...(caption ? { caption: String(caption) } : {}) }
+      if (type === 'text' && linkPreview?.url) message.linkPreview = await this.buildLinkPreview(live, linkPreview)
+      const inner = await generateWAMessageContent(message, {
+        upload: live.waUploadToServer,
+        backgroundColor: color,
+        font: Number.isInteger(Number(font)) ? Number(font) : 0
+      })
+      const messageId = generateMessageIDV2(live.user?.id)
+      this.rememberSent(messageId)
+      const full = generateWAMessageFromContent(jid, {
+        messageContextInfo: { messageSecret: randomBytes(32) },
+        groupStatusMessageV2: { message: inner }
+      }, { userJid: live.user?.id, messageId })
+      await live.relayMessage(jid, full.message, { messageId }).catch(err => {
+        if (isConnectionError(err)) this.reportBroken(live, err)
+        throw err
+      })
+      await query(
+        `INSERT INTO status_posts (instance_name, message_id, type, text, media_url, background_color, recipients)
+         VALUES ($1, $2, $3, $4, $5, $6, 0)`,
+        [this.name, messageId, `grupo:${type}`, type === 'text' ? String(content) : caption || null,
+          type !== 'text' && /^https?:/i.test(String(content)) ? String(content) : null, type === 'text' ? color : null]
+      ).catch(err => logger.warn({ err: err.message }, 'falha ao registrar status postado'))
+      if (this.timing.enabled) this.scheduleOffline(live)
+      return { key: full.key, grupo: jid, recipients: 0 }
     })
   }
 

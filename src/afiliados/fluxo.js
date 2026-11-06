@@ -139,8 +139,9 @@ export const NODE_TYPES = {
   },
   'whatsapp.status': {
     cat: 'whatsapp', icon: 'status', nome: 'Repetir no status',
-    desc: 'Posta a oferta no status do número (a que chegou aqui ou a última enviada).',
+    desc: 'Posta a oferta no status do grupo ou do número (a que chegou aqui ou a última enviada).',
     params: [
+      { key: 'statusOnde', kind: 'select', label: 'Onde sai', bind: true, options: [{ v: 'grupo', l: 'No status do grupo de destino' }, { v: 'numero', l: 'No status do número' }] },
       { key: 'statusFormato', kind: 'select', label: 'Como sai', bind: true, options: [{ v: 'link', l: 'Texto com o cartão do link (dá para tocar)' }, { v: 'foto', l: 'Foto com a legenda' }] },
       { key: 'statusCor', kind: 'select', label: 'Cor do fundo', bind: true, options: STATUS_CORES, when: { statusFormato: 'link' } }
     ]

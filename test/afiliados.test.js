@@ -209,3 +209,21 @@ test('status com link: sai como texto com o cartão do link na cor escolhida', a
   assert.equal(body.linkPreview.title, 'Camiseta Canelada Tricot')
   assert.equal(body.linkPreview.description, 'Por R$ 66 | Mercado Livre')
 })
+
+test('status de oferta vai para o status do grupo de destino por padrão', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const chamadas = []
+  const inst = {
+    name: 'tekvo',
+    sendGroupStatus: async (grupo, body) => { chamadas.push(['grupo', grupo, body]); return { recipients: 0 } },
+    sendStatus: async body => { chamadas.push(['numero', null, body]); return { recipients: 5 } }
+  }
+  const fake = { manager: { get: () => inst }, count: () => {} }
+  const row = { id: 8, store: 'shopee', caption: 'Fone Bluetooth\nhttps://s.shopee.com.br/abc', link_affiliate: 'https://s.shopee.com.br/abc' }
+  const noGrupo = await Afiliados.prototype.postStatus.call(fake, row, { name: 'tekvo', cfg: { grupoDestino: '123@g.us' } })
+  assert.equal(noGrupo.onde, 'grupo')
+  assert.deepEqual(chamadas[0].slice(0, 2), ['grupo', '123@g.us'])
+  const noNumero = await Afiliados.prototype.postStatus.call(fake, row, { name: 'tekvo', cfg: { grupoDestino: '123@g.us', statusOnde: 'numero' } })
+  assert.equal(noNumero.onde, 'numero')
+  assert.equal(chamadas[1][2].allContacts, true)
+})

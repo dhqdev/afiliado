@@ -92,7 +92,9 @@ export const AUTO_DEFAULT = {
   statusPorDia: 10,
   // link = texto com fundo colorido e o cartão clicável do link; foto = a foto com a legenda
   statusFormato: 'link',
-  statusCor: '#128c7e'
+  statusCor: '#128c7e',
+  // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
+  statusOnde: 'grupo'
 }
 
 export const ENGINES = ['interno', 'n8n']
@@ -125,6 +127,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
+  if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
   if ('statusCor' in out && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
   return out
 }
@@ -981,6 +984,9 @@ export class Afiliados {
     const inst = a && this.manager.get(a.name)
     if (!inst) return { ok: false, oferta: Number(row.id), erro: 'a oferta não tem número que posta' }
     const caption = row.caption || ''
+    // no status do grupo de destino (padrão) ou no status pessoal do número
+    const grupo = (a.cfg.statusOnde || 'grupo') === 'grupo' ? a.cfg.grupoDestino : ''
+    const publica = body => (grupo ? inst.sendGroupStatus(grupo, body) : inst.sendStatus({ ...body, allContacts: true }, { force: true }))
     const fontes = []
     if (row.media_message_id) {
       fontes.push(async () => {
@@ -1009,16 +1015,15 @@ export class Afiliados {
         }
       }
       try {
-        const out = await inst.sendStatus({
+        const out = await publica({
           type: 'text',
           content: caption,
           backgroundColor: a.cfg.statusCor,
           font: 1,
-          linkPreview: { url: link, title: tituloDaLegenda(caption), description: descricaoDaLegenda(caption, row.store), image },
-          allContacts: true
-        }, { force: true })
+          linkPreview: { url: link, title: tituloDaLegenda(caption), description: descricaoDaLegenda(caption, row.store), image }
+        })
         this.count(inst.name, 'status')
-        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'link' }
+        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'link', onde: grupo ? 'grupo' : 'numero' }
       } catch (err) {
         erros.push(err.message)
         // 409 = número fora do ar: não adianta tentar como foto
@@ -1029,9 +1034,9 @@ export class Afiliados {
     for (const fonte of fontes) {
       try {
         const { type, content } = await fonte()
-        const out = await inst.sendStatus({ type, content, caption, allContacts: true }, { force: true })
+        const out = await publica({ type, content, caption })
         this.count(inst.name, 'status')
-        return { ok: true, oferta: Number(row.id), recipients: out.recipients }
+        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'foto', onde: grupo ? 'grupo' : 'numero' }
       } catch (err) {
         erros.push(err.message)
         if (err.status === 409) break
