@@ -447,7 +447,7 @@ function openOffer(o) {
         <button class="ghost small" data-act="copy">${icon('copy')}Copiar legenda</button>
         ${o.status !== 'descartada' && o.status !== 'postando' ? `<button class="ghost small danger" data-act="descartar">${aficon('x')}Descartar</button>` : ''}
         ${['erro_envio', 'descartada', 'sem_imagem', 'erro_afiliado'].includes(o.status) ? `<button class="ghost small" data-act="reenfileirar">${aficon('undo')}Voltar para a fila</button>` : ''}
-        ${o.status === 'enviada' && (o.imagemMensagemId || o.imagemUrl) ? `<button class="ghost small" data-act="status">${aficon('story')}Postar no status</button>` : ''}
+        ${o.status === 'enviada' && (o.imagemMensagemId || o.imagemUrl || o.linkAfiliado) ? `<button class="ghost small" data-act="status">${aficon('story')}Postar no status</button>` : ''}
         ${canPost ? `<button class="small" data-act="postar">${icon('send')}Postar agora</button>` : ''}
       </div>
     </div>`)
@@ -460,7 +460,7 @@ function openOffer(o) {
     const act = b.dataset.act
     if (act === 'copy') return copy(o.legenda || '', 'Legenda copiada')
     if (act === 'postar' && !confirm('Postar esta oferta agora no grupo de destino, fora do ritmo?')) return
-    if (act === 'status' && !confirm('Postar esta oferta agora no status do número que posta?')) return
+    if (act === 'status' && !confirm('Postar esta oferta agora no status? Sai onde está escolhido em Automação › Status do WhatsApp (grupo ou número).')) return
     b.disabled = true
     try {
       if (act === 'status') {
