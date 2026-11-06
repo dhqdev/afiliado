@@ -41,9 +41,9 @@ docker service logs -f baileys_baileys               # logs (pino, JSON)
 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
-| nada chega | evento fora de `WEBHOOK_EVENTS`/`webhook_events`, URL errada, ou n8n com fluxo inativo | procurar `falha ao entregar webhook` nos logs; testar a URL com curl de dentro do container |
+| nada chega | evento fora de `WEBHOOK_EVENTS`/`webhook_events`, URL errada, ou o destino fora do ar | procurar `falha ao entregar webhook` nos logs; testar a URL com curl de dentro do container |
 | chega duas vezes | global e da conexão com URLs diferentes apontando pro mesmo fluxo | usar só um |
-| n8n recusa | `x-webhook-token` não confere | alinhar `WEBHOOK_TOKEN` |
+| destino recusa | `x-webhook-token` não confere | alinhar `WEBHOOK_TOKEN` |
 
 ## Container
 

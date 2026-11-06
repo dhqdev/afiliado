@@ -11,15 +11,15 @@ Revisão do Ballys em 15/10/2026: o que podia dar problema em produção, o que 
 | 3 | **Webhook sem prova de origem.** Só o token em texto no cabeçalho | Assinatura `x-ballys-signature: sha256=<HMAC do corpo>` com o `WEBHOOK_TOKEN`, mais `x-ballys-event` e `user-agent: Ballys-Webhook` |
 | 4 | **Banco crescendo sem fim.** Toda mensagem (com o payload completo) fica para sempre; com `SYNC_FULL_HISTORY` isso explode | `MESSAGES_RETENTION_DAYS`: apaga mensagens mais antigas que N dias, no boot e a cada 6 h. Padrão `30`. O histórico que chega ao parear e a lista de conversas não são gravados |
 | 5a | **Uma chave para tudo** (antigo item 8, versão 2) | Cada instância tem um **token** próprio: só enxerga e configura aquela instância e não cria outras. A `API_KEY` global continua sendo a chave de administração |
-| 5b | **Bots e Chatwoot só via n8n** (versão 2) | Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP e Chatwoot nativos, no mesmo formato da Evolution |
-| 5 | **Integração sem exemplo.** Ninguém sabia por onde começar no n8n | 5 fluxos prontos em [`integrations/n8n`](../integrations/n8n) e o guia [integracoes.md](integracoes.md) (n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs) |
+| 5b | **Bots só por fora** (versão 2) | Bot OpenAI nativo, no mesmo formato da Evolution |
+| 5 | **Integração sem exemplo.** Ninguém sabia por onde começar | o guia [integracoes.md](integracoes.md) (webhook, IA, Make/Zapier, CRMs e código próprio) |
 
 ## Ainda em aberto
 
 | # | Risco | Impacto | Sugestão |
 | --- | --- | --- | --- |
-| 6 | **Webhook sem fila persistente.** 3 tentativas em ~3 s; se o n8n estiver reiniciando, o evento se perde | mensagem de cliente sem resposta | tabela `webhook_outbox` com reentrega por até algumas horas e botão "reenviar" no painel. Enquanto isso, quem precisa de garantia consulta `GET /messages` |
-| 7 | **Envio síncrono.** A API só responde depois de enviar (digitando + fila + ritmo). Com a fila cheia, passa do timeout de quem chamou, que pode reenviar e duplicar | mensagens em dobro em disparos maiores | opção `"async": true` que responde `202` com um id e avisa o resultado por webhook (`send.done`/`send.failed`). Hoje: timeout de 120 s e no máximo um envio por vez por conexão no n8n |
+| 6 | **Webhook sem fila persistente.** 3 tentativas em ~3 s; se o destino estiver reiniciando, o evento se perde | mensagem de cliente sem resposta | tabela `webhook_outbox` com reentrega por até algumas horas e botão "reenviar" no painel. Enquanto isso, quem precisa de garantia consulta `GET /messages` |
+| 7 | **Envio síncrono.** A API só responde depois de enviar (digitando + fila + ritmo). Com a fila cheia, passa do timeout de quem chamou, que pode reenviar e duplicar | mensagens em dobro em disparos maiores | opção `"async": true` que responde `202` com um id e avisa o resultado por webhook (`send.done`/`send.failed`). Hoje: timeout de 120 s no cliente e no máximo um envio por vez por conexão |
 | 8 | **Token de instância sem escopo de ação.** O token já é por instância (versão 2), mas permite tudo nela: enviar, mudar webhook, apagar bots | um token vazado reconfigura aquele número | escopos (só enviar) e mais de um token por instância. Hoje: "Gerar novo token" no Dashboard revoga o anterior na hora |
 | 9 | **Contadores anti-ban em memória.** O limite de contatos novos por dia e o ritmo zeram quando o container reinicia | um restart no meio do dia libera mais 30 contatos novos | gravar os contadores no Postgres |
 | 10 | **Um processo para todos os números.** Uma falha derruba todas as conexões ao mesmo tempo (elas voltam sozinhas em segundos) | indisponibilidade curta | para muitos números, distribuir conexões entre réplicas (cada réplica com o seu conjunto), nunca a mesma conexão em duas |

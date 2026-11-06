@@ -1,11 +1,11 @@
 # Grupo de ofertas
 
-Receita para capturar ofertas de outros grupos de WhatsApp, trocar os links pelos seus links de afiliado (Mercado Livre, Shopee, Amazon) e repostar no seu grupo, com o Ballys e o fluxo AFILIADO do n8n.
+Receita para capturar ofertas de outros grupos de WhatsApp, trocar os links pelos seus links de afiliado (Mercado Livre, Shopee, Amazon) e repostar no seu grupo, com o fluxo de cada número no painel.
 
 ```
-grupos de ofertas ──► número LEITOR (Ballys) ──► n8n: troca os links ──► Ballys: fila de ofertas
-                                                                              │
-seu grupo ◄── número POSTADOR (Ballys) ◄── Ballys decide a hora ◄── sonda do n8n (2 min)
+grupos de ofertas ──► número LEITOR ──► fluxo do número: troca os links ──► fila de ofertas
+                                                                                  │
+seu grupo ◄── número POSTADOR ◄── ritmo do número (confere a cada minuto) ◄───────┘
 ```
 
 ## Por que dois números
@@ -19,17 +19,17 @@ Se um dos dois for banido, o outro segue. O leitor nunca envia, então quase nã
 
 ## Como montar
 
-A plataforma já vem com tudo ligado: o `install.sh` sobe o Ballys, o n8n com o fluxo **AFILIADO** publicado e as credenciais criadas. O passo a passo está em [plataforma.md](plataforma.md). Em resumo:
+A plataforma já vem com tudo ligado: o `install.sh` sobe o painel e o banco, e cada número que posta ganha o fluxo pronto. O passo a passo está em [plataforma.md](plataforma.md). Em resumo:
 
 1. Conecte o **leitor**, abra **Grupos** e ligue **Acompanhar** nos grupos de ofertas. Ligue também **Mandar aos eventos só os grupos acompanhados**.
 2. Conecte o **postador** e pegue o ID do **seu** grupo. O postador precisa ser admin se o grupo for "só admins postam".
-3. Em **Automação**, escolha o postador, o grupo de destino, o ritmo, as tags e os cookies das contas.
+3. Em **Automação**, escolha o postador, o grupo de destino, o ritmo, as tags e os cookies das contas. Em **Fluxo** dá para ver e ajustar cada passo.
 
-O Ballys repassa sozinho ao n8n cada mensagem com link dos grupos acompanhados (para `N8N_WEBHOOK_URL/afiliado-captura`, com o cabeçalho `x-webhook-token`). Não precisa configurar webhook em nenhuma conexão.
+Cada mensagem com link dos grupos acompanhados entra sozinha no fluxo do número que posta. Não precisa configurar webhook em nenhuma conexão.
 
 ## Quem decide a hora de postar
 
-O Ballys. A cada 2 minutos o fluxo pergunta `POST /api/afiliados/tick` e recebe `{ "postar": false, "motivo": "intervalo" }` ou `{ "postar": true, "oferta": {...}, "esperarSegundos": 74 }`. A oferta já sai reservada (status `postando`), então duas sondas seguidas nunca postam a mesma. O fluxo espera os segundos sorteados e chama `POST /api/afiliados/ofertas/:id/postar`.
+O painel. A cada minuto o gatilho de ritmo do fluxo confere se é hora de postar. Quando é, a próxima oferta da fila sai reservada (status `postando`), então duas rodadas seguidas nunca postam a mesma, e o número posta no grupo de destino.
 
 | Ritmo | Por dia | Intervalo normal | Nos picos (11:30–14:00 e 20:00–21:30) |
 | --- | --- | --- | --- |

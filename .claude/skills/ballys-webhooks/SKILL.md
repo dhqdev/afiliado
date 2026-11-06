@@ -1,6 +1,6 @@
 ---
 name: ballys-webhooks
-description: Eventos do Ballys no formato da Evolution (25 eventos, MESSAGES_UPSERT etc.) e seus destinos: webhook global e por instância (por eventos, base64, cabeçalhos), WebSocket em /ws e RabbitMQ. Use ao mexer em src/events.js, src/webhook.js, src/transports/, criar um evento ou integrar com o n8n.
+description: Eventos do Ballys no formato da Evolution (25 eventos, MESSAGES_UPSERT etc.) e seus destinos: webhook global e por instância (por eventos, base64, cabeçalhos), WebSocket em /ws e RabbitMQ. Use ao mexer em src/events.js, src/webhook.js, src/transports/, criar um evento ou integrar com outro sistema.
 ---
 
 # Eventos: webhook, WebSocket e RabbitMQ
@@ -29,7 +29,7 @@ Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o i
 
 `MESSAGES_UPSERT`/`SEND_MESSAGE` vêm de `messageEventData()`: campos da Evolution (`key`, `pushName`, `message`, `messageType`, `messageTimestamp`, `instanceId`, `source`) mais os atalhos do Ballys de `summarizeMessage()` (`replyTo`, `phone`, `text`, `fromMe`, `isGroup`, `hasMedia`, `mediaType`, `mediaUrl`...) e `watched` (grupo marcado em `watched_groups`). Com **Webhook Base64**, `data.message.base64` leva a mídia. `CONNECTION_UPDATE` tem `state` (`open`/`connecting`/`close`) e `status` do Ballys.
 
-Os fluxos em `integrations/n8n/` leem `body.data.text/replyTo/pushName/fromMe`: não renomeie esses campos.
+Integrações de fora leem `body.data.text/replyTo/pushName/fromMe`: não renomeie esses campos.
 
 Dicas para quem consome: responda para `data.replyTo`; ignore `fromMe: true` para o bot não falar sozinho; grupos terminam em `@g.us`; `messages.update` com status 4 = lida.
 

@@ -1,6 +1,6 @@
 ---
 name: ballys-envio-mensagens
-description: API REST do Ballys para enviar texto, mídia e áudio, resolver número/JID (9º dígito, grupos, LID), consultar números e listar mensagens. Use ao criar ou alterar rotas em src/routes/api.js ou ao montar chamadas da API (n8n, curl).
+description: API REST do Ballys para enviar texto, mídia e áudio, resolver número/JID (9º dígito, grupos, LID), consultar números e listar mensagens. Use ao criar ou alterar rotas em src/routes/api.js ou ao montar chamadas da API (scripts, curl).
 ---
 
 # API e envio de mensagens
@@ -47,7 +47,7 @@ Respostas de envio: `201 { id, to }`, onde `to` é o JID real usado.
 
 ## Pré-condições
 
-- `inst.requireOpen()` responde **409** se a conexão não estiver `open`. Quem chama (n8n) deve tratar 409 como "tente depois", não como erro definitivo.
+- `inst.requireOpen()` responde **409** se a conexão não estiver `open`. Quem chama deve tratar 409 como "tente depois", não como erro definitivo.
 - O envio é imediato. Comportamento humano (digitando, gravando, pausas) é assunto da skill `ballys-anti-ban`.
 
 ## Ao adicionar uma rota

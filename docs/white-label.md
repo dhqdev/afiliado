@@ -106,7 +106,7 @@ Em **Clientes** você vê cada conta, a situação (Em dia, Vencido, Aguardando 
 
 O cliente entra com o **e-mail e a senha** dele na mesma tela de login. Ele tem Início, Ofertas, Números, Automação, Fluxo e Assinatura, sempre só com os números dele. As contas de afiliado (tags, chaves da Shopee, cookies) são dele: os links das ofertas dele saem com a comissão dele.
 
-O que fica só com você: Clientes, Marca e venda, Bots, n8n, webhook, WebSocket, proxy, o botão Atualizar e a API key. O fluxo do cliente roda sempre dentro do painel (o n8n é só seu), e o nó "Chamar um endereço" não funciona para ele.
+O que fica só com você: Clientes, Marca e venda, Bots, webhook, WebSocket, proxy, o botão Atualizar e a API key. O fluxo do cliente roda dentro do painel, como o seu, e o nó "Chamar um endereço" não funciona para ele.
 
 **Venceu**: o painel dele abre direto em Assinatura com o botão de pagar. Os números continuam conectados (ninguém precisa ler QR de novo), mas nada é capturado nem postado até o pagamento ser confirmado. Pagou, volta sozinho.
 

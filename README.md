@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Ofertas dos grupos que você acompanha, com o seu link de afiliado, postadas no seu grupo no ritmo de uma pessoa.</b><br>
-  Conexões de WhatsApp, painel com métricas por número, fila de ofertas e um fluxo único no n8n, tudo no seu servidor.
+  Conexões de WhatsApp, painel com métricas por número, fila de ofertas e um fluxo próprio por número, tudo no seu servidor.
 </p>
 
 <p align="center">
@@ -22,16 +22,15 @@
 
 ## O que é
 
-A plataforma **Afiliado** junta três peças:
+A plataforma **Afiliado** são duas peças:
 
-- **Ballys**, o servidor de WhatsApp (em cima do [Baileys](https://github.com/WhiskeySockets/Baileys)): conecta os números, lê os grupos, guarda as ofertas, decide o ritmo e posta;
-- **n8n**, com um fluxo só, que troca os links pelos seus links de afiliado do Mercado Livre, da Shopee e da Amazon;
+- **o painel** (Ballys, o servidor de WhatsApp em cima do [Baileys](https://github.com/WhiskeySockets/Baileys)): conecta os números, lê os grupos, troca os links pelos seus links de afiliado do Mercado Livre, da Shopee e da Amazon, guarda as ofertas, decide o ritmo e posta. Cada número tem o seu fluxo, que você vê e edita na tela **Fluxo**;
 - **Postgres**, onde ficam as sessões, as mensagens, as ofertas e as métricas.
 
 ```
-grupos de ofertas ──► números LEITORES ──► Ballys ──► n8n: troca os links ──► Ballys: fila de ofertas
+grupos de ofertas ──► números LEITORES ──► fluxo do número: troca os links ──► fila de ofertas
                                                                                      │
-seu grupo e seu status ◄── número POSTADOR ◄── Ballys decide o ritmo ◄───────────────┘
+seu grupo e seu status ◄── número POSTADOR ◄── ritmo de cada número ◄────────────────┘
 ```
 
 As sessões ficam salvas no banco: reiniciou o servidor, os números voltam sozinhos, sem ler QR de novo.
@@ -57,12 +56,12 @@ Quem cuida de tudo é o **Bolinho**, o mascote de boné roxo: ele avisa quando u
 
 ## Como funciona
 
-1. **Captura.** Os números leitores acompanham os grupos de ofertas. Cada mensagem com link vai para o n8n (webhook `afiliado-captura`, com o cabeçalho `x-webhook-token`).
-2. **Conversão.** O n8n gera o link de afiliado da loja, monta a legenda e grava a oferta no Ballys. Ofertas repetidas são ignoradas.
-3. **Ritmo.** A cada 2 minutos o n8n pergunta ao Ballys se é hora de postar. O Ballys responde conforme o ritmo escolhido (cauteloso 40/dia, normal 60/dia ou personalizado), o horário de funcionamento e intervalos sorteados, mais curtos nos horários de pico. Às vezes ele "pula a vez", como uma pessoa faria.
+1. **Captura.** Os números leitores acompanham os grupos de ofertas. Cada mensagem com link entra no fluxo do número que posta.
+2. **Conversão.** O fluxo gera o link de afiliado da loja, monta a legenda e põe a oferta na fila do número. Ofertas repetidas são ignoradas.
+3. **Ritmo.** A cada minuto o fluxo confere se é hora de postar, conforme o ritmo escolhido (cauteloso 40/dia, normal 60/dia ou personalizado), o horário de funcionamento e intervalos sorteados, mais curtos nos horários de pico. Às vezes ele "pula a vez", como uma pessoa faria.
 4. **Envio.** O número postador manda a foto da oferta com a legenda no seu grupo, mostrando "digitando..." antes, como num celular.
 5. **Status (opcional).** Ao longo do dia, o postador repete no status dele algumas das ofertas que já saíram no grupo (10 por dia por padrão).
-6. **Alerta.** Às 23:30 o n8n confere o dia e manda um WhatsApp se algo precisa de atenção (número caído, cookie vencendo, capturas ou envios falhando).
+6. **Alerta.** Às 23:30 o fluxo confere o dia e manda um WhatsApp se algo precisa de atenção (número caído, cookie vencendo, capturas ou envios falhando).
 
 Detalhes e cuidados: [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md).
 
@@ -70,24 +69,20 @@ Detalhes e cuidados: [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md).
 
 Precisa de uma VPS com Docker e um registro DNS **A** do domínio do painel apontando para ela. Na Cloudflare, deixe "DNS only" (nuvem cinza) até o certificado sair.
 
-### Com o seu n8n e Portainer
+### No Portainer
 
-Se você já tem um n8n e um Traefik no Swarm (padrão Portainer):
-
-1. Em **Stacks › Add stack**, cole [`deploy/afiliado-stack-n8n-externo.yml`](deploy/afiliado-stack-n8n-externo.yml) e preencha `DOMAIN`, `N8N_URL`, `API_KEY`, `WEBHOOK_TOKEN` e `POSTGRES_PASSWORD` (gere cada chave com `openssl rand -hex 32`). Ela sobe só o Ballys e um Postgres próprio.
-2. No n8n, crie duas credenciais **Header Auth**: `apikey` com a `API_KEY` e `x-webhook-token` com o `WEBHOOK_TOKEN`.
-3. Importe [`integrations/n8n/afiliado.json`](integrations/n8n/afiliado.json), troque `{{ $env.BALLYS_URL || 'http://ballys:3000' }}` pelo endereço do painel, escolha as credenciais nos nós e publique.
+Se você já tem um Traefik no Swarm (padrão Portainer), em **Stacks › Add stack** cole [`deploy/afiliado-stack.yml`](deploy/afiliado-stack.yml) e preencha `DOMAIN`, `API_KEY` e `POSTGRES_PASSWORD` (gere cada chave com `openssl rand -hex 32`). Ela sobe o painel e um Postgres próprio.
 
 ### Stack completa, em qualquer VPS
 
-Sobe Ballys, n8n (com o fluxo já importado e publicado) e Postgres, e usa o Traefik do servidor ou sobe um:
+Sobe o painel e o Postgres, e usa o Traefik do servidor ou sobe um:
 
 ```bash
 git clone https://github.com/dhqdev/afiliado /opt/afiliado
 cd /opt/afiliado/deploy && sudo ./install.sh
 ```
 
-O instalador pergunta os domínios, gera as chaves no `deploy/.env`, detecta o Traefik (Swarm, container ou nenhum) e mostra os endereços. Guarde uma cópia do `.env`.
+O instalador pergunta o domínio, gera as chaves no `deploy/.env`, detecta o Traefik (Swarm, container ou nenhum) e mostra os endereços. Guarde uma cópia do `.env`.
 
 ```bash
 sudo ./install.sh atualizar              # puxa as imagens novas e reinicia o que mudou
@@ -106,7 +101,7 @@ git clone https://github.com/dhqdev/afiliado && cd afiliado
 docker compose up --build
 ```
 
-Painel em http://localhost:3000 (chave `dev-local-key-0123456789`) e n8n em http://localhost:5678.
+Painel em http://localhost:3000 (chave `dev-local-key-0123456789`).
 
 ## Configurar
 
@@ -119,7 +114,7 @@ Painel em http://localhost:3000 (chave `dev-local-key-0123456789`) e n8n em http
    - **Status do WhatsApp:** ligue e escolha quantas ofertas por dia.
 3. **Início:** o quadro **Saúde** fica todo verde quando está tudo certo.
 
-Nada disso fica no n8n: o fluxo busca a configuração no Ballys a cada execução.
+O caminho das ofertas de cada número fica em **Fluxo**: dá para ver, ajustar cada passo e testar com uma mensagem de exemplo sem postar nada.
 
 ## API
 
@@ -129,19 +124,19 @@ Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Be
 
 | Método | Rota | O que faz |
 | --- | --- | --- |
-| GET | `/info` | listas e padrões que o painel usa: status, lojas, ritmos, fuso e endereços do n8n |
+| GET | `/info` | listas e padrões que o painel usa: status, lojas, ritmos, tipos de nó do fluxo e fuso |
 | GET | `/visao` | números do período para o Início (`?dias=`) |
 | GET | `/saude` | itens do quadro Saúde |
 | GET | `/numeros` · `/numeros/:name` | métricas por número (`?dias=`) |
-| GET / PUT | `/config` | lê / grava a configuração da automação; os segredos voltam mascarados (o n8n usa `?segredos=1`) |
+| GET / PUT | `/config` | lê / grava o que vale para todos os números; os segredos voltam mascarados |
 | POST | `/pausa` | `{ "pausado": true }` pausa ou retoma os envios |
 | POST / DELETE | `/cookies` · `/cookies/:loja` | grava `{ "loja", "cookie" }` (conferido antes) / apaga |
-| GET / POST | `/ofertas` | lista com filtros (`?status=`, `?loja=`, `?q=`) / grava uma oferta (usado pelo n8n) |
+| GET | `/ofertas` | lista com filtros (`?status=`, `?loja=`, `?q=`) |
 | GET | `/ofertas/:id` | uma oferta |
 | POST | `/ofertas/:id/postar` | posta no grupo de destino agora |
 | POST | `/ofertas/:id/status` | posta no status do número que posta |
 | POST | `/ofertas/:id/descartar` · `/ofertas/:id/reenfileirar` | tira da fila / devolve para a fila |
-| POST | `/tick` | a sonda do n8n: diz se é hora de postar, qual oferta e quanto esperar |
+| GET / PUT | `/automacoes/:name` | automação e fluxo de um número |
 | GET | `/ritmo` · `/status` | prévia do próximo envio no grupo / no status |
 | GET | `/relatorio` | resumo do dia para o alerta |
 
@@ -162,11 +157,11 @@ Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Be
 
 `number` aceita máscara (`+55 (11) 99999-0000`) ou um grupo (`...@g.us`). `mediaMessageId` reenvia a mídia de uma mensagem já gravada, sem baixar o arquivo de novo; é assim que a foto da oferta chega ao seu grupo. Cada envio entra na fila do número e imita uma pessoa, então a resposta leva de 3 a 15 segundos. Códigos que importam: `409` número desconectado, `429` fila cheia ou limite de contatos novos do dia, `404` número sem WhatsApp.
 
-O Ballys também responde às rotas da Evolution API v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`), então o nó da Evolution no n8n funciona trocando só a URL.
+O Ballys também responde às rotas da Evolution API v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`), então integrações feitas para a Evolution funcionam trocando só a URL.
 
 ### Webhook
 
-Cada conexão pode mandar os eventos para uma URL (formato da Evolution: `event`, `instance`, `data`). Uma mensagem chega com atalhos prontos para automação: `replyTo`, `phone`, `text`, `mediaUrl`, `isGroup` e `watched`. Com `WEBHOOK_TOKEN`, cada entrega leva `x-webhook-token` e `x-ballys-signature` (HMAC-SHA256 do corpo). As mensagens com link dos grupos acompanhados vão também para o n8n da plataforma, sem configurar nada.
+Cada conexão pode mandar os eventos para uma URL (formato da Evolution: `event`, `instance`, `data`). Uma mensagem chega com atalhos prontos para automação: `replyTo`, `phone`, `text`, `mediaUrl`, `isGroup` e `watched`. Com `WEBHOOK_TOKEN` (opcional), cada entrega leva `x-webhook-token` e `x-ballys-signature` (HMAC-SHA256 do corpo), para o seu sistema conferir quem mandou.
 
 ## Variáveis de ambiente
 
@@ -175,13 +170,10 @@ As stacks já trazem tudo preenchido. As principais:
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
 | `PANEL_USER` / `PANEL_PASSWORD` | `admin` / vazio | login do painel (usuário e senha). Sem senha, o painel pede a `API_KEY` |
-| `API_KEY` | (obrigatória) | chave da API (n8n e integrações); mínimo 16 caracteres |
+| `API_KEY` | (obrigatória) | chave da API (integrações e scripts); mínimo 16 caracteres |
 | `PUBLIC_URL` | vazio | endereço público do painel; monta o `mediaUrl` |
 | `POSTGRES_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | `localhost` / `5432` / `baileys` / `baileys` / `baileys` | banco (ou `DATABASE_URL`) |
-| `N8N_WEBHOOK_URL` | vazio | base dos webhooks do n8n; as ofertas vão para `…/afiliado-captura` |
-| `N8N_PUBLIC_URL` | vazio | endereço do editor do n8n (link no painel) |
-| `N8N_DATABASE` | vazio | cria esse banco no Postgres na subida (o do n8n da stack completa) |
-| `WEBHOOK_TOKEN` | vazio | token e assinatura das entregas; o n8n só aceita mensagens com ele |
+| `WEBHOOK_TOKEN` | vazio | opcional: token e assinatura das entregas do webhook |
 | `WEBHOOK_URL` / `WEBHOOK_EVENTS` | vazio / padrão | webhook global e seus eventos |
 | `STORE_MESSAGES` | `true` | grava as mensagens (necessário para repostar a mídia) |
 | `MESSAGES_RETENTION_DAYS` | `30` | apaga mensagens com mais de N dias (`0` = nunca) |
@@ -195,9 +187,9 @@ As stacks já trazem tudo preenchido. As principais:
 
 ## Imagens, CI e releases
 
-Cada push e pull request roda lint, testes no Node 20/22/24, auditoria, validação dos Dockerfiles, das stacks e do `install.sh`, e um teste com a stack inteira de pé (Ballys + n8n + Postgres). Se tudo passar na `main`:
+Cada push e pull request roda lint, testes no Node 20/22/24, auditoria, validação do Dockerfile, das stacks e do `install.sh`, e um teste com a stack inteira de pé (painel + Postgres). Se tudo passar na `main`:
 
-- publica `ghcr.io/dhqdev/afiliado` e `ghcr.io/dhqdev/afiliado-n8n` (amd64 e arm64) com `latest`, `sha-<commit>` e a versão;
+- publica `ghcr.io/dhqdev/afiliado` (amd64 e arm64) com `latest`, `sha-<commit>` e a versão;
 - cria um GitHub Release (`v0.3.2`, ...). O padrão sobe o patch; `[minor]` ou `[major]` na mensagem do commit sobe mais;
 - atualiza o servidor por SSH (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`) ou pelo webhook do Portainer (`PORTAINER_WEBHOOK_URL`), se os secrets existirem.
 
@@ -208,7 +200,6 @@ Cada push e pull request roda lint, testes no Node 20/22/24, auditoria, validaç
 | [docs/plataforma.md](docs/plataforma.md) | instalar, migrar, configurar, atualizar e fazer backup |
 | [docs/white-label.md](docs/white-label.md) | vender com a sua marca: clientes, Asaas e instalação na VPS do comprador |
 | [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | captura, conversão e repost das ofertas |
-| [integrations/n8n/](integrations/n8n) | o fluxo do n8n e como ele fala com o Ballys |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |
 | [docs/como-funciona.md](docs/como-funciona.md) | como o Baileys funciona e as decisões do projeto |
 | [docs/pontos-criticos.md](docs/pontos-criticos.md) | riscos conhecidos e o que vem a seguir |

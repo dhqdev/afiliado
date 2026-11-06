@@ -1,30 +1,24 @@
 # Plataforma Afiliado
 
-Tudo num lugar só: as conexões de WhatsApp, o painel com as métricas de cada número, a fila de ofertas e o n8n que troca os links pelos seus links de afiliado.
+Tudo num lugar só: as conexões de WhatsApp, o painel com as métricas de cada número, a fila de ofertas e o fluxo de cada número, que troca os links pelos seus links de afiliado e posta no ritmo escolhido.
 
 ```
-grupos de ofertas ──► números LEITORES ──► Ballys ──► n8n (fluxo AFILIADO): troca os links ──► Ballys: fila de ofertas
-                                                                                                   │
-seu grupo ◄──────────── número POSTADOR ◄── Ballys decide o ritmo ◄── sonda do n8n a cada 2 min ◄──┘
+grupos de ofertas ──► números LEITORES ──► fluxo do número: troca os links ──► fila de ofertas
+                                                                                     │
+seu grupo ◄──────────── número POSTADOR ◄── ritmo do número (a cada minuto) ◄────────┘
 ```
 
 | Parte | Onde | O que faz |
 | --- | --- | --- |
-| **Ballys** | `https://afiliado.tekvosoft.com` | conexões, painel, métricas, fila de ofertas, ritmo de postagem, envio |
-| **n8n** | `https://n8n.afiliado.tekvosoft.com` | um fluxo só (**AFILIADO · Captura e envio de ofertas**): converte os links, chama a sonda e manda o alerta diário |
-| **Postgres** | só dentro da stack | bancos `ballys` e `n8n` |
+| **Painel** (Ballys) | `https://afiliado.tekvosoft.com` | conexões, métricas, fluxo de cada número, links de afiliado, fila de ofertas, ritmo de postagem, envio e alerta diário |
+| **Postgres** | só dentro da stack | banco `ballys` |
 | **Traefik** | o que já existe no servidor, ou um próprio | HTTPS com Let's Encrypt |
 
-A configuração fica toda no painel (aba **Automação**): o n8n busca as chaves, tags e cookies no Ballys a cada execução. Não precisa abrir o n8n para nada no dia a dia.
+A configuração fica toda no painel: **Automação** (o que vale para cada número e para todos) e **Fluxo** (o caminho das ofertas de cada número).
 
 ## Instalar num servidor novo
 
-Precisa de uma VPS com Docker (`curl -fsSL https://get.docker.com | sh`) e de dois registros DNS **A** apontando para o IP dela:
-
-| Nome | Para |
-| --- | --- |
-| `afiliado.tekvosoft.com` | o painel |
-| `n8n.afiliado.tekvosoft.com` | o n8n |
+Precisa de uma VPS com Docker (`curl -fsSL https://get.docker.com | sh`) e de um registro DNS **A** do domínio do painel (ex.: `afiliado.tekvosoft.com`) apontando para o IP dela.
 
 Na Cloudflare, deixe "DNS only" (nuvem cinza) até o certificado sair.
 
@@ -36,16 +30,16 @@ sudo ./install.sh
 
 O `install.sh`:
 
-1. pergunta os dois domínios (e o e-mail do Let's Encrypt, se for subir um Traefik) e cria o `deploy/.env` com chaves novas (`API_KEY`, `WEBHOOK_TOKEN`, senha do banco e chave do n8n);
+1. pergunta o domínio (e o e-mail do Let's Encrypt, se for subir um Traefik) e cria o `deploy/.env` com chaves novas (`API_KEY`, senha do painel e senha do banco);
 2. procura um Traefik no servidor:
    - **Swarm com Traefik** (padrão Portainer) → sobe a stack `afiliado` com [`afiliado-stack.yml`](../deploy/afiliado-stack.yml) na rede e no certresolver desse Traefik;
    - **container do Traefik** → sobe com [`compose.yml`](../deploy/compose.yml) na rede dele;
    - **nenhum** → sobe também um Traefik próprio ([`compose.traefik.yml`](../deploy/compose.traefik.yml)) nas portas 80 e 443;
-3. espera o Ballys e o n8n ficarem prontos e mostra os endereços.
+3. espera o painel ficar pronto e mostra o endereço.
 
-Guarde uma cópia do `deploy/.env`: sem ele o banco e as credenciais do n8n não abrem.
+Guarde uma cópia do `deploy/.env`: sem ele o banco não abre.
 
-**Imagens privadas:** o GitHub Actions publica `ghcr.io/dhqdev/afiliado` e `ghcr.io/dhqdev/afiliado-n8n`. O GHCR cria os pacotes como privados. Deixe os dois públicos (github.com › seu perfil › Packages › pacote › Package settings › Change visibility) ou rode o instalador com um token `read:packages`:
+**Imagem privada:** o GitHub Actions publica `ghcr.io/dhqdev/afiliado`. O GHCR cria o pacote como privado. Deixe-o público (github.com › seu perfil › Packages › pacote › Package settings › Change visibility) ou rode o instalador com um token `read:packages`:
 
 ```bash
 sudo GHCR_USER=dhqdev GHCR_TOKEN=ghp_... ./install.sh
@@ -75,7 +69,7 @@ As conexões (sessões do WhatsApp), os grupos acompanhados e as configurações
    Ele para o Ballys novo, troca o banco pelo do dump e sobe de novo. As tabelas novas (ofertas e métricas) são criadas na subida.
 3. Abra o painel: os números aparecem conectados em alguns segundos.
 
-As ofertas e o histórico das data tables do n8n antigo não são migrados: a fila nova começa vazia e enche com as próximas ofertas capturadas.
+As ofertas antigas não são migradas: a fila nova começa vazia e enche com as próximas ofertas capturadas.
 
 ## Configurar (uma vez)
 
@@ -88,30 +82,11 @@ As ofertas e o histórico das data tables do n8n antigo não são migrados: a fi
 3. **Status do WhatsApp (opcional):** em Automação, ligue **Postar ofertas no status** e escolha quantas por dia (sugestão: 10). O número que posta repete no status dele as ofertas com foto que já saíram no grupo, espalhadas no horário de funcionamento, para todos os contatos. Cada oferta também tem o botão **Postar no status**.
 4. **Início:** o quadro **Saúde** fica todo verde quando está tudo ligado.
 
-O n8n não precisa de nada: no primeiro acesso ele pede para criar o usuário dono, e o fluxo já está lá, publicado, com as credenciais **Ballys API** e **Ballys Webhook** criadas a partir do `.env`.
-
-### Usando um n8n que você já tem
-
-Para não subir outro n8n, use [`afiliado-stack-n8n-externo.yml`](../deploy/afiliado-stack-n8n-externo.yml) (só Ballys e Postgres) com `N8N_URL` apontando para o seu n8n. No n8n, crie duas credenciais Header Auth (`apikey` = `API_KEY` e `x-webhook-token` = `WEBHOOK_TOKEN`) e importe o fluxo [`afiliado.json`](../integrations/n8n/afiliado.json) trocando `{{ $env.BALLYS_URL || 'http://ballys:3000' }}` pelo endereço do painel.
-
-## O fluxo do n8n
-
-[`integrations/n8n/afiliado.json`](../integrations/n8n/afiliado.json) vem dentro da imagem `afiliado-n8n`. Na subida, o n8n:
-
-- recria as credenciais com a `API_KEY` e o `WEBHOOK_TOKEN` do `.env` (trocou a chave, reiniciou, pronto);
-- importa e publica o fluxo quando a versão da imagem é diferente da que já está instalada. Edições feitas no editor ficam até a próxima versão do fluxo. Para não sobrescrever nunca, use `AFILIADO_SYNC_FLUXO=nunca` no serviço do n8n; para forçar, `AFILIADO_SYNC_FLUXO=sempre`.
-
-O fluxo tem três partes:
-
-| Gatilho | Faz |
-| --- | --- |
-| **Webhook** `afiliado-captura` | recebe do Ballys cada mensagem com link dos grupos acompanhados, gera o link de afiliado (ML, Shopee ou Amazon) e grava a oferta em `POST /api/afiliados/ofertas` |
-| **Sonda** a cada 2 min | pergunta `POST /api/afiliados/tick`. Quando o Ballys diz que é hora, espera o tempo sorteado e chama `POST /api/afiliados/ofertas/:id/postar` |
-| **Checagem diária** 23:30 | `GET /api/afiliados/relatorio` e manda o alerta no WhatsApp se algo precisa de atenção |
+Em **Fluxo** fica o caminho das ofertas de cada número, já pronto: captura nos grupos acompanhados, troca dos links, fila, postagem no ritmo e a checagem das 23:30, que manda o alerta no WhatsApp se algo precisa de atenção. Dá para ajustar cada passo e testar com uma mensagem de exemplo sem postar nada.
 
 ## Atualização automática pelo GitHub Actions
 
-Cada push na `main` que passa nos testes publica as duas imagens. Para o servidor atualizar sozinho, crie em *Settings › Secrets and variables › Actions*:
+Cada push na `main` que passa nos testes publica a imagem. Para o servidor atualizar sozinho, crie em *Settings › Secrets and variables › Actions*:
 
 | Secret | Valor |
 | --- | --- |

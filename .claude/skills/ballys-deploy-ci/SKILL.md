@@ -31,12 +31,11 @@ O build arm64 via QEMU é a parte lenta. A VM de produção é Oracle Ampere (ar
 
 ## Stacks (`deploy/`)
 
-- `compose.yml`: Ballys + n8n + Postgres 17 para qualquer VPS (docker compose); `compose.traefik.yml` acrescenta um Traefik próprio (80/443, Let's Encrypt). A rede do Traefik é externa (`TRAEFIK_NETWORK`, padrão `afiliado-web`).
+- `compose.yml`: Ballys + Postgres 17 para qualquer VPS (docker compose); `compose.traefik.yml` acrescenta um Traefik próprio (80/443, Let's Encrypt). A rede do Traefik é externa (`TRAEFIK_NETWORK`, padrão `afiliado-web`).
 - `afiliado-stack.yml`: o mesmo para Swarm com um Traefik existente (padrão `network_public` + `letsencryptresolver`).
-- Nomes internos `afiliado-ballys`, `afiliado-n8n`, `afiliado-postgres` (aliases na rede `internal`), para não colidir com serviços `n8n`/`postgres` de outras stacks na rede do Traefik.
+- Nomes internos `afiliado-ballys`, `afiliado-postgres` (aliases na rede `internal`), para não colidir com serviços `postgres` de outras stacks na rede do Traefik.
 - Serviço `ballys`: `replicas: 1`, `update_config.order: stop-first`, `failure_action: rollback`, `stop_grace_period: 30s`.
 - `install.sh` detecta o modo (swarm, compose com Traefik existente ou Traefik próprio), gera o `.env` e tem `atualizar`, `status` e `importar-ballys`.
-- `n8n/Dockerfile` + `n8n/start.sh`: imagem `<repo>-n8n` com o fluxo `integrations/n8n/afiliado.json`; na subida recria as credenciais (`AfiliadoApiKey01`, `AfiliadoWebhook1`) a partir de `API_KEY`/`WEBHOOK_TOKEN` e importa + publica o fluxo quando o arquivo muda.
 
 **Nunca** aumente réplicas nem troque para `start-first`: duas cópias abrem a mesma sessão WhatsApp e se derrubam (440).
 

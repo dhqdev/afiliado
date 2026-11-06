@@ -20,13 +20,12 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `src/routes/evolution.js` | rotas no formato da Evolution v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`, bots...) | `ballys-integracoes` |
 | `src/auth.js` | API key global x token por instância | `ballys-integracoes` |
 | `src/events.js`, `src/webhook.js`, `src/transports/` | catálogo de eventos e entrega por webhook, WebSocket e RabbitMQ | `ballys-webhooks` |
-| `src/chatbots/`, `src/chatwoot.js`, `src/proxy.js` | bots (Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP), Chatwoot, proxy por instância | `ballys-integracoes` |
+| `src/chatbots/`, `src/chatwoot.js`, `src/proxy.js` | bots (OpenAI), Chatwoot, proxy por instância | `ballys-integracoes` |
 | `src/messages.js`, `src/operations.js` | montagem de mídia/contato/enquete e consultas de conversas, usadas pelas duas APIs | `ballys-envio-mensagens` |
 | `src/utils.js` | `toJid`, `messageText`, `messageType`, `summarizeMessage` (campos achatados do webhook), `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
 | `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
-| `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`, imagem do n8n), `.github/workflows/ci.yml` | imagens multi-arch (Ballys e n8n), stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
+| `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`), `.github/workflows/ci.yml` | imagem multi-arch, stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
 | `src/afiliados/`, `public/afiliados.js` | plataforma de afiliados: ofertas, métricas por número, ritmo de postagem, telas Início/Ofertas/Automação/Métricas (guia em `docs/plataforma.md`) | — |
-| `integrations/n8n/` | fluxos do n8n prontos para importar (guia em `docs/integracoes.md`) | `ballys-webhooks` |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |
 

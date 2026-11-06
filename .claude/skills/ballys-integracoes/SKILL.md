@@ -1,6 +1,6 @@
 ---
 name: ballys-integracoes
-description: Integrações nativas e API compatível com a Evolution v2 - bots (Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP) com gatilhos e sessões, Chatwoot, proxy, configurações por instância e token por instância. Use ao mexer em src/chatbots/, src/chatwoot.js, src/routes/evolution.js, src/auth.js, src/proxy.js ou ao comparar com a Evolution API/Evolution Go.
+description: Integrações nativas e API compatível com a Evolution v2 - bots (OpenAI; o tipo n8n saiu e bots antigos dele ficam guardados sem atender) com gatilhos e sessões, Chatwoot, proxy, configurações por instância e token por instância. Use ao mexer em src/chatbots/, src/chatwoot.js, src/routes/evolution.js, src/auth.js, src/proxy.js ou ao comparar com a Evolution API/Evolution Go.
 ---
 
 # Integrações e compatibilidade com a Evolution
@@ -11,7 +11,7 @@ description: Integrações nativas e API compatível com a Evolution v2 - bots (
 
 ## Rotas Evolution (`src/routes/evolution.js`)
 
-Montadas na raiz, depois de `/api`. Mesmos caminhos e corpos da Evolution v2: `/instance`, `/message`, `/chat`, `/group`, `/settings`, `/webhook|websocket|rabbitmq`, `/proxy`, `/chatwoot`, `/<tipo de bot>` e `/openai/creds`. O `delay` dos envios vira tempo de "digitando..." (`typingMs`); todo envio passa por `Instance.send()` (fila, ritmo, anti-ban). Antes de mudar uma resposta, confira o formato na Evolution (o nó da Evolution no n8n depende dele). O que não existe: SQS, NATS, Kafka, Pusher, canal Cloud API, OpenAI Assistants, bot "padrão" por tipo.
+Montadas na raiz, depois de `/api`. Mesmos caminhos e corpos da Evolution v2: `/instance`, `/message`, `/chat`, `/group`, `/settings`, `/webhook|websocket|rabbitmq`, `/proxy`, `/chatwoot`, `/<tipo de bot>` e `/openai/creds`. O `delay` dos envios vira tempo de "digitando..." (`typingMs`); todo envio passa por `Instance.send()` (fila, ritmo, anti-ban). Antes de mudar uma resposta, confira o formato na Evolution (integrações feitas para a Evolution dependem dele). O que não existe: SQS, NATS, Kafka, Pusher, canal Cloud API, OpenAI Assistants, bot "padrão" por tipo.
 
 ## Bots (`src/chatbots/`)
 
@@ -32,4 +32,4 @@ Canal API: `setChatwoot` valida e cria a caixa (com `autoCreate`) apontando para
 
 ## Testes
 
-`test/v2.test.js` cobre eventos, gatilhos, opções, provedores, conteúdos de mensagem e proxy. `scripts/smoke-test.sh` exercita as rotas Evolution e o isolamento do token. Bots de ponta a ponta: suba um servidor HTTP falso no lugar do n8n e chame `handleIncoming` com uma mensagem montada.
+`test/v2.test.js` cobre eventos, gatilhos, opções, provedores, conteúdos de mensagem e proxy. `scripts/smoke-test.sh` exercita as rotas Evolution e o isolamento do token. Bots de ponta a ponta: suba um servidor HTTP falso no lugar da API da OpenAI (`baseUrl`) e chame `handleIncoming` com uma mensagem montada.

@@ -29,7 +29,7 @@ O Baileys é uma **biblioteca**, não um servidor pronto: não tem painel, API o
 
 ```
 navegador (painel)  ─┐
-n8n / outros (API)  ─┼─► Traefik ─► baileys (Node, 1 réplica) ─► WhatsApp (WebSocket)
+seu sistema (API)  ─┼─► Traefik ─► baileys (Node, 1 réplica) ─► WhatsApp (WebSocket)
                      │                    │
 webhooks ◄───────────┘                    └─► postgres (rede interna da stack, volume baileys_pgdata)
 ```

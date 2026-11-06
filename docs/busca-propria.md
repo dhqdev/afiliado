@@ -2,7 +2,7 @@
 
 Além de copiar ofertas dos grupos acompanhados, o painel pode **procurar ofertas sozinho** no Mercado Livre,
 na Shopee e na Amazon. É uma parte separada: começa desligada, tem configuração e relógio próprios e só
-coloca ofertas na fila do número. A captura dos grupos, o fluxo e quem posta (painel ou n8n) não mudam.
+coloca ofertas na fila do número. A captura dos grupos, o fluxo e quem posta não mudam.
 
 ```
 a cada X minutos ──► busca nas lojas ──► filtros ──► seu link ──► texto (IA ou modelo) ──► fila do número
