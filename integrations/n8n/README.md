@@ -2,6 +2,8 @@
 
 **Plataforma de afiliados:** [`afiliado.json`](afiliado.json) é o fluxo único da plataforma (captura, conversão dos links, sonda de envio e alerta diário). Ele vem dentro da imagem `afiliado-n8n` e é importado, publicado e ligado às credenciais sozinho na subida da stack; não importe à mão. Veja [docs/plataforma.md](../../docs/plataforma.md).
 
+**Fluxo em uso hoje:** [`afiliado-em-uso.json`](afiliado-em-uso.json) é uma cópia do fluxo que está rodando no n8n de produção (auto.tekvosoft.com), já com o endereço do painel. Serve de referência e de backup: importe no n8n e escolha as credenciais **Ballys API** e **Ballys Webhook** nos nós. Não tem chave nenhuma dentro (as chaves ficam nas credenciais do n8n e no painel).
+
 Os outros são exemplos avulsos. Importe no n8n em **Workflows › Import from File**. Cada fluxo tem uma nota amarela explicando o que configurar.
 
 | Fluxo | O que faz | Webhook |
