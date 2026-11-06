@@ -389,7 +389,6 @@ async function onOfferClick(e) {
   const del = e.target.closest('[data-del]')
   if (del) {
     e.stopPropagation()
-    if (!confirm('Excluir esta oferta de vez? Ela some da fila e da lista.')) return
     del.disabled = true
     try {
       await api(`/afiliados/ofertas/${del.dataset.del}`, { method: 'DELETE' })
@@ -479,7 +478,6 @@ function openOffer(o) {
     const act = b.dataset.act
     if (act === 'copy') return copy(o.legenda || '', 'Legenda copiada')
     if (act === 'postar' && !confirm('Postar esta oferta agora no grupo de destino, fora do ritmo?')) return
-    if (act === 'excluir' && !confirm('Excluir esta oferta de vez? Ela some da fila e da lista.')) return
     if (act === 'status' && !confirm('Postar esta oferta agora no status? Sai onde está escolhido em Automação › Status do WhatsApp (grupo ou número).')) return
     b.disabled = true
     try {
