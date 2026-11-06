@@ -100,3 +100,11 @@ test('fluxo: o pronto é válido, toda seta liga nós que existem e gatilho não
   assert.deepEqual(lixo.bound, { ritmo: 'normal' })
   assert.equal(lixo.flow.nodes[1].params.op, 'contem')
 })
+
+test('captura: só lojas com a conta de afiliado preenchida', async () => {
+  const { lojasConfiguradas } = await import('../src/afiliados/links.js')
+  assert.deepEqual(lojasConfiguradas({}), [])
+  assert.deepEqual(lojasConfiguradas({ cookieMercadoLivre: 'c', tagMercadoLivre: 't' }), ['mercadolivre'])
+  assert.deepEqual(lojasConfiguradas({ cookieMercadoLivre: 'c' }), [])
+  assert.deepEqual(lojasConfiguradas({ shopeeAppId: '1', shopeeAppSecret: 's', tagAmazon: 'x-20' }), ['shopee', 'amazon'])
+})

@@ -2,7 +2,7 @@
 // cada nó faz uma coisa e passa a oferta adiante. O painel desenha e edita; aqui ficam o catálogo,
 // o fluxo pronto (preset), a validação e o motor que roda.
 import { logger } from '../logger.js'
-import { convertMessage, chaveDoTexto, findLinks, tiraConvite } from './links.js'
+import { convertMessage, chaveDoTexto, findLinks, lojasConfiguradas, tiraConvite } from './links.js'
 import { decide, decideStatus, localClock, hm } from './ritmo.js'
 import { STATUS_CORES } from './status-link.js'
 
@@ -16,6 +16,7 @@ export const CATEGORIAS = [
 
 const LOJA_OPTS = [{ v: 'mercadolivre', l: 'Mercado Livre' }, { v: 'shopee', l: 'Shopee' }, { v: 'amazon', l: 'Amazon' }]
 const TODAS_LOJAS = LOJA_OPTS.map(o => o.v)
+const NOME_LOJA = Object.fromEntries(LOJA_OPTS.map(o => [o.v, o.l]))
 const PERSONALIZADO = { ritmo: 'personalizado' }
 
 /**
@@ -364,8 +365,16 @@ export class Run {
 
       case 'oferta.converter': {
         if (!item.legenda) return { stop: true, nota: 'sem texto' }
-        const lojas = p('lojas')
-        const r = await convertMessage(item.legenda, await af.linkConfig(af.dono(a.name)), { lojas, buscarFoto: p('buscarFoto') && !item.mensagem?.temMidia })
+        const cfg = await af.linkConfig(af.dono(a.name))
+        // só as lojas com a conta de afiliado preenchida: oferta de outra loja (ou mensagem sem oferta) é ignorada
+        const configuradas = lojasConfiguradas(cfg)
+        const lojas = (p('lojas')?.length ? p('lojas') : TODAS_LOJAS).filter(l => configuradas.includes(l))
+        const daMensagem = [...new Set(findLinks(item.legenda).map(l => l.loja).filter(Boolean))]
+        if (!daMensagem.length) return { stop: true, nota: 'nenhum link de loja na mensagem' }
+        if (!daMensagem.some(l => lojas.includes(l))) {
+          return { stop: true, nota: configuradas.length ? `ignorada: ${daMensagem.map(l => NOME_LOJA[l] || l).join(', ')} não está configurada em Contas de afiliado` : 'ignorada: nenhuma loja configurada em Contas de afiliado' }
+        }
+        const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && !item.mensagem?.temMidia })
         if (!r.loja) return { stop: true, nota: 'nenhum link de loja na mensagem' }
         Object.assign(item, { legenda: r.legenda, loja: r.loja, produtoId: r.produtoId, linkOriginal: r.linkOriginal, linkAfiliado: r.linkAfiliado, imagemUrl: r.imagemUrl, avisos: r.avisos })
         const falhas = r.naoConvertidos.map(f => `${f.link} (${f.erro})`)

@@ -331,6 +331,15 @@ export async function amazonPhoto(asin, { fetchImpl, check }) {
 
 export const LOJAS_LINK = ['mercadolivre', 'shopee', 'amazon']
 
+/** Lojas com a conta de afiliado preenchida (as únicas cujas ofertas valem a pena capturar). */
+export function lojasConfiguradas(cfg = {}) {
+  return [
+    cfg.cookieMercadoLivre && cfg.tagMercadoLivre && 'mercadolivre',
+    cfg.shopeeAppId && cfg.shopeeAppSecret && 'shopee',
+    cfg.tagAmazon && 'amazon'
+  ].filter(Boolean)
+}
+
 /**
  * Troca todos os links de loja da mensagem pelos seus.
  * cfg: { tagMercadoLivre, tagAmazon, marketplaceIdAmazon, shopeeAppId, shopeeAppSecret, cookieMercadoLivre, cookieAmazon }
