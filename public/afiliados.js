@@ -206,43 +206,40 @@ function paintOverview(d, ultimas) {
       ${kpi('Na fila', fmtNum(d.hoje.fila), 'prontas para postar')}
       ${kpi('Erros hoje', fmtNum(d.hoje.erros), d.hoje.erros ? '<a href="#/ofertas?status=erro_afiliado,erro_envio">ver ofertas</a>' : 'nenhum', d.hoje.erros ? 'warn' : '')}
     </div>
-    <div class="af-grid">
-      <div class="card span-2">
-        <div class="card-head"><div class="card-title">${aficon('chart')}<b>Ofertas por dia</b></div><div class="ritmo-line">${ritmoLine(r, d.envioPausado)}</div></div>
-        ${barChart(d.serie.map(s => s.dia), [
-          { name: 'Capturadas', values: d.serie.map(s => s.capturadas), cls: 'c-b' },
-          { name: 'Postadas', values: d.serie.map(s => s.enviadas), cls: 'c-a' }
-        ])}
-        <p class="hint">${totalCap ? `${pct(totalEnv, totalCap)}% das capturadas foram postadas em ${periodo}. ` : ''}Ritmo <b>${esc(RITMO_TXT[r.modo]?.[0] || r.modo)}</b>, das ${esc(r.horaInicio)} às ${esc(r.horaFim)}.</p>
+    <div class="ov-cols">
+      <div class="ov-main">
+        <div class="card">
+          <div class="card-head"><div class="card-title">${aficon('chart')}<b>Ofertas por dia</b></div><div class="ritmo-line">${ritmoLine(r, d.envioPausado)}</div></div>
+          ${barChart(d.serie.map(s => s.dia), [
+            { name: 'Capturadas', values: d.serie.map(s => s.capturadas), cls: 'c-b' },
+            { name: 'Postadas', values: d.serie.map(s => s.enviadas), cls: 'c-a' }
+          ], { height: 140 })}
+          <p class="hint">${totalCap ? `${pct(totalEnv, totalCap)}% das capturadas foram postadas em ${periodo}. ` : ''}Ritmo <b>${esc(RITMO_TXT[r.modo]?.[0] || r.modo)}</b>, das ${esc(r.horaInicio)} às ${esc(r.horaFim)}.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">${icon('clock')}<b>O que está acontecendo</b></div><a href="#/ofertas" class="muted small-link">Todas as ofertas ${icon('chevron')}</a></div>
+          <div class="feed" id="ov-feed">${activityFeed(ultimas)}</div>
+        </div>
+        <div class="ov-pair">
+          <div class="card">
+            <div class="card-title">${aficon('tag')}<b>Por loja</b></div>
+            ${d.lojas.length ? `<table class="tbl"><thead><tr><th></th><th>Capturadas</th><th>Postadas</th><th>Erros</th></tr></thead><tbody>
+              ${d.lojas.map(l => `<tr><td>${storeBadge(l.loja)}</td><td>${fmtNum(l.capturadas)}</td><td>${fmtNum(l.enviadas)}</td><td class="${l.erros ? 'bad-t' : ''}">${fmtNum(l.erros)}</td></tr>`).join('')}
+            </tbody></table>` : '<p class="muted">Sem ofertas no período.</p>'}
+          </div>
+          <div class="card">
+            <div class="card-title">${icon('users')}<b>Grupos que mais rendem</b></div>
+            ${d.fontes.length ? `<div class="rank">${d.fontes.map(f => `<div class="rank-row"><span class="grow"><b>${esc(f.nome || f.grupo)}</b><small class="muted">${fmtNum(f.enviadas)} postadas</small></span><span class="rank-bar"><i style="width:${pct(f.capturadas, d.fontes[0].capturadas)}%"></i></span><b class="num">${fmtNum(f.capturadas)}</b></div>`).join('')}</div>` : '<p class="muted">Nenhuma captura no período.</p>'}
+          </div>
+        </div>
+        <div class="section-title"><h2>Números</h2><a href="#/numeros" class="muted small-link">Conexões ${icon('chevron')}</a></div>
+        <div class="num-grid">${d.numeros.length ? d.numeros.map(numberCard).join('') : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhum número ainda.</b></p><a class="btn" href="#/numeros">Conectar um número</a></div>`}</div>
       </div>
-      <div class="card">
-        <div class="card-title">${aficon('pulse')}<b>Saúde</b></div>
-        <div class="health">${d.saude.map(healthRow).join('')}</div>
-      </div>
-    </div>
-    <div class="af-grid">
-      <div class="card span-2">
-        <div class="card-head"><div class="card-title">${icon('clock')}<b>O que está acontecendo</b></div><a href="#/ofertas" class="muted small-link">Todas as ofertas ${icon('chevron')}</a></div>
-        <div class="feed" id="ov-feed">${activityFeed(ultimas)}</div>
-      </div>
-      <div class="stack">
+      <div class="ov-side">
+        ${healthCard(d.saude)}
         ${n8nCard(afState.sync)}
         <div id="upd-slot"></div>
-      </div>
-    </div>
-    <div class="section-title"><h2>Números</h2><a href="#/numeros" class="muted small-link">Conexões ${icon('chevron')}</a></div>
-    <div class="num-grid">${d.numeros.length ? d.numeros.map(numberCard).join('') : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhum número ainda.</b></p><a class="btn" href="#/numeros">Conectar um número</a></div>`}</div>
-    <div class="af-grid">
-      ${groupCard(d.grupo)}
-      <div class="card">
-        <div class="card-title">${aficon('tag')}<b>Por loja</b></div>
-        ${d.lojas.length ? `<table class="tbl"><thead><tr><th></th><th>Capturadas</th><th>Postadas</th><th>Erros</th></tr></thead><tbody>
-          ${d.lojas.map(l => `<tr><td>${storeBadge(l.loja)}</td><td>${fmtNum(l.capturadas)}</td><td>${fmtNum(l.enviadas)}</td><td class="${l.erros ? 'bad-t' : ''}">${fmtNum(l.erros)}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="muted">Sem ofertas no período.</p>'}
-      </div>
-      <div class="card">
-        <div class="card-title">${icon('users')}<b>Grupos que mais rendem</b></div>
-        ${d.fontes.length ? `<div class="rank">${d.fontes.map(f => `<div class="rank-row"><span class="grow"><b>${esc(f.nome || f.grupo)}</b><small class="muted">${fmtNum(f.enviadas)} postadas</small></span><span class="rank-bar"><i style="width:${pct(f.capturadas, d.fontes[0].capturadas)}%"></i></span><b class="num">${fmtNum(f.capturadas)}</b></div>`).join('')}</div>` : '<p class="muted">Nenhuma captura no período.</p>'}
+        ${groupCard(d.grupo)}
       </div>
     </div>`
   $('#ov-feed').addEventListener('click', onOfferClick)
@@ -305,6 +302,17 @@ function healthLink(chave) {
     n8n: '#/automacao/n8n',
     leitores: '#/automacao/grupos'
   })[chave] || ''
+}
+
+/** Saúde: o que precisa de atenção aparece inteiro; o que está em dia vira uma linha só. */
+function healthCard(list) {
+  const bad = list.filter(h => !h.ok)
+  const ok = list.filter(h => h.ok)
+  return `<div class="card">
+    <div class="card-head"><div class="card-title">${aficon('pulse')}<b>Saúde</b></div>${bad.length ? `<span class="badge b-warn">${bad.length} para ver</span>` : '<span class="badge b-ok">Tudo certo</span>'}</div>
+    <div class="health">${bad.map(healthRow).join('')}</div>
+    ${ok.length ? `<details class="health-ok"><summary>${ok.length} ${ok.length > 1 ? 'pontos em dia' : 'ponto em dia'}</summary><div class="health">${ok.map(healthRow).join('')}</div></details>` : ''}
+  </div>`
 }
 
 function healthRow(h) {

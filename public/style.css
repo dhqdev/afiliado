@@ -856,3 +856,22 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
   .trow-text b { font-size: 13.5px; }
   .momo-say { padding: 10px 16px 10px 10px; }
 }
+
+/* ---------- Início: duas colunas que crescem cada uma no seu ritmo (sem buracos entre os cartões) ---------- */
+.ov-cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.ov-main, .ov-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ov-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.ov-cols .card { gap: 12px; padding: 18px 20px; }
+.ov-cols .num-grid { gap: 12px; }
+.ov-cols .section-title { margin-top: 2px; }
+.health-ok summary { font-size: 12.5px; color: var(--muted); cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+.health-ok summary::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.health-ok[open] summary { margin-bottom: 10px; }
+.health:empty { display: none; }
+@media (max-width: 1100px) {
+  .ov-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .ov-pair { grid-template-columns: minmax(0, 1fr); }
+  .ov-cols, .ov-main, .ov-side, .ov-pair { gap: 12px; }
+}
