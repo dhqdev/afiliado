@@ -1,8 +1,9 @@
-// Telas da plataforma de afiliados: Visão geral, Ofertas, Automação e Métricas de cada número.
+// Telas da plataforma de afiliados: Início, Ofertas, Automação e Métricas de cada número.
 // Usa os ajudantes do app.js (api, esc, icon, momo...), carregado logo depois deste arquivo.
-/* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, href, enc, instances, avatar,
-   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route */
-/* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS */
+/* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
+   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isGlobal, updateCard, paintUpdate, workspace,
+   paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents */
+/* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS */
 
 const AF_ICONS = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -33,7 +34,9 @@ const RITMO_TXT = {
   normal: ['Normal', 'Até 60 posts por dia, 13 a 27 min (6 a 11 nos picos). Para números aquecidos, depois de 1 a 2 semanas sem aviso.'],
   personalizado: ['Personalizado', 'Você define o teto do dia e os intervalos.']
 }
-const afState = { dias: 7, data: null, loadedAt: 0, offers: { status: '', loja: '', q: '', list: [], end: false } }
+const afState = { dias: 7, data: null, loadedAt: 0, cfg: null, sync: null, offers: { status: '', loja: '', q: '', list: [], end: false } }
+// as ofertas ficam 7 dias no banco (AFILIADOS_RETENTION_DAYS); o Início mostra hoje ou a semana
+const retencao = () => afState.sync?.retencaoDias || 7
 
 const aficon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${AF_ICONS[name]}"/></svg>`
 const offerBadge = s => {
@@ -116,12 +119,13 @@ function sparkline(values, cls = 'c-a') {
 // --- Visão geral ---
 
 async function renderOverview() {
+  if (afState.dias > 7) afState.dias = 7
   $('#view').innerHTML = `
     <section class="view af">
       <div class="view-head">
         <div><h1>Início</h1><p class="muted" id="ov-date"></p></div>
         <div class="head-actions">
-          <div class="seg" id="ov-days">${[[1, 'Hoje'], [7, '7 dias'], [30, '30 dias']].map(([v, l]) => `<button type="button" data-val="${v}" class="${afState.dias === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <div class="seg" id="ov-days">${[[1, 'Hoje'], [7, '7 dias']].map(([v, l]) => `<button type="button" data-val="${v}" class="${afState.dias === v ? 'on' : ''}">${l}</button>`).join('')}</div>
           <button class="ghost" id="ov-pause"></button>
         </div>
       </div>
@@ -149,22 +153,28 @@ async function renderOverview() {
 }
 
 async function loadOverview() {
-  const [data, ultimas] = await Promise.all([api(`/afiliados/visao?dias=${afState.dias}`), api('/afiliados/ofertas?limit=6')])
+  const [data, ultimas, sync] = await Promise.all([
+    api(`/afiliados/visao?dias=${afState.dias}`),
+    api('/afiliados/ofertas?limit=14'),
+    api('/afiliados/sync').catch(() => null)
+  ])
   afState.data = data
+  afState.sync = sync
   afState.loadedAt = Date.now()
   paintOverview(data, ultimas)
 }
 
 /** Atualização periódica (chamada pelo tick do app.js): no máximo a cada 15 s. */
 function updateOverview() {
-  if (Date.now() - afState.loadedAt < 15_000 || !$('#ov-body')) return
+  // não repinta enquanto você digita em algum campo do Início (ex.: o webhook de atualização)
+  if (Date.now() - afState.loadedAt < 15_000 || !$('#ov-body') || $('#ov-body').contains(document.activeElement)) return
   loadOverview().catch(() => {})
 }
 
 function overviewMomo(d) {
   const bad = d.saude.filter(s => s.nivel === 'erro')
   if (d.envioPausado) return ['dormindo', 'O envio está <b>pausado</b>. As ofertas continuam sendo capturadas e esperam na fila.']
-  if (bad.length) return ['alerta', `${esc(bad[0].titulo)}: ${esc(bad[0].detalhe)}${bad.length > 1 ? ` E mais ${bad.length - 1} ponto${bad.length > 2 ? 's' : ''} em <b>Saúde</b>.` : ''} <a href="#/automacao">Abrir Automação</a>`]
+  if (bad.length) return ['alerta', `${esc(bad[0].titulo)}: ${esc(bad[0].detalhe)}${bad.length > 1 ? ` E mais ${bad.length - 1} ponto${bad.length > 2 ? 's' : ''} em <b>Saúde</b>.` : ''} <a href="${healthLink(bad[0].chave) || '#/automacao'}">Resolver</a>`]
   const r = d.ritmo
   if (r.proximoEm) return ['feliz', `Tudo certo. Próximo post <b>${relTime(r.proximoEm, { future: true })}</b> (${r.enviadosHoje} de ${r.postsPorDia} hoje).`]
   return ['oi', `Tudo certo. ${esc(r.motivo === 'fila vazia' ? 'A fila está vazia: o próximo post sai assim que chegar uma oferta.' : `Agora: ${r.motivo}.`)}`]
@@ -210,7 +220,17 @@ function paintOverview(d, ultimas) {
         <div class="health">${d.saude.map(healthRow).join('')}</div>
       </div>
     </div>
-    <div class="section-title"><h2>Números</h2><a href="#/numeros" class="muted small-link">Gerenciar ${icon('chevron')}</a></div>
+    <div class="af-grid">
+      <div class="card span-2">
+        <div class="card-head"><div class="card-title">${icon('clock')}<b>O que está acontecendo</b></div><a href="#/ofertas" class="muted small-link">Todas as ofertas ${icon('chevron')}</a></div>
+        <div class="feed" id="ov-feed">${activityFeed(ultimas)}</div>
+      </div>
+      <div class="stack">
+        ${n8nCard(afState.sync)}
+        <div id="upd-slot"></div>
+      </div>
+    </div>
+    <div class="section-title"><h2>Números</h2><a href="#/numeros" class="muted small-link">Conexões ${icon('chevron')}</a></div>
     <div class="num-grid">${d.numeros.length ? d.numeros.map(numberCard).join('') : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhum número ainda.</b></p><a class="btn" href="#/numeros">Conectar um número</a></div>`}</div>
     <div class="af-grid">
       ${groupCard(d.grupo)}
@@ -224,27 +244,81 @@ function paintOverview(d, ultimas) {
         <div class="card-title">${icon('users')}<b>Grupos que mais rendem</b></div>
         ${d.fontes.length ? `<div class="rank">${d.fontes.map(f => `<div class="rank-row"><span class="grow"><b>${esc(f.nome || f.grupo)}</b><small class="muted">${fmtNum(f.enviadas)} postadas</small></span><span class="rank-bar"><i style="width:${pct(f.capturadas, d.fontes[0].capturadas)}%"></i></span><b class="num">${fmtNum(f.capturadas)}</b></div>`).join('')}</div>` : '<p class="muted">Nenhuma captura no período.</p>'}
       </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><div class="card-title">${aficon('inbox')}<b>Últimas ofertas</b></div><a href="#/ofertas" class="muted small-link">Ver todas ${icon('chevron')}</a></div>
-      <div class="offers compact">${ultimas.length ? ultimas.map(offerRow).join('') : '<p class="muted pad">Assim que um grupo acompanhado mandar uma oferta, ela aparece aqui.</p>'}</div>
     </div>`
-  $('#ov-body .offers').addEventListener('click', onOfferClick)
+  $('#ov-feed').addEventListener('click', onOfferClick)
+  // o cartão de atualização é o mesmo elemento sempre (não perde o que você digitou quando o Início repinta)
+  const upd = isGlobal() && updateCard()
+  if (upd) {
+    $('#upd-slot').replaceWith(upd)
+    if (!upd.dataset.painted) {
+      upd.dataset.painted = '1'
+      paintUpdate()
+    }
+    if (location.hash.includes('atualizar') && !afState.updScrolled) {
+      afState.updScrolled = true
+      upd.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  } else $('#upd-slot')?.remove()
+}
+
+/** As últimas coisas que aconteceram com as ofertas, da mais nova para a mais velha. */
+function activityFeed(list) {
+  const ev = []
+  for (const o of list) {
+    const push = e => ev.push({ ...e, o, what })
+    const what = String(o.legenda || '').replace(/https?:\/\/\S+/g, '').replace(/[*_~]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90)
+    const src = o.grupoOrigemNome ? ` de <b>${esc(o.grupoOrigemNome)}</b>` : ''
+    push({ at: o.criadaEm, ic: 'inbox', cls: '', txt: `Capturada${src}${o.instanciaOrigem ? ` pelo ${esc(o.instanciaOrigem)}` : ''}` })
+    if (o.enviadaEm) push({ at: o.enviadaEm, ic: 'send', cls: 'ok', txt: `Postada no grupo${o.instanciaEnvio ? ` pelo ${esc(o.instanciaEnvio)}` : ''}` })
+    if (o.statusEm && !o.statusErro) push({ at: o.statusEm, ic: 'story', cls: 'ok', txt: 'Postada no status' })
+    if (o.status === 'erro_afiliado' || o.status === 'erro_envio') push({ at: o.enviadaEm || o.criadaEm, ic: 'alert', cls: 'bad', txt: `${o.status === 'erro_afiliado' ? 'Erro no link' : 'Erro no envio'}: ${esc(o.erro || 'sem detalhe')}` })
+  }
+  ev.sort((a, b) => new Date(b.at) - new Date(a.at))
+  if (!ev.length) return `<p class="muted pad">Assim que um grupo acompanhado mandar uma oferta, ela aparece aqui.</p>`
+  return ev.slice(0, 12).map(e => `<button type="button" class="feed-row" data-id="${e.o.id}">
+      <span class="feed-ico ${e.cls}">${icon(e.ic)}</span>
+      <span class="grow"><span class="feed-txt">${e.txt}</span><small>${storeBadge(e.o.loja)}<span class="muted">${esc(e.what || 'Sem legenda')}</span></small></span>
+      <time class="muted">${clock(e.at)}</time></button>`).join('')
+}
+
+/** Cartão do n8n no Início: se o fluxo está conversando com o painel. */
+function n8nCard(s) {
+  if (!s) return ''
+  return `<a class="card link-card-big" href="#/automacao/n8n">
+    <div class="card-head"><div class="card-title">${icon('flow')}<b>n8n</b></div>${syncChip(s).replace(/^<a /, '<span ').replace(/<\/a>$/, '</span>').replace(/ href="[^"]*"/, '')}</div>
+    <div class="mini-kv"><span>Última captura</span><b>${s.captura ? relTime(s.captura) : '–'}</b></div>
+    <div class="mini-kv"><span>Última oferta convertida</span><b>${s.oferta ? relTime(s.oferta) : '–'}</b></div>
+    <div class="mini-kv"><span>Leu a configuração</span><b>${s.configuracao ? relTime(s.configuracao) : '–'}</b></div>
+    ${s.capturaErro ? `<p class="warn-box">${icon('alert')}${esc(s.capturaErro)}</p>` : ''}
+  </a>`
+}
+
+/** Para onde levar quem toca em "ajustar" num ponto da Saúde. */
+function healthLink(chave) {
+  return ({
+    postador: '#/automacao/envio',
+    destino: '#/automacao/envio',
+    'cookie-ml': '#/automacao/contas',
+    'cookie-amazon': '#/automacao/contas',
+    shopee: '#/automacao/contas',
+    tags: '#/automacao/contas',
+    n8n: '#/automacao/n8n',
+    leitores: '#/automacao/grupos'
+  })[chave] || ''
 }
 
 function healthRow(h) {
   let det = h.detalhe
   if (h.chave === 'captura' && h.ok) det = `capturada ${relTime(det)}`
-  const fix = !h.ok && ['postador', 'destino', 'cookie-ml', 'cookie-amazon', 'shopee', 'tags', 'n8n'].includes(h.chave) ? ' <a href="#/automacao">ajustar</a>' : ''
-  const fixNum = !h.ok && h.chave === 'leitores' ? ' <a href="#/numeros">abrir números</a>' : ''
-  return `<div class="h-row h-${h.nivel}"><i></i><span><b>${esc(h.titulo)}</b><small>${esc(det)}${fix}${fixNum}</small></span></div>`
+  const fix = !h.ok && healthLink(h.chave) ? ` <a href="${healthLink(h.chave)}">ajustar</a>` : ''
+  return `<div class="h-row h-${h.nivel}"><i></i><span><b>${esc(h.titulo)}</b><small>${esc(det)}${fix}</small></span></div>`
 }
 
 function numberCard(n) {
   const roles = n.papeis.map(p => `<span class="role r-${p}">${ROLES[p] || p}</span>`).join('')
   const m = (k, label) => `<div><b>${fmtNum(n.hoje[k])}</b><small>${label}</small></div>`
   const main = n.papeis.includes('postador') ? 'postadas' : n.papeis.includes('leitor') ? 'capturas' : 'recebidas'
-  return `<a class="ncard" href="${href(n.name, 'metricas')}">
+  return `<a class="ncard" href="#/metricas/${enc(n.name)}">
     <div class="ncard-top">${avatar(n, 'sm')}<span class="who"><b>${esc(n.name)}</b><small>${n.phone ? `+${esc(n.phone)}` : esc(STATUS[n.status]?.label || n.status)}</small></span><span class="roles">${roles}</span></div>
     <div class="ncard-metrics">${m('recebidas', 'recebidas')}${m('enviadas', 'enviadas')}${m('capturas', 'capturas')}${m('postadas', 'postadas')}${m('entradas', 'entradas')}</div>
     <div class="ncard-foot"><small class="muted">${esc(({ postadas: 'Postadas', capturas: 'Capturas', recebidas: 'Recebidas' })[main])} · ${n.dias.length} dias</small>${sparkline(n.serie[main])}</div>
@@ -254,7 +328,7 @@ function numberCard(n) {
 function groupCard(g) {
   if (!g) {
     return `<div class="card"><div class="card-title">${icon('users')}<b>Seu grupo</b></div>
-      <p class="muted">Escolha o grupo de destino em <a href="#/automacao">Automação</a> para acompanhar entradas e saídas.</p></div>`
+      <p class="muted">Escolha o grupo de destino em <a href="#/automacao/envio">Automação › Envio</a> para acompanhar entradas e saídas.</p></div>`
   }
   const ent = g.entradas.reduce((a, b) => a + b, 0)
   const sai = g.saidas.reduce((a, b) => a + b, 0)
@@ -274,20 +348,29 @@ function groupCard(g) {
 
 // --- Ofertas ---
 
+const cleanText = o => String(o.legenda || o.erro || '').replace(/https?:\/\/\S+/g, '').replace(/(^|\s)[*_~]+|[*_~]+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim()
+const shortDay = iso => new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+
+/** Uma oferta na lista: no notebook vira uma linha de tabela (loja, origem, horário, status); no celular, um cartão. */
 function offerRow(o) {
   const thumb = o.imagemUrl ? `<img src="${esc(o.imagemUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''
-  const text = String(o.legenda || o.erro || '').replace(/https?:\/\/\S+/g, '').replace(/(^|\s)[*_~]+|[*_~]+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim()
-  const when = o.enviadaEm ? `postada ${relTime(o.enviadaEm)}` : relTime(o.criadaEm)
-  return `<button type="button" class="offer" data-id="${o.id}">
+  const text = cleanText(o)
+  const posted = o.enviadaEm ? `postada ${clock(o.enviadaEm)}${o.instanciaEnvio ? ` · ${esc(o.instanciaEnvio)}` : ''}` : ''
+  const side = posted || (o.erro && o.status.startsWith('erro') ? esc(o.erro).slice(0, 60) : '')
+  return `<button type="button" class="orow" data-id="${o.id}">
     <span class="thumb s-${(STORES[o.loja] || [])[1] || ''}">${aficon('tag')}${thumb}</span>
-    <span class="offer-main"><span class="offer-text">${esc(text || 'Sem legenda')}</span>
-      <small>${storeBadge(o.loja)}${o.grupoOrigemNome ? `<span>de ${esc(o.grupoOrigemNome)}</span>` : ''}<span>${esc(when)}</span></small></span>
-    ${offerBadge(o.status)}
+    <span class="o-main"><span class="offer-text">${esc(text || 'Sem legenda')}</span>
+      <small class="o-sub">${storeBadge(o.loja)}${o.grupoOrigemNome ? `<span>de ${esc(o.grupoOrigemNome)}</span>` : ''}<span>${esc(relTime(o.criadaEm))}</span></small></span>
+    <span class="o-col o-store">${storeBadge(o.loja)}</span>
+    <span class="o-col o-src"><b>${esc(o.grupoOrigemNome || o.grupoOrigem || '–')}</b><small>${o.instanciaOrigem ? `lida por ${esc(o.instanciaOrigem)}` : ''}</small></span>
+    <span class="o-col o-time"><b>${clock(o.criadaEm)}</b><small>${shortDay(o.criadaEm)}</small></span>
+    <span class="o-col o-st">${offerBadge(o.status)}${side ? `<small>${side}</small>` : ''}</span>
   </button>`
 }
+const offerHead = `<div class="orow o-head" aria-hidden="true"><span></span><span>Oferta</span><span class="o-col o-store">Loja</span><span class="o-col o-src">Origem</span><span class="o-col o-time">Capturada</span><span class="o-col o-st">Status</span></div>`
 
 async function onOfferClick(e) {
-  const b = e.target.closest('.offer[data-id]')
+  const b = e.target.closest('[data-id]')
   if (!b) return
   try {
     openOffer(await api(`/afiliados/ofertas/${b.dataset.id}`))
@@ -333,9 +416,13 @@ function openOffer(o) {
       <div class="kvs">
         ${link('Seu link', o.linkAfiliado)}
         ${link('Link original', o.linkOriginal)}
-        ${o.grupoOrigem ? `<div class="kv"><small>Capturada em</small><span>${esc(o.grupoOrigemNome || o.grupoOrigem)}${o.instanciaOrigem ? ` · ${esc(o.instanciaOrigem)}` : ''}</span></div>` : ''}
+        ${o.grupoOrigem ? `<div class="kv"><small>Capturada no grupo</small><span>${esc(o.grupoOrigemNome || o.grupoOrigem)}${o.instanciaOrigem ? ` · lida pelo ${esc(o.instanciaOrigem)}` : ''}</span></div>` : ''}
+        <div class="kv"><small>Capturada</small><span>${new Date(o.criadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${esc(relTime(o.criadaEm))})</span></div>
+        ${o.produtoId ? `<div class="kv"><small>Produto</small><span><code>${esc(o.produtoId)}</code></span></div>` : ''}
+        ${o.grupoDestino ? `<div class="kv"><small>Grupo de destino</small><span><code>${esc(o.grupoDestino)}</code></span></div>` : ''}
         ${o.enviadaEm ? `<div class="kv"><small>Postada</small><span>${new Date(o.enviadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} por ${esc(o.instanciaEnvio || '')}</span></div>` : ''}
-        ${o.statusEm ? `<div class="kv"><small>Status</small><span>${o.statusErro ? `não saiu: ${esc(o.statusErro)}` : `no status desde ${new Date(o.statusEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}</span></div>` : ''}
+        <div class="kv"><small>Apagada sozinha</small><span>${new Date(new Date(o.criadaEm).getTime() + retencao() * 86_400_000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} (${retencao()} dias depois de capturada)</span></div>
+        ${o.statusEm ? `<div class="kv"><small>Status do WhatsApp</small><span>${o.statusErro ? `não saiu: ${esc(o.statusErro)}` : `no status desde ${new Date(o.statusEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}</span></div>` : ''}
       </div>
       <div class="row-end">
         <button class="ghost small" data-act="copy">${icon('copy')}Copiar legenda</button>
@@ -394,7 +481,8 @@ async function renderOffers() {
   if (qs.has('status')) st.status = qs.get('status')
   $('#view').innerHTML = `
     <section class="view af">
-      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">Tudo o que foi capturado nos grupos acompanhados, com o seu link.</p></div></div>
+      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">Tudo o que foi capturado nos grupos acompanhados, com o seu link. As ofertas com mais de ${retencao()} dias são apagadas sozinhas.</p></div></div>
+      <div class="kpis" id="of-kpis"></div>
       <div class="toolbar">
         <div class="seg" id="of-status">${OFFER_FILTERS.map(([v, l]) => `<button type="button" data-val="${v}" class="${st.status === v ? 'on' : ''}">${l}</button>`).join('')}</div>
         <select id="of-loja" aria-label="Loja"><option value="">Todas as lojas</option>${Object.entries(STORES).map(([k, [l]]) => `<option value="${k}" ${st.loja === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -418,7 +506,24 @@ async function renderOffers() {
   })
   $('#of-list').addEventListener('click', onOfferClick)
   $('#of-more').addEventListener('click', () => loadOffers(false))
+  paintOfferKpis()
   await loadOffers(true)
+}
+
+/** Números da semana em cima da lista: quanto entrou, quanto saiu, o que espera e o que deu erro. */
+async function paintOfferKpis() {
+  try {
+    const d = await api(`/afiliados/visao?dias=${retencao()}`)
+    const sum = k => d.serie.reduce((a, s) => a + (s[k] || 0), 0)
+    const kpi = (label, value, sub, cls = '') => `<div class="kpi ${cls}"><small>${label}</small><b>${value}</b><span>${sub}</span></div>`
+    const el = $('#of-kpis')
+    if (el) {
+      el.innerHTML = `${kpi('Capturadas', fmtNum(sum('capturadas')), `em ${retencao()} dias · ${fmtNum(d.hoje.capturadas)} hoje`)}
+        ${kpi('Postadas', fmtNum(sum('enviadas')), `${fmtNum(d.ritmo.enviadosHoje)} hoje`)}
+        ${kpi('Na fila', fmtNum(d.hoje.fila), 'esperando a vez')}
+        ${kpi('Com erro hoje', fmtNum(d.hoje.erros), d.hoje.erros ? 'toque em "Com erro"' : 'nenhum', d.hoje.erros ? 'warn' : '')}`
+    }
+  } catch {}
 }
 
 async function loadOffers(reset) {
@@ -434,7 +539,7 @@ async function loadOffers(reset) {
   const box = $('#of-list')
   if (!box) return
   box.innerHTML = st.list.length
-    ? st.list.map(offerRow).join('')
+    ? offerHead + st.list.map(offerRow).join('')
     : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhuma oferta com esse filtro.</b></p><p class="muted">As ofertas chegam quando um grupo acompanhado manda um link do Mercado Livre, da Shopee ou da Amazon.</p></div>`
   $('#of-more').hidden = st.end
 }
@@ -444,134 +549,168 @@ function refreshOffersList() {
   if (route.view === 'overview') { afState.loadedAt = 0; updateOverview() }
 }
 
-// --- Automação ---
+// --- Automação: escolha o número em cima e veja tudo dele; embaixo, o que vale para todos ---
 
-async function renderAutomation() {
-  $('#view').innerHTML = `<section class="view af narrow"><p class="muted">Carregando…</p></section>`
-  const [cfg, info] = await Promise.all([api('/afiliados/config'), api('/afiliados/info')])
-  await refreshInstances()
-  const opts = instances.map(i => `<option value="${esc(i.name)}" ${cfg.instanciaEnvio === i.name ? 'selected' : ''}>${esc(i.name)}${i.phone ? ` · +${esc(i.phone)}` : ''}${i.status !== 'open' ? ' (desconectado)' : ''}</option>`).join('')
-  const watched = instances.filter(i => i.watchedGroups > 0)
-  const ck = cfg.cookies
-  const cookieRow = (loja, label) => {
-    const c = ck[loja]
-    const st = !c.definido ? '<span class="badge b-muted">Não definido</span>'
-      : c.vencido ? '<span class="badge b-bad">Vencido</span>'
-        : c.diasRestantes !== null && c.diasRestantes !== undefined ? `<span class="badge ${c.diasRestantes <= 5 ? 'b-warn' : 'b-ok'}">Vence em ${c.diasRestantes} dias</span>`
-          : '<span class="badge b-ok">Salvo</span>'
-    return `<div class="list-row"><span class="grow"><b>${label}</b><small class="muted">${c.definido ? `Salvo ${relTime(c.salvoEm)}` : 'Usado para gerar o seu link'}</small></span>${st}
-      <button type="button" class="ghost small" data-cookie="${loja}">${c.definido ? 'Trocar' : 'Colar cookie'}</button></div>`
+const AUTO_SECTIONS = [
+  {
+    group: 'Este número',
+    items: [
+      ['envio', 'Envio', 'send', 'Se ele posta as ofertas e em qual grupo'],
+      ['grupos', 'Grupos', 'users', 'De quais grupos ele copia ofertas'],
+      ['status', 'Status do WhatsApp', 'story', 'Status automático e postar na mão'],
+      ['comportamento', 'Comportamento', 'sliders', 'Ritmo humano, ligações e leitura']
+    ]
+  },
+  {
+    group: 'Vale para todos',
+    items: [
+      ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
+      ['contas', 'Contas de afiliado', 'tag', 'Shopee, Amazon e Mercado Livre'],
+      ['n8n', 'Fluxo do n8n', 'flow', 'A sincronia entre o painel e o n8n']
+    ]
+  },
+  {
+    group: 'Avançado',
+    items: [
+      ['webhook', 'Webhook', 'link', 'Eventos deste número para outra URL'],
+      ['websocket', 'WebSocket', 'plug', 'Eventos em tempo real']
+    ]
   }
-  const num = (k, label, help) => `<label class="field"><span>${label}</span><input name="${k}" type="number" min="1" inputmode="numeric" value="${esc(cfg[k])}">${help ? hint(help) : ''}</label>`
+]
+const NUMBER_SECS = ['envio', 'grupos', 'status', 'comportamento', 'webhook', 'websocket']
+const SAVED_MSG = 'Salvo · o n8n usa na próxima rodada'
+const FLOW_JSON = 'https://github.com/dhqdev/afiliado/blob/main/integrations/n8n/afiliado-em-uso.json'
 
-  $('#view').innerHTML = `
-    <section class="view af narrow">
-      <div class="view-head"><div><h1>Automação</h1><p class="muted">Como as ofertas são capturadas, convertidas e postadas.</p></div></div>
-      <form id="auto-form" class="stack">
-        <div class="card">
-          <div class="card-title">${icon('send')}<b>Envio</b></div>
-          ${toggleRow('ativo', 'Capturar ofertas', 'Repassa ao n8n as mensagens com link dos grupos acompanhados. Desligado, nada novo entra na fila.', cfg.ativo)}
-          ${toggleRow('envioPausado', 'Pausar envio', 'A captura continua; nada é postado até você retomar.', cfg.envioPausado)}
-          <div class="grid-2">
-            <label class="field"><span>Número que posta</span><select name="instanciaEnvio" id="au-inst"><option value="">Escolha…</option>${opts}</select>
-              ${hint('Precisa estar no grupo de destino (e ser admin, se só admins postam).')}</label>
-            <label class="field"><span>Grupo de destino</span><select name="grupoDestino" id="au-group"><option value="${esc(cfg.grupoDestino)}">${esc(cfg.grupoDestino || 'Escolha o número primeiro')}</option></select>
-              ${hint('Onde as ofertas são postadas. Nunca é capturado de volta.')}</label>
-          </div>
-          <label class="field"><span>Número para alertas <span class="opt">(opcional)</span></span><input name="numeroAlerta" value="${esc(cfg.numeroAlerta)}" placeholder="5519999999999" inputmode="tel">
-            ${hint('Às 23:30 o fluxo confere tudo e só manda mensagem para este número se algo estiver errado.')}</label>
-        </div>
+/** Papel do número na fileira de cima: posta, lê grupos ou nenhum dos dois. */
+function autoRole(i) {
+  const r = []
+  if (afState.cfg?.instanciaEnvio === i.name) r.push('Posta')
+  if (i.watchedGroups > 0) r.push(`Lê ${i.watchedGroups} grupo${i.watchedGroups > 1 ? 's' : ''}`)
+  return esc(r.join(' · ') || (i.status === 'open' ? 'Sem papel' : STATUS[i.status]?.label || i.status))
+}
 
-        <div class="card">
-          <div class="card-title">${aficon('story')}<b>Status do WhatsApp</b></div>
-          ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status do número que posta algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', cfg.statusAtivo)}
-          <div class="grid-2">
-            <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(cfg.statusPorDia)}">
-              ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
-            <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${icon('clock')}<b>Ritmo de postagem</b></div>
-          ${hint('Ritmo de pessoa: intervalos sorteados, mais curtos no almoço e à noite, com pulos aleatórios. Comece no cauteloso.')}
-          <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${cfg.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${cfg.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
-          <div class="grid-2" id="au-custom" ${cfg.ritmo === 'personalizado' ? '' : 'hidden'}>
-            ${num('postsPorDia', 'Máximo de posts por dia')}
-            ${num('intervaloMin', 'Intervalo mínimo (min)')}
-            ${num('intervaloMax', 'Intervalo máximo (min)')}
-            ${num('picoMin', 'Mínimo nos picos (min)', 'Picos: 11:30 às 14:00 e 20:00 às 21:30.')}
-            ${num('picoMax', 'Máximo nos picos (min)')}
-          </div>
-          <div class="grid-2">
-            <label class="field"><span>Começa às</span><input name="horaInicio" type="time" value="${esc(cfg.horaInicio)}"></label>
-            <label class="field"><span>Termina às</span><input name="horaFim" type="time" value="${esc(cfg.horaFim)}"></label>
-            ${num('idadeMaximaHoras', 'Idade máxima da oferta (horas)', 'Ofertas mais velhas não são postadas (costumam ter acabado).')}
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${aficon('tag')}<b>Contas de afiliado</b></div>
-          <div class="grid-2">
-            <label class="field"><span>Tag do Mercado Livre</span><input name="tagMercadoLivre" value="${esc(cfg.tagMercadoLivre)}" placeholder="suaetiqueta" autocomplete="off"></label>
-            <label class="field"><span>Tag da Amazon</span><input name="tagAmazon" value="${esc(cfg.tagAmazon)}" placeholder="seunome-20" autocomplete="off"></label>
-            <label class="field"><span>Shopee · App ID</span><input name="shopeeAppId" value="${esc(cfg.shopeeAppId)}" autocomplete="off" inputmode="numeric"></label>
-            <label class="field"><span>Shopee · Segredo</span><input name="shopeeAppSecret" type="password" autocomplete="new-password" placeholder="${cfg.shopeeAppSecretDefinido ? '•••••••• salvo (vazio = manter)' : 'segredo da API de afiliados'}"></label>
-          </div>
-          <details class="adv"><summary><b>Avançado</b></summary>
-            <label class="field"><span>Marketplace da Amazon</span><input name="marketplaceIdAmazon" value="${esc(cfg.marketplaceIdAmazon)}">${hint('526970 é o Brasil. Só mude se usar outra Amazon.')}</label>
-          </details>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${aficon('cookie')}<b>Cookies das contas</b></div>
-          ${hint('No computador, entre logado no painel de afiliados da loja, abra o DevTools › Rede, clique em qualquer requisição e copie o cabeçalho <code>Cookie</code> inteiro. O do Mercado Livre vence a cada ~30 dias; o painel avisa antes.')}
-          <div class="list" id="au-cookies">${cookieRow('mercadolivre', 'Mercado Livre')}${cookieRow('amazon', 'Amazon')}</div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${icon('flow')}<b>n8n</b></div>
-          ${hint('A plataforma repassa sozinha as ofertas para o fluxo do n8n. Não precisa configurar webhook em nenhum número.')}
-          <div class="kvs">
-            <div class="kv"><small>Recebe as capturas</small><code>${esc(info.n8n.captura || 'não definido')}</code></div>
-            ${info.n8n.editor ? `<div class="kv"><small>Editor</small><a href="${esc(info.n8n.editor)}" target="_blank" rel="noopener">${esc(info.n8n.editor)} ${aficon('ext')}</a></div>` : ''}
-          </div>
-          <details class="adv"><summary><b>Usar outro n8n</b></summary>
-            <label class="field"><span>URL de captura</span><input name="n8nCapturaUrl" value="${esc(cfg.n8nCapturaUrl)}" placeholder="https://seu-n8n/webhook/afiliado-captura">${hint('Vazio = o n8n desta stack.')}</label>
-          </details>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${icon('users')}<b>Grupos acompanhados</b></div>
-          ${watched.length
-            ? `<div class="list">${watched.map(i => `<a class="list-row" href="${href(i.name, 'grupos')}">${avatar(i, 'sm')}<span class="grow"><b>${esc(i.name)}</b><small class="muted">${i.watchedGroups} grupo${i.watchedGroups > 1 ? 's' : ''} acompanhado${i.watchedGroups > 1 ? 's' : ''}</small></span>${icon('chevron')}</a>`).join('')}</div>`
-            : '<p class="muted">Nenhum ainda. Abra um número › <b>Grupos</b> e ligue <b>Acompanhar</b> nos grupos de onde quer copiar ofertas.</p>'}
-        </div>
-
-        <div class="row-end sticky-actions"><button type="submit">${icon('check')}Salvar</button></div>
-      </form>
-    </section>`
-
-  const form = $('#auto-form')
-  $('#au-ritmo').addEventListener('change', e => {
-    $$('#au-ritmo .pace').forEach(p => p.classList.toggle('on', p.querySelector('input').checked))
-    $('#au-custom').hidden = e.target.value !== 'personalizado'
+async function renderAutomation(prev) {
+  const [cfg] = await Promise.all([api('/afiliados/config'), refreshInstances()])
+  afState.cfg = cfg
+  const ws = workspace({
+    role: autoRole,
+    view: 'automation',
+    title: 'Automação',
+    desc: 'Escolha o número e veja tudo dele. Tudo salva sozinho e o n8n pega na próxima rodada.',
+    extra: '<span id="sync-chip"></span>',
+    base: '#/automacao',
+    sections: AUTO_SECTIONS,
+    sec: route.sec,
+    prev
   })
-  const loadGroups = async name => {
-    const sel = $('#au-group')
-    if (!name) return
-    const cur = sel.value || cfg.grupoDestino
-    sel.innerHTML = '<option value="">Carregando grupos…</option>'
-    try {
-      const groups = await api(`/instances/${enc(name)}/groups`)
-      const list = groups.filter(g => g.canSend !== false && !g.watched)
-      sel.innerHTML = `<option value="">Escolha…</option>${list.map(g => `<option value="${esc(g.id)}" ${g.id === cur ? 'selected' : ''}>${esc(g.subject || g.id)}${g.isAdmin ? ' · admin' : ''} · ${fmtNum(g.size)} membros</option>`).join('')}
-        ${cur && !list.some(g => g.id === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''}`
-    } catch {
-      sel.innerHTML = `<option value="${esc(cur)}">${esc(cur || 'Conecte o número para listar os grupos')}</option>`
-      if (cur) sel.value = cur
-    }
+  paintSyncChip()
+  if (!ws) return
+  const inst = currentNum()
+  if (NUMBER_SECS.includes(ws.key) && !inst) return noNumber(ws.pane)
+  await (AUTO_RENDER[ws.key] || AUTO_RENDER.envio)(inst, ws.pane, cfg)
+}
+
+const syncChip = s => (s.ligado
+  ? `<a class="sync-chip ok" href="#/automacao/n8n" title="O fluxo do n8n está chamando o painel"><i></i>n8n sincronizado · ${relTime(s.sonda)}</a>`
+  : `<a class="sync-chip bad" href="#/automacao/n8n" title="O fluxo do n8n não chamou o painel nos últimos 5 minutos"><i></i>${s.sonda ? `n8n parado desde ${relTime(s.sonda)}` : 'n8n ainda não chamou o painel'}</a>`)
+
+async function paintSyncChip() {
+  try {
+    afState.sync = await api('/afiliados/sync')
+  } catch {
+    return
   }
+  const el = $('#sync-chip')
+  if (el) el.innerHTML = syncChip(afState.sync)
+}
+
+/** Lê os campos que mudaram e salva só eles (o servidor junta com o resto). */
+async function saveCfg(form, names, extra = {}) {
+  const body = { ...extra }
+  for (const n of names) {
+    const el = form.elements[n]
+    if (!el || n.startsWith('_')) continue
+    if (el instanceof RadioNodeList) body[n] = el.value
+    else if (el.type === 'checkbox') body[n] = el.checked
+    else body[n] = el.value
+  }
+  if ('shopeeAppSecret' in body && !body.shopeeAppSecret) delete body.shopeeAppSecret
+  if (!Object.keys(body).length) return afState.cfg
+  afState.cfg = await api('/afiliados/config', { method: 'PUT', body })
+  return afState.cfg
+}
+
+/** Lista os grupos de um número num <select>, sem os acompanhados (o destino nunca é capturado de volta). */
+async function fillGroups(sel, name, cur) {
+  sel.innerHTML = '<option value="">Carregando grupos…</option>'
+  try {
+    const groups = await api(`/instances/${enc(name)}/groups`)
+    const list = groups.filter(g => g.canSend !== false && !g.watched)
+    sel.innerHTML = `<option value="">Escolha…</option>${list.map(g => `<option value="${esc(g.id)}" ${g.id === cur ? 'selected' : ''}>${esc(g.subject || g.id)}${g.isAdmin ? ' · admin' : ''} · ${fmtNum(g.size)} membros</option>`).join('')}
+      ${cur && !list.some(g => g.id === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''}`
+  } catch {
+    sel.innerHTML = `<option value="${esc(cur)}">${esc(cur || 'Conecte o número para listar os grupos')}</option>`
+  }
+}
+
+// Envio: este número posta? em qual grupo? e as chaves gerais de captura e pausa
+function secEnvio(inst, pane, cfg) {
+  const posts = cfg.instanciaEnvio === inst.name
+  const other = cfg.instanciaEnvio && !posts ? cfg.instanciaEnvio : ''
+  pane.innerHTML = `${paneHead('Envio', `O que o <b>${esc(inst.name)}</b> faz com as ofertas.`, saveBadge)}
+    <form id="au-form" class="stack">
+      <div class="card">
+        ${toggleRow('_posta', 'Este número posta as ofertas', other ? `Hoje quem posta é o <b>${esc(other)}</b>. Ligando aqui, passa a ser este (só um número posta por vez).` : 'Manda as ofertas no seu grupo, no ritmo de Ritmo e horário. Só um número posta por vez.', posts)}
+        <label class="field" id="au-dest" ${posts ? '' : 'hidden'}><span>Grupo de destino</span>
+          <select name="grupoDestino" id="au-group"><option value="${esc(cfg.grupoDestino)}">${esc(cfg.grupoDestino || 'Escolha…')}</option></select>
+          ${hint('Onde as ofertas são postadas. O número precisa estar no grupo (e ser admin, se só admins postam). O destino nunca é capturado de volta.')}</label>
+      </div>
+      <div class="card">
+        <div class="card-title">${aficon('inbox')}<b>Captura</b></div>
+        <p class="muted">${inst.watchedGroups
+          ? `Lê ofertas de <b>${inst.watchedGroups}</b> grupo${inst.watchedGroups > 1 ? 's' : ''}. <a href="#/automacao/grupos">Ver os grupos</a>`
+          : 'Não lê nenhum grupo. <a href="#/automacao/grupos">Escolha os grupos</a> de onde ele copia ofertas.'}</p>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('sliders')}<b>Para todos os números</b></div>
+        ${toggleRow('ativo', 'Capturar ofertas', 'Repassa ao n8n as mensagens com link dos grupos acompanhados. Desligado, nada novo entra na fila.', cfg.ativo)}
+        ${toggleRow('envioPausado', 'Pausar envio', 'A captura continua; nada é postado até você retomar.', cfg.envioPausado)}
+        <label class="field"><span>Número para alertas <span class="opt">(opcional)</span></span><input name="numeroAlerta" value="${esc(cfg.numeroAlerta)}" placeholder="5519999999999" inputmode="tel">
+          ${hint('Às 23:30 o fluxo confere tudo e só manda mensagem para este número se algo estiver errado.')}</label>
+      </div>
+    </form>`
+  const form = $('#au-form')
+  if (posts) fillGroups($('#au-group'), inst.name, cfg.grupoDestino)
+  autoSave(form, async names => {
+    const extra = {}
+    if (names.includes('_posta')) {
+      const on = form._posta.checked
+      if (on) extra.instanciaEnvio = inst.name
+      else if (afState.cfg.instanciaEnvio === inst.name) extra.instanciaEnvio = ''
+      $('#au-dest').hidden = !on
+      if (on) fillGroups($('#au-group'), inst.name, afState.cfg.grupoDestino)
+    }
+    await saveCfg(form, names, extra)
+    paintNumPicker()
+  }, SAVED_MSG)
+}
+
+// Status do WhatsApp: o automático (ofertas no status do número que posta) e o feito na mão
+async function secStatus(inst, pane, cfg) {
+  const posts = cfg.instanciaEnvio === inst.name
+  pane.innerHTML = `${paneHead('Status do WhatsApp', `Ofertas no status e status feitos na mão no <b>${esc(inst.name)}</b>.`, saveBadge)}
+    <form class="card" id="au-form">
+      <div class="card-title">${aficon('story')}<b>Status automático das ofertas</b></div>
+      ${posts ? '' : `<p class="note">O status automático sai no número que posta (${cfg.instanciaEnvio ? `hoje, o <b>${esc(cfg.instanciaEnvio)}</b>` : 'nenhum escolhido ainda'}). Para usar este, ligue <a href="#/automacao/envio">Envio › Este número posta</a>.</p>`}
+      ${toggleRow('statusAtivo', 'Postar ofertas no status', 'Repete no status algumas ofertas que já saíram no grupo, espalhadas no horário de funcionamento. Vão para todos os contatos do número.', cfg.statusAtivo)}
+      <div class="grid-2">
+        <label class="field"><span>Status por dia</span><input name="statusPorDia" type="number" min="1" max="30" inputmode="numeric" value="${esc(cfg.statusPorDia)}">
+          ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
+        <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
+      </div>
+    </form>
+    <div id="st-manual" class="stack"></div>`
+  autoSave($('#au-form'), names => saveCfg($('#au-form'), names), SAVED_MSG)
   api('/afiliados/status').then(st => {
     const el = $('#au-status')
     if (!el) return
@@ -579,24 +718,114 @@ async function renderAutomation() {
     const prox = st.proximoEm && st.motivo !== 'desligado' ? ` · próximo ${new Date(st.proximoEm) <= new Date() ? 'em instantes' : `${quando}às ${clock(st.proximoEm)}`}` : ''
     el.textContent = st.ativo ? `${st.feitosHoje} de ${st.porDia} postados${prox}` : 'Desligado'
   }).catch(() => {})
-  $('#au-inst').addEventListener('change', e => loadGroups(e.target.value))
-  if (cfg.instanciaEnvio) loadGroups(cfg.instanciaEnvio)
-  $('#au-cookies').addEventListener('click', e => {
-    const b = e.target.closest('button[data-cookie]')
-    if (b) openCookie(b.dataset.cookie)
+  await tabStatus(inst, $('#st-manual'))
+}
+
+// Ritmo e horário: quantos posts, de quanto em quanto tempo e em que janela do dia
+function secRitmo(inst, pane, cfg) {
+  const num = (k, label, help) => `<label class="field"><span>${label}</span><input name="${k}" type="number" min="1" inputmode="numeric" value="${esc(cfg[k])}">${help ? hint(help) : ''}</label>`
+  pane.innerHTML = `${paneHead('Ritmo e horário', 'Vale para o número que posta. Ritmo de pessoa: intervalos sorteados, mais curtos no almoço e à noite, com pulos aleatórios.', saveBadge)}
+    <form id="au-form" class="stack">
+      <div class="card">
+        <div class="card-title">${icon('clock')}<b>Ritmo da postagem</b></div>
+        <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${cfg.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${cfg.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
+        <div class="grid-2" id="au-custom" ${cfg.ritmo === 'personalizado' ? '' : 'hidden'}>
+          ${num('postsPorDia', 'Máximo de posts por dia')}
+          ${num('intervaloMin', 'Intervalo mínimo (min)')}
+          ${num('intervaloMax', 'Intervalo máximo (min)')}
+          ${num('picoMin', 'Mínimo nos picos (min)', 'Picos: 11:30 às 14:00 e 20:00 às 21:30.')}
+          ${num('picoMax', 'Máximo nos picos (min)')}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">${icon('clock')}<b>Horário</b></div>
+        <div class="grid-2">
+          <label class="field"><span>Começa às</span><input name="horaInicio" type="time" value="${esc(cfg.horaInicio)}"></label>
+          <label class="field"><span>Termina às</span><input name="horaFim" type="time" value="${esc(cfg.horaFim)}"></label>
+        </div>
+        ${num('idadeMaximaHoras', 'Idade máxima da oferta (horas)', 'Ofertas mais velhas não são postadas (costumam ter acabado).')}
+        <p class="note" id="au-next"></p>
+      </div>
+    </form>`
+  const form = $('#au-form')
+  $('#au-ritmo').addEventListener('change', e => {
+    $$('#au-ritmo .pace').forEach(p => p.classList.toggle('on', p.querySelector('input').checked))
+    $('#au-custom').hidden = e.target.value !== 'personalizado'
   })
-  onSubmit(form, async () => {
-    const f = new FormData(form)
-    const body = Object.fromEntries([...f.entries()].filter(([k]) => !['ativo', 'envioPausado', 'statusAtivo'].includes(k)))
-    body.ativo = form.ativo.checked
-    body.envioPausado = form.envioPausado.checked
-    body.statusAtivo = form.statusAtivo.checked
-    await api('/afiliados/config', { method: 'PUT', body })
-    toast('Automação salva')
+  const next = () => api('/afiliados/ritmo').then(r => {
+    const el = $('#au-next')
+    if (el) el.innerHTML = `Hoje: <b>${fmtNum(r.enviadosHoje)}</b> de ${fmtNum(r.postsPorDia)} posts. ${r.proximoEm ? `Próximo ${relTime(r.proximoEm, { future: true })} (${clock(r.proximoEm)}).` : esc(r.motivo || '')}`
+  }).catch(() => {})
+  next()
+  autoSave(form, async names => {
+    await saveCfg(form, names)
+    next()
+  }, SAVED_MSG)
+}
+
+// Contas de afiliado: uma caixa por loja com o que ela precisa
+function secContas(inst, pane, cfg) {
+  const ck = cfg.cookies
+  const cookieRow = loja => {
+    const c = ck[loja]
+    const st = !c.definido ? '<span class="badge b-muted">Não colado</span>'
+      : c.vencido ? '<span class="badge b-bad">Vencido</span>'
+        : c.diasRestantes !== null && c.diasRestantes !== undefined ? `<span class="badge ${c.diasRestantes <= 5 ? 'b-warn' : 'b-ok'}">Vence em ${c.diasRestantes} dias</span>`
+          : '<span class="badge b-ok">Salvo</span>'
+    return `<div class="list-row"><span class="grow"><b>Cookie</b><small class="muted">${c.definido ? `Colado ${relTime(c.salvoEm)}` : 'Usado para gerar o seu link'}</small></span>${st}
+      <button type="button" class="ghost small" data-cookie="${loja}">${c.definido ? 'Trocar' : 'Colar'}</button></div>`
+  }
+  const ready = ok => (ok ? '<span class="badge b-ok">Pronta</span>' : '<span class="badge b-warn">Falta configurar</span>')
+  const shpOk = cfg.shopeeAppId && cfg.shopeeAppSecretDefinido
+  const amzOk = cfg.tagAmazon && ck.amazon.definido && !ck.amazon.vencido
+  const mlOk = cfg.tagMercadoLivre && ck.mercadolivre.definido && !ck.mercadolivre.vencido
+  pane.innerHTML = `${paneHead('Contas de afiliado', 'O que cada loja precisa para o n8n trocar o link da oferta pelo seu.', saveBadge)}
+    <form id="au-form" class="stack">
+      <div class="card acct">
+        <div class="card-head"><div class="card-title">${storeBadge('shopee')}</div>${ready(shpOk)}</div>
+        ${hint('Pela API de afiliados da Shopee: o link sai pronto, sem cookie. App ID e segredo ficam em affiliate.shopee.com.br › Open API.')}
+        <div class="grid-2">
+          <label class="field"><span>App ID</span><input name="shopeeAppId" value="${esc(cfg.shopeeAppId)}" autocomplete="off" inputmode="numeric"></label>
+          <label class="field"><span>Segredo</span><input name="shopeeAppSecret" type="password" data-lazy autocomplete="new-password" placeholder="${cfg.shopeeAppSecretDefinido ? '•••••••• salvo (vazio = manter)' : 'segredo da API de afiliados'}"></label>
+        </div>
+      </div>
+      <div class="card acct">
+        <div class="card-head"><div class="card-title">${storeBadge('amazon')}</div>${ready(amzOk)}</div>
+        ${hint('A tag de associado e o cookie de quem está logado em amazon.com.br (precisa ter <code>session-token</code>, <code>at-acbbr</code>, <code>ubid-acbbr</code> e <code>session-id</code>).')}
+        <label class="field"><span>Tag de associado</span><input name="tagAmazon" value="${esc(cfg.tagAmazon)}" placeholder="seunome-20" autocomplete="off"></label>
+        <div class="list">${cookieRow('amazon')}</div>
+        <details class="adv"><summary><b>Avançado</b></summary>
+          <label class="field"><span>Marketplace da Amazon</span><input name="marketplaceIdAmazon" value="${esc(cfg.marketplaceIdAmazon)}">${hint('526970 é o Brasil. Só mude se usar outra Amazon.')}</label>
+        </details>
+      </div>
+      <div class="card acct">
+        <div class="card-head"><div class="card-title">${storeBadge('mercadolivre')}</div>${ready(mlOk)}</div>
+        ${hint('A etiqueta de afiliado e o cookie do painel de afiliados (precisa ter <code>nsa_rotok</code> e <code>ssid</code>). Ele vence a cada ~30 dias; o painel avisa antes.')}
+        <label class="field"><span>Etiqueta (tag)</span><input name="tagMercadoLivre" value="${esc(cfg.tagMercadoLivre)}" placeholder="suaetiqueta" autocomplete="off"></label>
+        <div class="list">${cookieRow('mercadolivre')}</div>
+      </div>
+      ${hint('Como pegar o cookie: no computador, entre logado na loja, abra o DevTools › Rede, clique em qualquer requisição e copie o cabeçalho <code>Cookie</code> inteiro.')}
+    </form>`
+  const form = $('#au-form')
+  autoSave(form, async names => {
+    await saveCfg(form, names)
+    if (names.includes('shopeeAppSecret') && form.shopeeAppSecret.value) {
+      form.shopeeAppSecret.value = ''
+      form.shopeeAppSecret.placeholder = '•••••••• salvo (vazio = manter)'
+    }
+  }, SAVED_MSG)
+  form.addEventListener('click', e => {
+    const b = e.target.closest('button[data-cookie]')
+    if (!b) return
+    flushSaves()
+    openCookie(b.dataset.cookie, async () => {
+      afState.cfg = await api('/afiliados/config')
+      if (route.view === 'automation' && route.sec === 'contas') secContas(inst, pane, afState.cfg)
+    })
   })
 }
 
-function openCookie(loja) {
+function openCookie(loja, done) {
   const label = loja === 'amazon' ? 'Amazon' : 'Mercado Livre'
   openModal(`Cookie · ${label}`, `
     <form id="ck-form">
@@ -612,11 +841,65 @@ function openCookie(loja) {
       const r = await api('/afiliados/cookies', { method: 'POST', body: { loja, cookie: new FormData(e.target).get('cookie') } })
       toast(r.mensagem)
       closeModal()
-      if (route.view === 'automation') renderAutomation()
+      done?.()
     } catch (err) {
       $('#ck-result').innerHTML = `<div class="result bad">✕ ${esc(err.message)}</div>`
     }
   })
+}
+
+/** As 4 conversas entre o painel e o n8n, com a última vez de cada uma. */
+function syncRows(s) {
+  const fresh = (iso, min) => iso && Date.now() - new Date(iso).getTime() < min * 60_000
+  const row = (ok, title, when, desc) => `<div class="h-row h-${ok === null ? 'info' : ok ? 'ok' : 'erro'}"><i></i><span><b>${title}</b><small>${when ? relTime(when) : 'ainda não aconteceu'} · ${desc}</small></span></div>`
+  return `<div class="health">
+    ${row(s.ligado, 'O n8n chamou o painel', s.sonda, 'a cada 2 min ele pergunta se é hora de postar')}
+    ${row(s.configuracao ? true : null, 'O n8n leu a configuração', s.configuracao, 'o que você salva aqui vale a partir da próxima leitura')}
+    ${row(s.captura ? !s.capturaErro : null, 'Captura enviada ao n8n', s.captura, s.capturaErro ? `falhou: ${esc(s.capturaErro)}` : 'cada link dos grupos acompanhados vai para o fluxo')}
+    ${row(s.oferta ? fresh(s.oferta, 24 * 60) : null, 'Oferta que voltou do n8n', s.oferta, 'o link convertido entra na fila de Ofertas')}
+  </div>`
+}
+
+// Fluxo do n8n: a sincronia, os endereços e o fluxo no GitHub
+async function secN8n(inst, pane, cfg) {
+  const info = await api('/afiliados/info')
+  afState.sync = info.n8n.sync
+  pane.innerHTML = `${paneHead('Fluxo do n8n', 'O painel e o n8n conversam sozinhos: o painel manda as capturas, o n8n converte os links e devolve as ofertas, e a cada 2 minutos pergunta se é hora de postar.', saveBadge)}
+    <div class="card">
+      <div class="card-head"><div class="card-title">${icon('flow')}<b>Sincronia</b></div>${syncChip(info.n8n.sync)}</div>
+      <div id="sync-rows">${syncRows(info.n8n.sync)}</div>
+      <div class="row-end"><button type="button" class="ghost small" id="sync-refresh">${icon('restart')}Conferir de novo</button></div>
+    </div>
+    <form class="card" id="au-form">
+      <div class="card-title">${icon('link')}<b>Endereços</b></div>
+      <div class="kvs">
+        <div class="kv"><small>Recebe as capturas</small><code>${esc(info.n8n.captura || 'não definido')}</code></div>
+        ${info.n8n.editor ? `<div class="kv"><small>Editor do n8n</small><a href="${esc(info.n8n.editor)}" target="_blank" rel="noopener">${esc(info.n8n.editor)} ${aficon('ext')}</a></div>` : ''}
+        <div class="kv"><small>O fluxo como está hoje</small><a href="${FLOW_JSON}" target="_blank" rel="noopener">afiliado-em-uso.json no GitHub ${aficon('ext')}</a></div>
+      </div>
+      <details class="adv"><summary><b>Usar outro n8n</b></summary>
+        <label class="field"><span>URL de captura</span><input name="n8nCapturaUrl" type="url" value="${esc(cfg.n8nCapturaUrl)}" placeholder="https://seu-n8n/webhook/afiliado-captura">${hint('Vazio = o endereço da stack (N8N_URL).')}</label>
+      </details>
+    </form>`
+  autoSave($('#au-form'), names => saveCfg($('#au-form'), names), SAVED_MSG)
+  $('#sync-refresh').addEventListener('click', async e => {
+    e.currentTarget.disabled = true
+    await paintSyncChip()
+    if ($('#sync-rows') && afState.sync) $('#sync-rows').innerHTML = syncRows(afState.sync)
+    e.currentTarget.disabled = false
+  })
+}
+
+const AUTO_RENDER = {
+  envio: secEnvio,
+  grupos: (inst, pane) => tabGroups(inst, pane),
+  status: secStatus,
+  comportamento: (inst, pane) => tabComportamento(inst, pane),
+  ritmo: secRitmo,
+  contas: secContas,
+  n8n: secN8n,
+  webhook: (inst, pane) => tabEvents('webhook', inst, pane),
+  websocket: (inst, pane) => tabEvents('websocket', inst, pane)
 }
 
 // --- Métricas de um número (aba da página do número) ---
@@ -669,5 +952,5 @@ async function tabMetricas(inst, pane) {
     afState.metric = b.dataset.metric
     tabMetricas(inst, pane)
   })
-  $('#mt-body .offers').addEventListener('click', onOfferClick)
+  $('#mt-body .offers')?.addEventListener('click', onOfferClick)
 }

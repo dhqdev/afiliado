@@ -1,7 +1,8 @@
 // Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
-// As telas da plataforma de afiliados (Visão geral, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho */
+// As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
+/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho */
+/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -16,16 +17,13 @@ const STATUS = {
   logged_out: { label: 'Deslogado', desc: 'O aparelho foi removido do WhatsApp. Para voltar, é preciso ler um QR novo.' }
 }
 
-// roxo do Bolinho primeiro (padrão do Planejai); as outras ficam para quem quiser trocar
-const ACCENTS = ['#6510e0', '#111111', '#2563eb', '#128c7e', '#db2777', '#ea580c']
-const DEFAULT_PREFS = { v: 2, theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, hat: true, poll: 5, brand: 'Afiliado' }
+// aparência fixa (roxo do Bolinho, nome "Afiliado"); no aparelho ficam só o tema, as explicações, o boné e a atualização
+const DEFAULT_PREFS = { v: 3, theme: 'auto', hints: true, hat: true, poll: 5 }
 
 let prefs = { ...DEFAULT_PREFS }
 try {
-  const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
-  // painel antigo (verde): passa para o roxo do novo visual, mantendo o resto
-  if (saved.v !== 2) delete saved.accent
-  prefs = { ...DEFAULT_PREFS, ...saved, v: 2 }
+  const { theme, hints, hat, poll } = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+  prefs = { ...DEFAULT_PREFS, ...Object.fromEntries(Object.entries({ theme, hints, hat, poll }).filter(([, v]) => v !== undefined)) }
 } catch {}
 let apiKey = ''
 try { apiKey = localStorage.getItem(KEY) || '' } catch {}
@@ -35,8 +33,6 @@ let pollTimer = null
 let paneTimer = null
 let modalTimer = null
 let route = { view: 'instances' }
-const listFilter = { q: '', status: 'all' }
-const revealed = new Set() // tokens que o usuário pediu para ver
 
 async function api(path, opts = {}) {
   const res = await fetch(`/api${path}`, {
@@ -137,7 +133,6 @@ const hint = text => `<p class="hint">${text}</p>`
 const enc = encodeURIComponent
 const isGlobal = () => info?.auth !== 'instance'
 const fmtNum = n => Number(n || 0).toLocaleString('pt-BR')
-const mask = t => (t ? `${t.slice(0, 4)}${'•'.repeat(12)}${t.slice(-4)}` : '')
 const initials = s => esc(String(s || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2) || '?')
 
 async function copy(text, what = 'Copiado') {
@@ -166,17 +161,12 @@ function applyPrefs() {
   const d = document.documentElement
   if (prefs.theme === 'auto') delete d.dataset.theme
   else d.dataset.theme = prefs.theme
-  // o roxo padrão troca de tom no escuro (vem do CSS); outra cor escolhida vale nos dois temas
-  if (prefs.accent && prefs.accent !== ACCENTS[0]) d.style.setProperty('--accent', prefs.accent)
-  else d.style.removeProperty('--accent')
-  d.dataset.density = prefs.density
   if (prefs.hints) delete d.dataset.hints
   else d.dataset.hints = 'off'
   if (prefs.hat) delete d.dataset.bolinhoHat
   else d.dataset.bolinhoHat = 'off'
   document.querySelector('meta[name="theme-color"]').content = darkNow() ? '#111111' : '#fafafa'
-  $('#brand-name').textContent = prefs.brand || 'Afiliado'
-  document.title = prefs.brand || 'Afiliado'
+  document.title = 'Afiliado'
   for (const b of $$('[data-theme-toggle]')) {
     b.innerHTML = icon(darkNow() ? 'sun' : 'moon')
     b.title = darkNow() ? 'Tema claro' : 'Tema escuro'
@@ -245,7 +235,7 @@ async function loadSystem(force = false) {
     return
   }
   paintFrameLinks()
-  if (route.view === 'settings') paintUpdate()
+  if (route.view === 'overview') paintUpdate()
   if (route.view === 'more') renderMore()
 }
 
@@ -255,7 +245,19 @@ const fmtWhen = d => {
   return Number.isNaN(t) ? '' : new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Cartão "Atualização" em Ajustes: versão instalada x publicada, webhook do Portainer e o botão. */
+/** Cartão "Atualizações" do Início: sempre o mesmo elemento, para não perder o que você digitou quando a tela repinta. */
+let updEl = null
+function updateCard() {
+  if (!updEl) {
+    updEl = document.createElement('div')
+    updEl.className = 'card'
+    updEl.id = 'atualizar'
+    updEl.innerHTML = `<div class="card-head"><div class="card-title">${icon('download')}<b>Atualizações</b></div><span id="upd-chip"></span></div><div id="upd-body"></div>`
+  }
+  return updEl
+}
+
+/** Versão instalada x publicada, o botão e (no Avançado) o webhook do Portainer. */
 function paintUpdate() {
   const box = $('#upd-body')
   if (!box) return
@@ -265,23 +267,21 @@ function paintUpdate() {
   }
   const cur = sys.current
   const lat = sys.latest
-  const chip = sys.updateAvailable ? '<span class="status st-qr">Versão nova</span>' : sys.updateAvailable === false ? '<span class="status st-open">Em dia</span>' : ''
-  $('#upd-chip').innerHTML = chip
+  $('#upd-chip').innerHTML = sys.updateAvailable ? '<span class="status st-qr">Versão nova</span>' : sys.updateAvailable === false ? '<span class="status st-open">Em dia</span>' : ''
   box.innerHTML = `
-    <table><tbody>
-      <tr><td class="muted">Instalada</td><td>${cur.revision ? `<code>${esc(shortRev(cur.revision))}</code> ${esc(fmtWhen(cur.created))}` : 'sem a informação (imagem anterior a este botão)'}</td></tr>
-      <tr><td class="muted">Publicada</td><td>${lat?.revision ? `<code>${esc(shortRev(lat.revision))}</code> ${esc(fmtWhen(lat.created))}` : `<span class="warn">${esc(sys.latestError || 'não consegui ler')}</span>`}</td></tr>
-      <tr><td class="muted">Webhook</td><td>${sys.update.configured ? `<code>${esc(sys.update.url)}</code>${sys.update.fromEnv ? ' <span class="hint">(da stack)</span>' : ''}` : 'não configurado'}</td></tr>
-    </tbody></table>
-    <form id="upd-form" class="row">
-      <input name="url" type="url" placeholder="https://portainer…/api/webhooks/…" autocomplete="off" aria-label="Webhook do Portainer">
-      <button type="submit" class="ghost">Salvar webhook</button>
-    </form>
-    ${hint('No Portainer: <b>Services</b> › serviço <code>…_ballys</code> › ligue <b>Service webhook</b> e copie o endereço. Fica guardado no servidor; quem tem o endereço consegue reiniciar o serviço, então não compartilhe.')}
+    <div class="mini-kv"><span>Instalada</span><b>${cur.revision ? `<code>${esc(shortRev(cur.revision))}</code> ${esc(fmtWhen(cur.created))}` : 'sem a informação'}</b></div>
+    <div class="mini-kv"><span>Publicada</span><b>${lat?.revision ? `<code>${esc(shortRev(lat.revision))}</code> ${esc(fmtWhen(lat.created))}` : `<span class="warn">${esc(sys.latestError || 'não consegui ler')}</span>`}</b></div>
     <div class="row-end wrap">
-      <button type="button" class="ghost small" id="upd-check">${icon('restart')}Procurar versão nova</button>
-      <button type="button" id="upd-go" ${sys.update.configured ? '' : 'disabled'}>${icon('download')}Atualizar agora</button>
-    </div>`
+      <button type="button" class="ghost small" id="upd-check">${icon('restart')}Procurar</button>
+      <button type="button" class="small" id="upd-go" ${sys.update.configured ? '' : 'disabled'}>${icon('download')}Atualizar agora</button>
+    </div>
+    <details class="adv" ${sys.update.configured ? '' : 'open'}><summary><b>Webhook do Portainer</b><span class="hint"> · ${sys.update.configured ? `${esc(sys.update.url)}${sys.update.fromEnv ? ' (da stack)' : ''}` : 'não configurado'}</span></summary>
+      <form id="upd-form" class="row">
+        <input name="url" type="url" placeholder="https://portainer…/api/webhooks/…" autocomplete="off" aria-label="Webhook do Portainer">
+        <button type="submit" class="ghost small">Salvar</button>
+      </form>
+      ${hint('No Portainer: <b>Services</b> › serviço <code>…_ballys</code> › ligue <b>Service webhook</b> e copie o endereço. Quem tem o endereço consegue reiniciar o serviço, então não compartilhe.')}
+    </details>`
   onSubmit($('#upd-form'), async () => {
     sys = await api('/system', { method: 'PUT', body: { updateWebhookUrl: $('#upd-form').url.value } })
     toast('Webhook salvo')
@@ -337,25 +337,47 @@ async function tick() {
   paintFrameLinks()
   if (route.view === 'instance') {
     const inst = instances.find(i => i.name === route.name)
-    if (inst) updateSideHead(inst)
-    if (inst && route.tab === 'dashboard') updateDashboard(inst)
+    if (inst) {
+      updateSideHead(inst)
+      updateDashboard(inst)
+    }
   }
+  if (route.view === 'automation' || route.view === 'bots') paintNumPicker()
 }
 
+// abas que antes ficavam dentro de cada número e agora moram na Automação ou em Bots
+const OLD_TABS = { grupos: 'grupos', status: 'status', comportamento: 'comportamento', webhook: 'webhook', websocket: 'websocket', proxy: 'comportamento' }
+
 function parseRoute() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(p => {
+  const [path, qs = ''] = location.hash.replace(/^#\/?/, '').split('?')
+  const parts = path.split('/').filter(Boolean).map(p => {
     try { return decodeURIComponent(p) } catch { return p }
   })
-  const first = (parts[0] || '').split('?')[0]
+  const query = new URLSearchParams(qs)
+  const first = parts[0] || ''
   if (first === 'guia') return { view: 'guide' }
   if (first === 'ajustes') return { view: 'settings' }
   if (first === 'mais') return { view: 'more' }
-  // sem aba no endereço: no celular abre o menu do número (lista de cima para baixo); no notebook, o Painel
-  if (first === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: (parts[2] || 'dashboard').split('?')[0], sub: parts[3] || null, menu: !parts[2] }
-  // quem entrou com o token de um número só vê os números (a plataforma precisa da API_KEY global)
+  if (first === 'i' && parts[1]) {
+    // endereços antigos (#/i/<número>/<aba>): leva para onde a aba mora agora
+    const tab = parts[2]
+    if (tab && isGlobal()) {
+      pickNum(parts[1])
+      if (OLD_TABS[tab]) return { redirect: `#/automacao/${OLD_TABS[tab]}` }
+      if (tab === 'n8n' || tab === 'openai') return { redirect: `#/bots/${tab}${parts[3] ? `/${enc(parts[3])}` : ''}` }
+      if (tab === 'metricas') return { redirect: `#/metricas/${enc(parts[1])}` }
+    }
+    return { view: 'instance', name: parts[1] }
+  }
+  // quem entrou com o token de um número só vê os números (a plataforma precisa do acesso completo)
   if (first === 'numeros' || !isGlobal()) return { view: 'instances' }
   if (first === 'ofertas') return { view: 'offers' }
-  if (first === 'automacao') return { view: 'automation' }
+  if (first === 'metricas' && parts[1]) return { view: 'metrics', name: parts[1] }
+  if (first === 'automacao') {
+    if (query.get('n')) pickNum(query.get('n'))
+    return { view: 'automation', sec: parts[1] || null }
+  }
+  if (first === 'bots') return { view: 'bots', sec: parts[1] || null, sub: parts[2] || null }
   return { view: 'overview' }
 }
 
@@ -363,14 +385,15 @@ const href = (name, tab, sub) => `#/i/${enc(name)}${tab ? `/${tab}` : ''}${sub ?
 
 // --- menu: trilho lateral e barra de cima (notebook), barra de baixo e "Mais" (celular) ---
 
-/** Telas do dia a dia: ficam no trilho e na barra de baixo do celular. `af` = precisa da API_KEY global. */
+/** Telas do menu. `af` = precisa do acesso completo; `rail` = só no trilho do notebook (no celular fica em "Mais"). */
 const MAIN_NAV = [
   { view: 'overview', to: '#/', label: 'Início', icon: 'home', af: true },
   { view: 'offers', to: '#/ofertas', label: 'Ofertas', icon: 'tag', af: true },
   { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
-  { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true }
+  { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true },
+  { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
 const navItems = () => MAIN_NAV.filter(n => !n.af || isGlobal())
 
 function paintNav() {
@@ -380,7 +403,7 @@ function paintNav() {
     ${link({ view: 'guide', to: '#/guia', label: 'Guia', icon: 'help' })}
     <span class="nav-grow"></span>
     <a href="#/ajustes" data-view="settings"><span class="nav-ico nav-me">${bolinho('idle', 34, { crop: true, still: true })}</span><span class="label">Ajustes</span></a>`
-  const tabs = [...navItems(), { view: 'more', to: '#/mais', label: 'Mais', icon: 'grid' }]
+  const tabs = [...navItems().filter(n => !n.rail), { view: 'more', to: '#/mais', label: 'Mais', icon: 'grid' }]
   $('#tabbar').style.setProperty('--n', tabs.length)
   $('#tabbar').innerHTML = `<span class="tab-glider" aria-hidden="true"></span>${tabs.map(n =>
     `<a href="${n.to}" class="tab" data-view="${n.view}" aria-label="${n.label}">${icon(n.icon)}<span class="tab-label">${n.label}</span></a>`).join('')}`
@@ -396,7 +419,7 @@ function paintFrameLinks() {
   const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
       <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
     ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}
-    ${sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/ajustes?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
+    ${sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
   if (box.dataset.html !== html) {
     box.innerHTML = html
     box.dataset.html = html
@@ -405,9 +428,9 @@ function paintFrameLinks() {
 
 /** Acende o item da tela aberta, ajusta o título e a seta de voltar do celular. */
 function markNav() {
-  const v = route.view === 'instance' ? 'instances' : route.view
+  const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -415,14 +438,22 @@ function markNav() {
   const tabs = $$('#tabbar .tab')
   const i = tabs.findIndex(t => t.classList.contains('active'))
   $('#tabbar').style.setProperty('--i', Math.max(0, i))
-  // título e voltar (celular): telas abertas por "Mais" voltam para ele; abas de um número voltam ao menu dele
+  // título e voltar (celular): telas abertas por "Mais" voltam para ele; uma seção volta para a lista de seções
   let title = VIEW_TITLE[route.view] || 'Início'
   let back = null
   if (route.view === 'instance') {
-    const tab = TABS.flatMap(g => g.items).find(t => t[0] === route.tab)
-    title = route.menu ? route.name : tab ? tab[1] : route.name
-    back = route.menu ? '#/numeros' : href(route.name)
-  } else if (route.view === 'guide' || route.view === 'settings') back = '#/mais'
+    title = route.name
+    back = '#/numeros'
+  } else if (route.view === 'metrics') {
+    title = route.name
+    back = '#/'
+  } else if (route.view === 'automation' && route.sec) {
+    title = AUTO_SECTIONS.flatMap(g => g.items).find(t => t[0] === route.sec)?.[1] || title
+    back = '#/automacao'
+  } else if (route.view === 'bots' && route.sec) {
+    title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
+    back = route.sub ? `#/bots/${route.sec}` : '#/bots'
+  } else if (['guide', 'settings', 'bots'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -440,8 +471,8 @@ function renderMore() {
   const open = instances.filter(i => i.status === 'open').length
   const tile = (attrs, ic, label, cls = '') => `<${attrs.startsWith('href') ? 'a' : 'button type="button"'} class="more-tile ${cls}" ${attrs}>${icon(ic)}<span>${label}</span></${attrs.startsWith('href') ? 'a' : 'button'}>`
   $('#view').innerHTML = `<section class="view more">
-    <div class="more-card">${bolinho('greeting', 64)}<div class="who"><b>${esc(prefs.brand || 'Afiliado')}</b>
-      <small>${isGlobal() ? 'Acesso completo (API key)' : 'Acesso de um número'} · ${open} de ${instances.length} conectado${instances.length === 1 ? '' : 's'}</small></div></div>
+    <div class="more-card">${bolinho('greeting', 64)}<div class="who"><b>Afiliado</b>
+      <small>${isGlobal() ? 'Acesso completo' : 'Acesso de um número'} · ${open} de ${instances.length} conectado${instances.length === 1 ? '' : 's'}</small></div></div>
     <div><h4>Painel</h4><div class="more-grid">
       ${tile('href="#/guia"', 'help', 'Guia')}
       ${tile('href="#/ajustes"', 'sliders', 'Ajustes')}
@@ -451,8 +482,8 @@ function renderMore() {
     ${isGlobal() ? `<div><h4>Números</h4><div class="more-grid">
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
-      ${tile('href="#/automacao"', 'flow', 'Automação')}
-      ${tile('href="#/ajustes?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar')}
+      ${tile('href="#/bots"', 'bot', 'Bots')}
+      ${tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar')}
     </div></div>` : ''}
     <div><h4>Conta</h4><div class="more-grid">${tile('data-more="logout"', 'logout', 'Sair', 'quiet')}</div></div>
   </section>`
@@ -473,8 +504,14 @@ function renderMore() {
 
 async function render() {
   if (!apiKey) return
+  flushSaves()
+  const next = parseRoute()
+  if (next.redirect) {
+    history.replaceState(null, '', next.redirect)
+    return render()
+  }
   const prev = route
-  route = parseRoute()
+  route = next
   clearInterval(paneTimer)
   clearInterval(modalTimer)
   markNav()
@@ -486,7 +523,9 @@ async function render() {
     else if (route.view === 'instance') await renderInstance(prev)
     else if (route.view === 'overview') await renderOverview()
     else if (route.view === 'offers') await renderOffers()
-    else if (route.view === 'automation') await renderAutomation()
+    else if (route.view === 'automation') await renderAutomation(prev)
+    else if (route.view === 'bots') await renderBots(prev)
+    else if (route.view === 'metrics') await renderMetrics()
     else renderInstances()
   } catch (err) {
     toast(err.message)
@@ -502,18 +541,60 @@ function logoutPanel() {
   showLogin()
 }
 
+// login: usuário e senha da stack (PANEL_USER/PANEL_PASSWORD) viram uma sessão de 30 dias; a API key e o token
+// de um número continuam valendo pelo link de baixo (e são o único jeito quando a stack não tem senha)
+let loginMode = 'senha'
+function paintLoginMode() {
+  const key = loginMode === 'chave'
+  $('#login-pass').hidden = key
+  $('#login-key').hidden = !key
+  $('#login-user').required = !key
+  $('#login-senha').required = !key
+  $('#login-key').required = key
+  $('#login-alt').textContent = key ? 'Entrar com usuário e senha' : 'Entrar com a API key ou o token de um número'
+  $('#login-error').hidden = true
+}
+fetch('/api/login').then(r => r.json()).then(d => {
+  if (!d.senha) {
+    loginMode = 'chave'
+    $('#login-alt').hidden = true
+  }
+  paintLoginMode()
+}).catch(() => paintLoginMode())
+$('#login-alt').addEventListener('click', () => {
+  loginMode = loginMode === 'chave' ? 'senha' : 'chave'
+  paintLoginMode()
+  ;(loginMode === 'chave' ? $('#login-key') : $('#login-user')).focus()
+})
+
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault()
-  apiKey = $('#login-key').value.trim()
+  const btn = e.submitter || $('#login-form button[type=submit]')
+  btn.disabled = true
   try {
+    if (loginMode === 'chave') apiKey = $('#login-key').value.trim()
+    else {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ usuario: $('#login-user').value, senha: $('#login-senha').value })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'não deu para entrar')
+      apiKey = data.token
+    }
     await api('/instances')
     try { localStorage.setItem(KEY, apiKey) } catch {}
     $('#login-error').hidden = true
     $('#login-key').value = ''
+    $('#login-senha').value = ''
     await showPanel()
   } catch (err) {
-    $('#login-error').textContent = err.message
+    apiKey = ''
+    $('#login-error').textContent = err.message === 'chave inválida' ? 'Chave ou token inválido' : err.message
     $('#login-error').hidden = false
+  } finally {
+    btn.disabled = false
   }
 })
 
@@ -525,24 +606,16 @@ async function refreshInstances() {
 
 function renderInstances() {
   $('#view').innerHTML = `
-    <section class="view">
+    <section class="view narrow">
       <div class="view-head">
         <div><h1>Números</h1><p id="summary" class="muted"></p></div>
         ${isGlobal() ? `<button id="btn-new">${icon('plus')}Novo número</button>` : ''}
       </div>
       <div id="momo-say"></div>
-      <div class="toolbar">
-        <label class="search">${icon('search')}<input id="q" type="search" placeholder="Pesquisar nome ou número" value="${esc(listFilter.q)}" aria-label="Pesquisar"></label>
-        <select id="st-filter" aria-label="Status">
-          <option value="all">Todos os status</option>
-          ${Object.entries(STATUS).map(([k, s]) => `<option value="${k}" ${listFilter.status === k ? 'selected' : ''}>${s.label}</option>`).join('')}
-        </select>
-      </div>
-      <div id="grid" class="grid"></div>
+      <div id="grid" class="nlist"></div>
       <div id="empty" class="empty" hidden></div>
+      ${isGlobal() && instances.length ? hint('Aqui fica só a conexão. Grupos, status do WhatsApp e o comportamento de cada número estão em <a href="#/automacao">Automação</a>; os bots, em <a href="#/bots">Bots</a>.') : ''}
     </section>`
-  $('#q').addEventListener('input', e => { listFilter.q = e.target.value; updateList() })
-  $('#st-filter').addEventListener('change', e => { listFilter.status = e.target.value; updateList() })
   $('#btn-new')?.addEventListener('click', openCreate)
   $('#grid').addEventListener('click', onCardClick)
   updateList()
@@ -556,23 +629,23 @@ function renderInstances() {
 function updateList() {
   const grid = $('#grid')
   if (!grid) return
-  const q = listFilter.q.trim().toLowerCase()
-  const list = instances.filter(i =>
-    (listFilter.status === 'all' || i.status === listFilter.status) &&
-    (!q || [i.name, i.phone, i.profileName].some(v => String(v || '').toLowerCase().includes(q))))
   const open = instances.filter(i => i.status === 'open').length
-  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectado${open > 1 ? 's' : ''}` : 'Nenhum número ainda'
+  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectado${instances.length > 1 ? 's' : ''}` : 'Nenhum número ainda'
   const say = momoSays()
   $('#momo-say').innerHTML = say ? momoBox(say[0], say[1]) : ''
-  grid.innerHTML = list.map(card).join('')
+  const html = instances.map(card).join('')
+  if (grid.dataset.html !== html) {
+    grid.innerHTML = html
+    grid.dataset.html = html
+  }
   const empty = $('#empty')
-  empty.hidden = list.length > 0
+  empty.hidden = instances.length > 0
   if (!instances.length) {
     empty.innerHTML = `${bolinho('thinking', 80)}<p><strong>Vamos ligar o primeiro número?</strong></p>
       <p class="muted">Crie um número, leia o QR code com o celular e eu cuido do resto: captura das ofertas, envio no ritmo humano e reconexão.</p>
       ${isGlobal() ? '<button id="btn-new-empty">Novo número</button>' : ''}`
     $('#btn-new-empty')?.addEventListener('click', openCreate)
-  } else empty.innerHTML = '<p class="muted">Nenhum número com esse filtro.</p>'
+  }
 }
 
 function avatar(i, cls = '') {
@@ -580,64 +653,34 @@ function avatar(i, cls = '') {
   return `<span class="avatar ${cls}"><span>${initials(i.profileName || i.name)}</span>${pic}<span class="dot st-${esc(i.status)}"></span></span>`
 }
 
-function tokenRow(i) {
-  if (!i.token) return ''
-  const shown = revealed.has(i.name)
-  return `<div class="token-row" data-name="${esc(i.name)}">
-    <code class="tok">${esc(shown ? i.token : mask(i.token))}</code>
-    <button class="icon-btn" data-act="eye" title="${shown ? 'Esconder' : 'Mostrar'} token" aria-label="Mostrar token">${icon(shown ? 'eyeOff' : 'eye')}</button>
-    <button class="icon-btn" data-act="copy" title="Copiar token" aria-label="Copiar token">${icon('copy')}</button>
-  </div>`
-}
-
+/** Um número na lista: quem é, se está conectado e o botão que importa agora (conectar ou ver o QR). */
 function card(i) {
   const st = STATUS[i.status] || { label: i.status }
   const err = i.lastError && i.status !== 'open'
-  const sub = i.phone ? `+${i.phone}` : st.desc
-  const primary = i.status === 'open' ? '' : i.status === 'qr' || i.status === 'connecting'
-    ? `<a class="btn small" href="${href(i.name)}">${icon('qr')}Ver QR</a>`
-    : `<button class="small" data-act="connect">${icon('zap')}Conectar</button>`
-  return `
-  <article class="icard" data-name="${esc(i.name)}">
-    <header>
-      <a class="icard-name" href="${href(i.name)}">${esc(i.name)}</a>
-      <a class="icon-btn" href="${href(i.name, 'comportamento')}" title="Configurações" aria-label="Configurações de ${esc(i.name)}">${icon('gear')}</a>
-    </header>
-    ${tokenRow(i)}
-    <a class="icard-profile" href="${href(i.name)}">
-      ${avatar(i)}
-      <span class="who"><b>${esc(i.profileName || (i.phone ? 'Sem nome' : 'Não pareado'))}</b><small class="${err ? 'warn' : ''}">${err ? `${icon('alert')}${esc(i.lastError)}` : esc(sub)}</small></span>
-    </a>
-    <footer>
-      <span class="pill" title="Contatos">${icon('users')}${fmtNum(i.counts?.contacts)}</span>
-      <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
-      <span class="grow"></span>
-      ${primary}
-      ${isGlobal() ? `<button class="small danger" data-act="delete" title="Excluir">${icon('trash')}<span class="hide-sm">Excluir</span></button>` : ''}
-    </footer>
-  </article>`
+  const busy = i.status === 'qr' || i.status === 'connecting'
+  const sub = i.phone ? `+${i.phone}${i.profileName ? ` · ${i.profileName}` : ''}` : 'Ainda não pareado'
+  const primary = i.status === 'open' ? ''
+    : busy ? `<a class="btn small" href="${href(i.name)}">${icon('qr')}Ver QR</a>`
+      : `<button class="small" data-act="connect">${icon('zap')}Conectar</button>`
+  return `<div class="nrow" data-name="${esc(i.name)}">
+    <a class="nrow-main" href="${href(i.name)}">${avatar(i)}
+      <span class="who"><b>${esc(i.name)}</b><small class="${err ? 'warn' : ''}">${err ? `${icon('alert')}${esc(i.lastError)}` : esc(sub)}</small></span></a>
+    <span class="status st-${esc(i.status)}">${esc(st.label)}</span>
+    ${primary}
+    <a class="icon-btn" href="${href(i.name)}" aria-label="Abrir ${esc(i.name)}">${icon('chevron')}</a>
+  </div>`
 }
 
 async function onCardClick(e) {
-  const b = e.target.closest('button[data-act]')
+  const b = e.target.closest('button[data-act="connect"]')
   if (!b) return
   const name = b.closest('[data-name]').dataset.name
-  const i = instances.find(x => x.name === name)
-  const act = b.dataset.act
-  if (act === 'eye') {
-    revealed.has(name) ? revealed.delete(name) : revealed.add(name)
-    return updateList()
-  }
-  if (act === 'copy') return copy(i.token, 'Token copiado')
   b.disabled = true
   try {
-    if (act === 'connect') {
-      await api(`/instances/${enc(name)}/connect`, { method: 'POST' })
-      location.hash = href(name)
-    } else if (act === 'delete') await deleteInstance(name)
+    await api(`/instances/${enc(name)}/connect`, { method: 'POST' })
+    location.hash = href(name)
   } catch (err) {
     toast(err.message)
-  } finally {
     b.disabled = false
   }
 }
@@ -764,55 +807,29 @@ function openCreate() {
   })
 }
 
-// --- página de um número ---
+// --- página de um número: só a conexão (QR, código, pausar, deslogar e excluir) ---
 
-// Abas de um número, agrupadas pelo que respondem: o que está acontecendo, o WhatsApp em si, como ele se
-// comporta e para onde mandar os eventos. No celular viram uma lista de cima para baixo (menu do número).
-const TABS = [
-  { items: [['dashboard', 'Painel', 'home', 'QR code, token e teste de envio'], ['metricas', 'Métricas', 'chart', 'Envios, recebidas e grupos por dia']] },
-  { group: 'WhatsApp', items: [['grupos', 'Grupos', 'users', 'IDs e grupos acompanhados'], ['status', 'Status', 'story', 'Postar stories no número']] },
-  { group: 'Comportamento', items: [['comportamento', 'Ritmo e ajustes', 'sliders', 'Ritmo humano, ligações, online e leitura'], ['proxy', 'Proxy', 'globe', 'Sair por outro IP']] },
-  { group: 'Integrações', items: [['webhook', 'Webhook', 'link', 'Avisa o n8n a cada mensagem'], ['websocket', 'WebSocket', 'plug', 'Eventos em tempo real'], ['n8n', 'Bot n8n', 'zap', 'Responde pelo fluxo do n8n'], ['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }
-]
-
-async function renderInstance(prev) {
+async function renderInstance() {
   const inst = instances.find(i => i.name === route.name)
   if (!inst) {
     $('#view').innerHTML = `<section class="view"><div class="empty">${bolinho('thinking', 72)}<p><b>Número "${esc(route.name)}" não encontrado.</b></p><a class="btn" href="#/numeros">Voltar aos números</a></div></section>`
     return
   }
-  // no celular, o endereço sem aba mostra o menu do número; no notebook vai direto para o Painel
-  const phone = window.matchMedia('(max-width: 767px)').matches
-  const menu = route.menu && phone
-  // mesmo número: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
-  const same = prev?.view === 'instance' && prev.name === route.name && $('#pane')
-  if (!same) {
-    $('#view').innerHTML = `<section class="view">
-      <a href="#/numeros" class="back hide-sm">${icon('back')}Números</a>
-      <div class="ihead" id="ihead"></div>
-      <div class="ipage" id="ipage">
-        <aside class="side">
-          <nav class="side-nav" id="side-nav">
-            ${TABS.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
-              ${g.items.map(([k, label, ic]) => `<a href="${href(inst.name, k)}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}
-          </nav>
-        </aside>
-        <div class="imenu">${TABS.map(g => `<div class="imenu-group">${g.group ? `<h4>${g.group}</h4>` : ''}<div class="imenu-rows">
-          ${g.items.map(([k, label, ic, desc]) => `<a class="imenu-row" href="${href(inst.name, k)}"><span class="imenu-ico">${icon(ic)}</span>
-            <span class="imenu-text"><b>${label}</b><small>${desc}</small></span>${icon('chevron')}</a>`).join('')}</div></div>`).join('')}</div>
-        <section class="pane" id="pane"></section>
-      </div></section>`
-    scrollTop()
-  }
-  $('#ipage').classList.toggle('menu-mode', menu)
+  $('#view').innerHTML = `<section class="view narrow">
+    <a href="#/numeros" class="back hide-sm">${icon('back')}Números</a>
+    <div class="ihead" id="ihead"></div>
+    <div class="card" id="dash-status"></div>
+    ${isGlobal() ? `<div class="links-row">
+      <a class="link-card" href="#/automacao?n=${enc(inst.name)}">${icon('flow')}<span><b>Automação deste número</b><small>Grupos, status do WhatsApp e comportamento</small></span>${icon('chevron')}</a>
+      <a class="link-card" href="#/metricas/${enc(inst.name)}">${icon('chart')}<span><b>Métricas</b><small>O que ele fez por dia</small></span>${icon('chevron')}</a>
+    </div>
+    <div class="card danger-zone"><div class="card-title"><b>Excluir número</b></div>
+      ${hint('Desloga o número e apaga as configurações, contatos e bots dele. Não tem volta.')}
+      <div class="row-end"><button class="danger small" id="btn-delete">${icon('trash')}Excluir</button></div></div>` : ''}
+  </section>`
   updateSideHead(inst)
-  for (const a of $$('#side-nav a')) a.classList.toggle('active', a.dataset.tab === route.tab)
-  if (menu) return
-  const pane = $('#pane')
-  pane.innerHTML = '<p class="muted pad">Carregando…</p>'
-  const fn = TAB_RENDER[route.tab] || TAB_RENDER.dashboard
-  await fn(inst, pane)
-  if (same && phone) scrollTop()
+  updateDashboard(inst)
+  $('#btn-delete')?.addEventListener('click', () => deleteInstance(inst.name).catch(err => toast(err.message)))
 }
 
 /** Cabeçalho do número: foto, nome, status e o atalho que importa agora (conectar ou ver o QR). */
@@ -821,9 +838,8 @@ function updateSideHead(inst) {
   if (!el) return
   const st = STATUS[inst.status] || { label: inst.status }
   const busy = inst.status === 'qr' || inst.status === 'connecting'
-  const act = inst.status === 'open' ? ''
-    : busy ? (route.tab === 'dashboard' && !route.menu ? '' : `<a class="btn small" href="${href(inst.name, 'dashboard')}">${icon('qr')}Ver QR</a>`)
-      : `<button class="small" data-ihead="connect">${icon('zap')}Conectar</button>`
+  // na página do número, o cartão da conexão já tem o botão
+  const act = inst.status === 'open' || busy || route.view === 'instance' ? '' : `<button class="small" data-ihead="connect">${icon('zap')}Conectar</button>`
   const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.profilePicUrl}|${act}`
   if (el.dataset.key === key) return
   el.dataset.key = key
@@ -833,7 +849,7 @@ function updateSideHead(inst) {
     e.target.disabled = true
     try {
       await api(`/instances/${enc(inst.name)}/connect`, { method: 'POST' })
-      location.hash = href(inst.name, 'dashboard')
+      await tick()
     } catch (err) {
       toast(err.message)
       e.target.disabled = false
@@ -905,68 +921,7 @@ function onSubmit(form, fn) {
 
 const resultBox = (ok, text) => `<div class="result ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✕'} ${esc(text)}</div>`
 
-// --- Dashboard ---
-
-async function tabDashboard(inst, pane) {
-  const curl = `curl -X POST ${location.origin}/message/sendText/${inst.name} \\
-  -H "apikey: ${inst.token || 'TOKEN'}" -H "content-type: application/json" \\
-  -d '{"number":"5511999990000","text":"Olá!"}'`
-  pane.innerHTML = `
-    ${paneHead('Painel', 'Estado do número, QR code e os dados para usar a API.')}
-    <div class="card" id="dash-status"></div>
-    <div class="stats" id="dash-stats">${['Contatos', 'Mensagens', 'Últimas 24h', 'Bots ativos'].map(l => `<div class="stat"><b>–</b><small>${l}</small></div>`).join('')}</div>
-    <div class="cols-2">
-    <div class="card">
-      <div class="card-title">${icon('key')}<b>Token do número</b></div>
-      ${hint('Use no cabeçalho <code>apikey</code> das chamadas deste número (rotas no formato da Evolution). Ele só dá acesso a este número.')}
-      ${tokenRow(inst) || '<p class="muted">Entre com a API key global para ver o token.</p>'}
-      <div class="row-end">${isGlobal() ? '<button class="ghost small" id="btn-regen">Gerar novo token</button>' : ''}</div>
-      <details><summary class="hint">Exemplo: enviar uma mensagem</summary><pre>${esc(curl)}</pre></details>
-    </div>
-    <form class="card" id="send-form">
-      <div class="card-title">${icon('send')}<b>Mensagem de teste</b></div>
-      ${hint('Confere se o envio funciona. Vai no ritmo humano: abre a conversa, mostra "digitando..." e envia. Leva alguns segundos de propósito.')}
-      <div class="row">
-        <input name="number" placeholder="5511999990000" inputmode="tel" required aria-label="Número">
-        <input name="text" value="Teste ✅" required aria-label="Mensagem">
-      </div>
-      <div class="row-end"><button type="submit">${icon('send')}Enviar</button></div>
-    </form>
-    </div>
-    ${isGlobal() ? `<div class="card danger-zone"><div class="card-title"><b>Zona de perigo</b></div>
-      ${hint('Excluir desloga o número e apaga as configurações, contatos e bots dele.')}
-      <div class="row-end"><button class="danger" id="btn-delete">${icon('trash')}Excluir número</button></div></div>` : ''}`
-  updateDashboard(inst)
-  api(`/instances/${enc(inst.name)}/stats`).then(s => {
-    const vals = [s.contacts, s.messages, s.messages24h, s.botSessions]
-    $$('#dash-stats .stat b').forEach((b, i) => (b.textContent = fmtNum(vals[i])))
-  }).catch(() => {})
-  pane.querySelector('.token-row')?.addEventListener('click', e => {
-    const b = e.target.closest('button[data-act]')
-    if (!b) return
-    if (b.dataset.act === 'copy') return copy(inst.token, 'Token copiado')
-    revealed.has(inst.name) ? revealed.delete(inst.name) : revealed.add(inst.name)
-    tabDashboard(inst, pane)
-  })
-  $('#btn-regen')?.addEventListener('click', async () => {
-    if (!confirm('Gerar um token novo? O token atual para de funcionar na hora (n8n, sistemas que usam ele).')) return
-    try {
-      const { token } = await api(`/instances/${enc(inst.name)}/token`, { method: 'POST' })
-      inst.token = token
-      revealed.add(inst.name)
-      toast('Token novo gerado')
-      tabDashboard(inst, pane)
-    } catch (err) {
-      toast(err.message)
-    }
-  })
-  $('#btn-delete')?.addEventListener('click', () => deleteInstance(inst.name).catch(err => toast(err.message)))
-  onSubmit($('#send-form'), async e => {
-    const f = new FormData(e.target)
-    await api(`/instances/${enc(inst.name)}/messages/text`, { method: 'POST', body: { number: f.get('number'), text: f.get('text') } })
-    toast('Mensagem enviada')
-  })
-}
+// --- conexão (QR code, código de pareamento e ações) ---
 
 const DASH_ACTIONS = {
   connect: ['zap', 'Conectar', 'Liga o número. Se já foi pareado, reconecta sem QR.'],
@@ -1083,7 +1038,7 @@ async function tabComportamento(inst, pane) {
   const custom = s.timing || {}
   const shown = k => (custom[k] === undefined ? '' : MS_KEYS(k) ? custom[k] / 1000 : custom[k])
   pane.innerHTML = `
-    ${paneHead('Ritmo e ajustes', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
+    ${paneHead('Comportamento', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.', saveBadge)}
     <form id="set-form" class="stack">
       <div class="cols-2 top">
       <div class="card">
@@ -1109,7 +1064,6 @@ async function tabComportamento(inst, pane) {
         </details>
       </div>
       </div>
-      <div class="row-end sticky-actions"><button type="submit">Salvar</button></div>
     </form>
     ${momoBox('oi', 'Também cuido do resto: uma mensagem por vez, limite de contatos novos por dia e respostas em sequência sem esperar de novo. Os limites do servidor estão em <a href="#/ajustes">Ajustes › Este servidor</a>.')}`
   const form = $('#set-form')
@@ -1132,57 +1086,12 @@ async function tabComportamento(inst, pane) {
   $('#timing-clear').addEventListener('click', () => { for (const el of $$('input[data-key]', form)) el.value = ''; placeholders() })
   form.rejectCall.addEventListener('change', e => $('#msgcall').classList.toggle('dim', !e.target.checked))
   form.alwaysOnline.addEventListener('change', e => e.target.closest('.trow').classList.toggle('warn', e.target.checked))
-  onSubmit(form, async () => {
+  $('#timing-clear').addEventListener('click', () => form.pace[0]?.dispatchEvent(new Event('change', { bubbles: true })))
+  autoSave(form, async () => {
     const body = Object.fromEntries(SETTINGS_INFO.map(([k, , , kind]) => [k, kind === 'text' ? form[k].value : form[k].checked]))
     body.pace = form.pace.value
     body.timing = { ...timingValues(), typingPauses: form.typingPauses.checked }
     await api(`/instances/${enc(inst.name)}/settings`, { method: 'PUT', body })
-    toast('Configurações salvas')
-  })
-}
-
-// --- Configurações › Proxy ---
-
-async function tabProxy(inst, pane) {
-  const p = await api(`/instances/${enc(inst.name)}/proxy`)
-  const protocols = info?.proxyProtocols || ['http', 'https', 'socks4', 'socks5']
-  pane.innerHTML = `
-    ${paneHead('Proxy', 'O tráfego do WhatsApp deste número sai pelo IP do proxy. Útil quando há vários números na mesma VM: o WhatsApp vê IPs diferentes.')}
-    <form class="card" id="px-form">
-      ${toggleRow('enabled', 'Usar proxy', 'Ligado, a próxima conexão já sai pelo proxy. Prefira proxies residenciais ou móveis do mesmo país do número.', p.enabled)}
-      <div class="grid-2">
-        <label class="field"><span>Protocolo</span><select name="protocol">${protocols.map(x => `<option ${p.protocol === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-        <label class="field"><span>Host *</span><input name="host" value="${esc(p.host || '')}" placeholder="proxy.exemplo.com" autocapitalize="off"></label>
-        <label class="field"><span>Porta *</span><input name="port" value="${esc(p.port || '')}" placeholder="8080" inputmode="numeric"></label>
-        <label class="field"><span>Usuário</span><input name="username" value="${esc(p.username || '')}" autocomplete="off" autocapitalize="off"></label>
-        <label class="field"><span>Senha</span><input name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? '•••••••• salva (vazio = manter)' : ''}"></label>
-      </div>
-      <div id="px-result"></div>
-      <div class="row-end"><button type="button" class="ghost" id="px-test">Testar</button><button type="submit">Salvar</button></div>
-    </form>`
-  const form = $('#px-form')
-  const values = () => ({ enabled: form.enabled.checked, protocol: form.protocol.value, host: form.host.value.trim(), port: form.port.value.trim(), username: form.username.value.trim(), password: form.password.value })
-  $('#px-test').addEventListener('click', async e => {
-    e.target.disabled = true
-    $('#px-result').innerHTML = '<p class="muted">Testando…</p>'
-    try {
-      const r = await api(`/instances/${enc(inst.name)}/proxy/test`, { method: 'POST', body: values() })
-      $('#px-result').innerHTML = resultBox(r.ok, r.ok ? `Funcionando: o IP de saída é ${r.ip} (${r.ms} ms)` : `Falhou: ${r.error}`)
-    } catch (err) {
-      $('#px-result').innerHTML = resultBox(false, err.message)
-    }
-    e.target.disabled = false
-  })
-  onSubmit(form, async () => {
-    await api(`/instances/${enc(inst.name)}/proxy`, { method: 'PUT', body: values() })
-    const live = instances.find(i => i.name === inst.name)?.status === 'open'
-    $('#px-result').innerHTML = live
-      ? `<div class="result">Proxy salvo. Ele passa a valer quando a conexão reabrir. <button type="button" class="small ghost" id="px-restart">Reiniciar agora</button></div>`
-      : resultBox(true, 'Proxy salvo. Vale na próxima conexão.')
-    $('#px-restart')?.addEventListener('click', async () => {
-      await api(`/instances/${enc(inst.name)}/restart`, { method: 'POST' }).catch(err => toast(err.message))
-      toast('Reiniciando com o proxy')
-    })
   })
 }
 
@@ -1313,15 +1222,15 @@ async function tabBots(type, inst, pane) {
   }
   const mine = sessions.filter(s => s.type === type)
   pane.innerHTML = `
-    ${paneHead(esc(t.label), esc(t.desc), `<a class="btn" href="${href(inst.name, type, 'novo')}">${icon('plus')}Novo bot</a>`)}
+    ${paneHead(esc(t.label), esc(t.desc), `<a class="btn" href="${botHref(type, 'novo')}">${icon('plus')}Novo bot</a>`)}
     ${type === 'openai' ? credsCard(creds) : ''}
     <div class="card">
       <div class="card-title">${icon('bot')}<b>Bots</b></div>
       ${bots.length ? `<div class="list" id="bot-list">${bots.map(b => `
         <div class="list-row" data-id="${b.id}">
-          <a class="grow" href="${href(inst.name, type, String(b.id))}"><b>${esc(b.description || `${t.label} #${b.id}`)}</b><small class="hint">${esc(triggerSummary(b))}</small></a>
+          <a class="grow" href="${botHref(type, String(b.id))}"><b>${esc(b.description || `${t.label} #${b.id}`)}</b><small class="hint">${esc(triggerSummary(b))}</small></a>
           <input type="checkbox" class="switch" data-toggle ${b.enabled ? 'checked' : ''} aria-label="Ativo" title="Ativo">
-          <a class="icon-btn" href="${href(inst.name, type, String(b.id))}" aria-label="Editar">${icon('chevron')}</a>
+          <a class="icon-btn" href="${botHref(type, String(b.id))}" aria-label="Editar">${icon('chevron')}</a>
         </div>`).join('')}</div>`
         : `<p class="muted">Nenhum bot ${esc(t.label)} ainda. ${type === 'openai' && !creds.length ? 'Cadastre uma credencial acima e depois crie o bot.' : 'Crie um em <b>Novo bot</b>.'}</p>`}
       ${hint('Ordem de escolha numa conversa nova: primeiro os bots com palavra-chave que combina, depois o que responde "todas". Uma conversa fica com um bot só até encerrar.')}
@@ -1409,11 +1318,11 @@ function botForm(inst, pane, type, bot, creds) {
   const trig = bot?.trigger_type || 'keyword'
   const ops = info.bots.triggerOperators
   if (route.sub !== 'novo' && !bot) {
-    pane.innerHTML = `<p class="muted">Bot não encontrado. <a href="${href(inst.name, type)}">Voltar</a></p>`
+    pane.innerHTML = `<p class="muted">Bot não encontrado. <a href="${botHref(type)}">Voltar</a></p>`
     return
   }
   pane.innerHTML = `
-    <a class="back" href="${href(inst.name, type)}">${icon('back')}${esc(t.label)}</a>
+    <a class="back" href="${botHref(type)}">${icon('back')}${esc(t.label)}</a>
     ${paneHead(bot ? esc(bot.description || `${t.label} #${bot.id}`) : `Novo bot ${esc(t.label)}`, esc(t.desc))}
     <form id="bot-form" class="stack">
       <div class="card">
@@ -1433,7 +1342,7 @@ function botForm(inst, pane, type, bot, creds) {
       <div class="card">
         <div class="card-title">${icon('plug')}<b>Configuração do ${esc(t.label)}</b></div>
         ${t.fields.map(f => fieldHtml(f, cfg[f.key], { hasSecret: bot?.hasSecret?.[f.key], creds })).join('')}
-        ${type === 'openai' && !creds.length ? `<p class="warn-box">${icon('alert')}Cadastre uma credencial em <a href="${href(inst.name, 'openai')}">OpenAI › Credenciais</a> primeiro.</p>` : ''}
+        ${type === 'openai' && !creds.length ? `<p class="warn-box">${icon('alert')}Cadastre uma credencial em <a href="${botHref('openai')}">OpenAI › Credenciais</a> primeiro.</p>` : ''}
       </div>
       <details class="card" ${bot ? '' : 'open'}>
         <summary><b>Opções gerais</b><span class="hint"> · tempo de espera, palavra para sair, pausa quando humano responde…</span></summary>
@@ -1466,14 +1375,14 @@ function botForm(inst, pane, type, bot, creds) {
       ? await api(`/instances/${n}/bots/${bot.id}`, { method: 'PUT', body })
       : await api(`/instances/${n}/bots`, { method: 'POST', body })
     toast(bot ? 'Bot salvo' : 'Bot criado')
-    location.hash = bot ? href(inst.name, type) : href(inst.name, type, String(saved.id))
+    location.hash = bot ? botHref(type) : botHref(type, String(saved.id))
   })
   $('#bot-del')?.addEventListener('click', async () => {
     if (!confirm('Excluir este bot? As conversas com ele são encerradas.')) return
     try {
       await api(`/instances/${n}/bots/${bot.id}`, { method: 'DELETE' })
       toast('Bot excluído')
-      location.hash = href(inst.name, type)
+      location.hash = botHref(type)
     } catch (err) {
       toast(err.message)
     }
@@ -1495,8 +1404,8 @@ function botForm(inst, pane, type, bot, creds) {
 async function tabGroups(inst, pane) {
   const name = inst.name
   pane.innerHTML = `
-    ${paneHead('Grupos', '<b>Acompanhar</b> marca o grupo como fonte (ex.: grupo de ofertas de onde a automação captura). Os eventos das mensagens desses grupos levam <code>watched: true</code>. Toque no ID para copiar.',
-      '<button type="button" class="ghost" id="gr-refresh">Atualizar lista</button>')}
+    ${paneHead('Grupos', 'Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles vai para o n8n e entra na fila. Salva na hora. Toque no ID para copiar.',
+      '<button type="button" class="ghost small" id="gr-refresh">Atualizar lista</button>')}
     <div class="card">
       ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o n8n.', inst.onlyWatchedGroups)}
       <input id="gr-search" type="search" placeholder="Buscar grupo pelo nome ou ID" autocomplete="off">
@@ -1584,12 +1493,12 @@ const STATUS_KINDS = { text: ['Texto', 'chat'], image: ['Imagem', 'image'], vide
 async function tabStatus(inst, pane) {
   const n = enc(inst.name)
   const s = await api(`/instances/${n}/settings`)
-  const head = paneHead('Status', 'Poste status (stories) neste número: texto com fundo colorido, foto, vídeo ou áudio de voz. Aparece para os seus contatos, igual a postar pelo celular.')
+  const head = `<div class="sub-head"><h3>Postar na mão</h3>${hint('Texto com fundo colorido, foto, vídeo ou áudio de voz. Aparece para os seus contatos, igual a postar pelo celular.')}</div>`
   if (!s.statusEnabled) {
     pane.innerHTML = `${head}
       <div class="card center-card">${bolinho('sleeping', 80)}
         <p><b>Postar status está desligado neste número.</b></p>
-        ${hint('Fica desligado por padrão para ninguém postar sem querer. Ligando, a aba e a rota <code>/message/sendStatus</code> passam a funcionar.')}
+        ${hint('Fica desligado por padrão para ninguém postar sem querer. Não afeta o status automático das ofertas.')}
         <button id="st-enable">${icon('story')}Ligar postar status</button></div>`
     $('#st-enable').addEventListener('click', async e => {
       e.target.disabled = true
@@ -1697,17 +1606,166 @@ async function tabStatus(inst, pane) {
   })
 }
 
-const TAB_RENDER = {
-  dashboard: tabDashboard,
-  metricas: (i, p) => (isGlobal() ? tabMetricas(i, p) : (p.innerHTML = '<div class="card"><p class="muted">As métricas precisam da API_KEY global.</p></div>')),
-  comportamento: tabComportamento,
-  proxy: tabProxy,
-  webhook: (i, p) => tabEvents('webhook', i, p),
-  websocket: (i, p) => tabEvents('websocket', i, p),
-  grupos: tabGroups,
-  status: tabStatus,
-  n8n: (i, p) => tabBots('n8n', i, p),
-  openai: (i, p) => tabBots('openai', i, p)
+// --- telas com um número escolhido em cima e as seções ao lado (Automação e Bots) ---
+
+const NUM_KEY = 'afiliado.num'
+let selNum = ''
+try { selNum = localStorage.getItem(NUM_KEY) || '' } catch {}
+function pickNum(name) {
+  selNum = name
+  try { localStorage.setItem(NUM_KEY, name) } catch {}
+}
+const currentNum = () => instances.find(i => i.name === selNum) || instances[0] || null
+
+// texto pequeno embaixo do nome na fileira de números (a Automação mostra se posta e se lê)
+let pickerRole = null
+
+/** Fileira de números: tocar escolhe de qual número é a tela. Repinta só quando algo mudou. */
+function paintNumPicker() {
+  const box = $('#num-pick')
+  if (!box) return
+  const cur = currentNum()
+  const html = instances.map(i => `<button type="button" role="tab" class="np${i.name === cur?.name ? ' on' : ''}" data-num="${esc(i.name)}" aria-selected="${i.name === cur?.name}">
+      ${avatar(i, 'sm')}<span class="np-text"><b>${esc(i.name)}</b><small>${pickerRole ? pickerRole(i) : esc(STATUS[i.status]?.label || i.status)}</small></span></button>`).join('')
+  if (box.dataset.html !== html) {
+    box.innerHTML = html
+    box.dataset.html = html
+  }
+}
+
+/**
+ * Moldura da Automação e de Bots: título, fileira de números, seções ao lado (notebook) ou em lista
+ * (celular, quando nenhuma seção está aberta) e o painel da seção. Devolve o painel, ou null no menu do celular.
+ */
+function workspace({ view, title, desc, extra = '', base, sections, sec, prev, role = null }) {
+  pickerRole = role
+  const phone = window.matchMedia('(max-width: 767px)').matches
+  const menu = !sec && phone
+  const same = prev?.view === view && $('#pane')
+  if (!same) {
+    $('#view').innerHTML = `<section class="view ws">
+      <div class="view-head"><div><h1>${title}</h1><p class="muted">${desc}</p></div><div class="head-actions" id="ws-extra">${extra}</div></div>
+      ${instances.length ? '<div class="num-pick" id="num-pick" role="tablist" aria-label="Número"></div>' : ''}
+      <div class="ipage" id="ipage">
+        <aside class="side"><nav class="side-nav" id="side-nav">${sections.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
+          ${g.items.map(([k, label, ic]) => `<a href="${base}/${k}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}</nav></aside>
+        <div class="imenu">${sections.map(g => `<div class="imenu-group">${g.group ? `<h4>${g.group}</h4>` : ''}<div class="imenu-rows">
+          ${g.items.map(([k, label, ic, d]) => `<a class="imenu-row" href="${base}/${k}"><span class="imenu-ico">${icon(ic)}</span>
+            <span class="imenu-text"><b>${label}</b><small>${d}</small></span>${icon('chevron')}</a>`).join('')}</div></div>`).join('')}</div>
+        <section class="pane" id="pane"></section>
+      </div></section>`
+    $('#num-pick')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-num]')
+      if (!b || b.dataset.num === currentNum()?.name) return
+      flushSaves()
+      pickNum(b.dataset.num)
+      paintNumPicker()
+      render()
+    })
+    scrollTop()
+  }
+  paintNumPicker()
+  $('#ipage').classList.toggle('menu-mode', menu)
+  const key = sec || sections[0].items[0][0]
+  for (const a of $$('#side-nav a')) a.classList.toggle('active', a.dataset.tab === key)
+  if (menu) return null
+  const pane = $('#pane')
+  pane.innerHTML = '<p class="muted pad">Carregando…</p>'
+  if (same && phone) scrollTop()
+  return { pane, key }
+}
+
+/** Sem número nenhum ainda: a seção do número mostra o atalho para conectar o primeiro. */
+const noNumber = pane => (pane.innerHTML = `<div class="empty">${bolinho('thinking', 64)}<p><b>Nenhum número ainda.</b></p><a class="btn" href="#/numeros?novo=1">Conectar um número</a></div>`)
+
+// --- salvar sozinho: cada campo salva ao mudar (texto e número: quando você para de digitar) ---
+
+const saveQueue = new Set()
+/** Salva na hora o que ainda estava esperando (ao trocar de tela ou de número). */
+function flushSaves() {
+  for (const run of [...saveQueue]) run()
+}
+
+function saveState(state, msg = '') {
+  for (const el of $$('.save-state')) {
+    el.dataset.state = state
+    el.innerHTML = state === 'saving' ? 'Salvando…' : state === 'ok' ? `${icon('check')}${msg || 'Salvo'}` : `${icon('alert')}${esc(msg)}`
+  }
+}
+const saveBadge = '<span class="save-state" data-state="idle">Salva sozinho</span>'
+
+/** Liga o salvar sozinho num formulário: save(nomes) recebe os campos que mudaram e lê os valores na hora. */
+function autoSave(form, save, okMsg) {
+  const dirty = new Set()
+  let timer = null
+  const run = async () => {
+    clearTimeout(timer)
+    saveQueue.delete(run)
+    if (!dirty.size) return
+    const names = [...dirty]
+    dirty.clear()
+    saveState('saving')
+    try {
+      await save(names)
+      saveState('ok', okMsg)
+    } catch (err) {
+      saveState('bad', err.message)
+      toast(err.message)
+    }
+  }
+  const mark = (el, wait) => {
+    if (!el.name || 'nosave' in el.dataset) return
+    dirty.add(el.name)
+    saveQueue.add(run)
+    clearTimeout(timer)
+    timer = setTimeout(run, wait)
+  }
+  const typing = 'input:not([type]), input[type=text], input[type=number], input[type=url], input[type=tel], input[type=password], input[type=time], textarea'
+  form.addEventListener('input', e => { if (e.target.matches(typing) && !('lazy' in e.target.dataset)) mark(e.target, 900) })
+  form.addEventListener('change', e => mark(e.target, 0))
+  form.addEventListener('submit', e => {
+    e.preventDefault()
+    run()
+  })
+  return run
+}
+
+// --- Bots: atendem quem fala com o número fora dos grupos ---
+
+const BOT_SECTIONS = [{ items: [['n8n', 'Bot n8n', 'zap', 'Responde pelo fluxo do n8n'], ['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }]
+const botHref = (type, sub) => `#/bots/${type}${sub ? `/${enc(sub)}` : ''}`
+
+async function renderBots(prev) {
+  await refreshInstances()
+  const ws = workspace({
+    view: 'bots',
+    title: 'Bots',
+    desc: 'Respondem sozinhos quem chama o número no privado. Não mexem nos grupos nem nas ofertas.',
+    base: '#/bots',
+    sections: BOT_SECTIONS,
+    sec: route.sec,
+    prev
+  })
+  if (!ws) return
+  const inst = currentNum()
+  if (!inst) return noNumber(ws.pane)
+  await tabBots(ws.key, inst, ws.pane)
+}
+
+// --- Métricas de um número (aberta pelos cartões do Início) ---
+
+async function renderMetrics() {
+  const inst = instances.find(i => i.name === route.name)
+  if (!inst) {
+    $('#view').innerHTML = `<section class="view"><div class="empty">${bolinho('thinking', 72)}<p><b>Número "${esc(route.name)}" não encontrado.</b></p><a class="btn" href="#/">Voltar ao Início</a></div></section>`
+    return
+  }
+  $('#view').innerHTML = `<section class="view af">
+    <a href="#/" class="back hide-sm">${icon('back')}Início</a>
+    <div class="ihead" id="ihead"></div>
+    <section class="pane" id="pane"></section></section>`
+  updateSideHead(inst)
+  await tabMetricas(inst, $('#pane'))
 }
 
 // --- guia ---
@@ -1719,26 +1777,16 @@ function renderGuide() {
     ['Começando em 3 passos', `
       <ol class="steps" style="color:inherit">
         <li>Em <b>Números</b>, toque em <b>Novo número</b> e dê um nome (ex.: <code>leitor-1</code>).</li>
-        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR do <b>Painel</b> do número.</li>
-        <li>Em <b>Grupos</b>, ligue <b>Acompanhar</b> nos grupos de ofertas, e em <b>Automação</b> escolha o número que posta e o grupo de destino.</li>
+        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR que aparece no painel.</li>
+        <li>Em <b>Automação</b>, escolha o número em cima: em <b>Grupos</b> ligue <b>Acompanhar</b> nos grupos de ofertas e em <b>Envio</b> diga qual número posta e em qual grupo.</li>
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
-        <tr><td><b>Início</b></td><td>Ofertas capturadas, postadas e na fila, a saúde da automação, o seu grupo e um cartão por número.</td></tr>
-        <tr><td><b>Ofertas</b></td><td>A fila completa com a prévia no formato do WhatsApp: postar agora, descartar e voltar para a fila.</td></tr>
-        <tr><td><b>Números</b></td><td>Os números de WhatsApp ligados ao painel (leitores e o que posta).</td></tr>
-        <tr><td><b>Automação</b></td><td>Número que posta, grupo de destino, ritmo, horário, status do WhatsApp, tags e cookies das contas de afiliado.</td></tr>
-      </table>`],
-    ['Dentro de um número', `<table>
-        <tr><td><b>Painel</b></td><td>Status, QR code, contadores, token do número e teste de envio.</td></tr>
-        <tr><td><b>Métricas</b></td><td>Envios, recebidas, entradas e saídas nos grupos e ofertas, por dia.</td></tr>
-        <tr><td><b>Grupos</b></td><td>Todos os grupos com o ID para copiar e a chave <b>Acompanhar</b> (de onde as ofertas são capturadas).</td></tr>
-        <tr><td><b>Status</b></td><td>Posta status (stories): texto com fundo colorido, foto, vídeo ou áudio. Liga em Ritmo e ajustes › Postar status.</td></tr>
-        <tr><td><b>Ritmo e ajustes</b></td><td>O <b>ritmo humano</b> (rápido, natural ou calmo), rejeitar ligações, ignorar grupos, sempre online, marcar como lida e histórico.</td></tr>
-        <tr><td><b>Proxy</b></td><td>Sair por outro IP (HTTP ou SOCKS), com botão de teste.</td></tr>
-        <tr><td><b>Webhook</b></td><td>Avisa uma URL (o n8n) a cada evento. "Por eventos" separa uma URL por evento; "Base64" manda as mídias junto.</td></tr>
-        <tr><td><b>WebSocket</b></td><td>Os mesmos eventos por uma conexão aberta em <code>/ws</code>.</td></tr>
-        <tr><td><b>Bot n8n</b> e <b>Bot OpenAI</b></td><td>Respondem conversas sozinhos, com gatilho por palavra-chave, no envio humano do painel.</td></tr>
+        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a sincronia com o n8n, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
+        <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. As ofertas com mais de 7 dias são apagadas sozinhas.</td></tr>
+        <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
+        <tr><td><b>Automação</b></td><td>Escolha o número em cima e veja tudo dele: envio, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: ritmo e horário, contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies) e o fluxo do n8n. Tudo salva sozinho.</td></tr>
+        <tr><td><b>Bots</b></td><td>Bot n8n e Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
       <ul>
@@ -1760,7 +1808,7 @@ function renderGuide() {
         <tr><td><code>/message/*</code></td><td>sendText, sendMedia, sendWhatsAppAudio, sendSticker, sendLocation, sendContact, sendPoll, sendReaction</td></tr>
         <tr><td><code>/chat/*</code></td><td>whatsappNumbers, markMessageAsRead, archiveChat, findChats, findContacts, findMessages, sendPresence, getBase64FromMediaMessage…</td></tr>
         <tr><td><code>/group/*</code></td><td>create, fetchAllGroups, participants, updateParticipant, inviteCode, leaveGroup…</td></tr>
-        <tr><td><code>/webhook</code> <code>/websocket</code> <code>/settings</code> <code>/proxy</code></td><td>set e find</td></tr>
+        <tr><td><code>/webhook</code> <code>/websocket</code> <code>/settings</code></td><td>set e find</td></tr>
         <tr><td><code>/openai</code> <code>/n8n</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
         <tr><td><code>/api/instances/*</code></td><td>a API simples (a que este painel usa) continua valendo</td></tr>
         <tr><td><code>GET /health</code></td><td>saúde do servidor (sem chave), para monitoramento</td></tr>
@@ -1770,7 +1818,6 @@ function renderGuide() {
       <ul>
         <li>Contato novo é o maior risco: há um teto diário (<code>NEW_CONTACTS_PER_DAY</code>). Em número novo, comece com 10 a 20.</li>
         <li>Deixe <b>Sempre online</b> desligado e <b>Marcar como lidas</b> ligado.</li>
-        <li>Muitos números na mesma VM? Use um <b>Proxy</b> diferente em cada um.</li>
         <li>Áudio de voz: mande OGG/Opus pelo <code>sendWhatsAppAudio</code>.</li>
         <li>Evite disparo em massa e mensagens idênticas em sequência.</li>
         <li>Use <b>Reiniciar</b> antes de <b>Deslogar</b>: deslogar obriga a parear de novo.</li>
@@ -1789,7 +1836,7 @@ function renderGuide() {
         <li><b>Android (Chrome):</b> menu ⋮ › <b>Instalar app</b> (ou <b>Mais › Instalar app</b>).</li>
         <li><b>iPhone (Safari):</b> Compartilhar › <b>Adicionar à Tela de Início</b>.</li>
       </ul>
-      <p class="hint">Abre em tela cheia, como um aplicativo. A chave fica salva só no aparelho.</p>`]
+      <p class="hint">Abre em tela cheia, como um aplicativo. O login fica salvo só no aparelho, por 30 dias.</p>`]
   ]
   $('#view').innerHTML = `<section class="view narrow">
     <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do painel, explicado pelo Bolinho.</p></div></div>
@@ -1826,28 +1873,19 @@ const seg = (key, options) => `<div class="seg" data-key="${key}">${options.map(
 function renderSettings() {
   const i = info
   $('#view').innerHTML = `<section class="view narrow">
-    <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Personalize o painel. Fica salvo só neste aparelho.</p></div></div>
+    <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Tema e explicações deste aparelho, e como o servidor está configurado.</p></div></div>
     <div class="settings" id="settings">
     <div class="set"><div class="set-head"><b>Tema</b>${seg('theme', [['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']])}</div>
       ${hint('Automático segue o modo do celular ou computador.')}</div>
-    <div class="set"><div class="set-head"><b>Cor de destaque</b></div>
-      <div class="swatches">${ACCENTS.map(c => `<button type="button" class="swatch ${prefs.accent === c ? 'on' : ''}" data-accent="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')}
-        <label class="swatch" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer" title="Outra cor"><input type="color" id="accent-custom" value="${esc(prefs.accent)}" style="opacity:0;width:0;height:0;padding:0;border:0"></label></div></div>
-    <div class="set"><div class="set-head"><b>Densidade</b>${seg('density', [['comfortable', 'Confortável'], ['compact', 'Compacta']])}</div>
-      ${hint('Compacta cabe mais coisa na tela.')}</div>
     <div class="set"><div class="set-head"><b>Mostrar o Bolinho e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
       ${hint('Os avisos do Bolinho e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
     <div class="set"><div class="set-head"><b>Boné do Bolinho</b><input type="checkbox" class="switch" id="hat-toggle" ${prefs.hat ? 'checked' : ''}></div>
       ${hint('O boné roxo escrito AFILIADO. Sem ele, fica a bolinha branca.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
       ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
-    <div class="set"><label class="field"><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
-      ${hint('Aparece no topo e na aba do navegador. Útil se você tem mais de um servidor.')}</div>
-    ${isGlobal() ? `<div class="set" id="atualizar"><div class="set-head"><b>Atualização</b><span id="upd-chip"></span></div>
-      <div id="upd-body"></div></div>` : ''}
     ${i ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
       <table><tbody>
-        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todos os números)' : 'token de um número'}</td></tr>
+        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'completo (todos os números)' : 'token de um número'}</td></tr>
         <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook)</span></td></tr>
         <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(como aparece em Aparelhos conectados)</span></td></tr>
         <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda as mensagens no Postgres)</span></td></tr>
@@ -1857,8 +1895,8 @@ function renderSettings() {
       ${i.humanize ? antiBanTable(i) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
-      ${hint('Apaga a chave deste aparelho. Os números continuam funcionando no servidor.')}</div>
-    <button type="button" class="ghost" id="prefs-reset">Restaurar aparência padrão</button>
+      ${hint('Sai deste aparelho. Os números e a automação continuam funcionando no servidor.')}</div>
+    <button type="button" class="ghost" id="prefs-reset">Voltar ao padrão</button>
     </div></section>`
 
   const root = $('#settings')
@@ -1869,15 +1907,10 @@ function renderSettings() {
     savePrefs({ [s.dataset.key]: v })
     s.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
   }))
-  root.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', () => { savePrefs({ accent: b.dataset.accent }); renderSettings() }))
-  $('#accent-custom').addEventListener('change', e => { savePrefs({ accent: e.target.value }); renderSettings() })
   $('#hints-toggle').addEventListener('change', e => savePrefs({ hints: e.target.checked }))
   $('#hat-toggle').addEventListener('change', e => { savePrefs({ hat: e.target.checked }); paintNav(); markNav() })
-  $('#brand-input').addEventListener('input', e => savePrefs({ brand: e.target.value.trim() || 'Afiliado' }))
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
-  paintUpdate()
-  if (location.hash.includes('atualizar')) $('#atualizar')?.scrollIntoView({ block: 'start' })
 }
 
 // --- PWA: instalação, offline e service worker ---

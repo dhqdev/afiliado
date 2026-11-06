@@ -20,13 +20,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="style.css">
   <script>
-    // aplica tema/cor/densidade antes de pintar a tela (evita "piscar" ao abrir)
+    // aplica o tema antes de pintar a tela (evita "piscar" ao abrir)
     try {
       const p = JSON.parse(localStorage.getItem('ballys.prefs') || '{}')
       const d = document.documentElement
       if (p.theme && p.theme !== 'auto') d.dataset.theme = p.theme
-      if (p.accent && p.v === 2 && p.accent !== '#6510e0') d.style.setProperty('--accent', p.accent)
-      if (p.density) d.dataset.density = p.density
       if (p.hints === false) d.dataset.hints = 'off'
       if (p.hat === false) d.dataset.bolinhoHat = 'off'
     } catch {}
@@ -37,11 +35,16 @@
     <div class="login-card">
       <div id="login-momo" class="momo-hero"></div>
       <h1>Oi, eu sou o Bolinho</h1>
-      <p class="muted">Cuido das suas ofertas e dos seus números de WhatsApp. Entre com a <code>API_KEY</code> da stack (vê tudo) ou com o token de um número (vê só ele). Fica salvo só neste aparelho.</p>
+      <p class="muted">Cuido das suas ofertas e dos seus números de WhatsApp. Entre com o usuário e a senha da stack.</p>
       <form id="login-form">
-        <input id="login-key" type="password" placeholder="API key ou token do número" autocomplete="current-password" required>
+        <div id="login-pass">
+          <input id="login-user" type="text" placeholder="Usuário" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <input id="login-senha" type="password" placeholder="Senha" autocomplete="current-password">
+        </div>
+        <input id="login-key" type="password" placeholder="API key ou token do número" autocomplete="off" hidden>
         <button type="submit">Entrar</button>
         <p id="login-error" class="error" hidden></p>
+        <button type="button" class="link small" id="login-alt">Entrar com a API key ou o token de um número</button>
       </form>
     </div>
   </section>
