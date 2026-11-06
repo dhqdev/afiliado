@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Seu WhatsApp conectado ao n8n, ao seu CRM e à sua IA, no seu servidor.</b><br>
-  Painel com as mesmas abas da Evolution API, rotas compatíveis com ela, bots, Chatwoot e proteção contra banimento, em cima do <a href="https://github.com/WhiskeySockets/Baileys">Baileys</a>.
+  Painel no visual do Planejai, rotas compatíveis com a Evolution API, bots e proteção contra banimento, em cima do <a href="https://github.com/WhiskeySockets/Baileys">Baileys</a>.
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@ O Ballys transforma um número de WhatsApp em algo que seus sistemas conseguem u
 
 - **recebe** cada mensagem no seu webhook (n8n, Make, Zapier, seu código), já com quem mandou, o texto e o link da mídia;
 - **envia** texto, foto, vídeo, documento e áudio de voz por uma API REST simples;
-- **automatiza** com bots de Typebot, OpenAI, Dify, Flowise, n8n ou a sua API, e atende pelo Chatwoot;
+- **automatiza** com bots do n8n ou da OpenAI;
 - **acompanha** tudo num painel minimalista que também instala no celular (PWA).
 
 Ele roda no seu servidor, com o seu Postgres. As sessões ficam salvas: reiniciou o container, os números voltam sozinhos, sem ler QR de novo.
@@ -47,8 +47,8 @@ Ele roda no seu servidor, com o seu Postgres. As sessões ficam salvas: reinicio
 | | |
 | --- | --- |
 | **Igual à Evolution** | mesmas abas (Dashboard, Configurações, Eventos, Integrações) e mesmas rotas da Evolution API v2: o nó da Evolution no n8n funciona trocando só a URL |
-| **Várias instâncias** | um número por instância, cada uma com token próprio, webhook, WebSocket, RabbitMQ e proxy |
-| **Bots e atendimento** | Typebot, OpenAI (com transcrição de áudio), Dify, Flowise, n8n, Bot HTTP e Chatwoot, com gatilhos, sessões e pausa quando um humano responde |
+| **Vários números** | cada número com token próprio, webhook, WebSocket e proxy |
+| **Bots** | n8n e OpenAI (com transcrição de áudio), com gatilhos, sessões e pausa quando um humano responde |
 | **Comportamento humano** | lê antes de responder (no tempo de quem lê), mostra "digitando..." com pausas e respeita um ritmo de envio; cada número escolhe o ritmo rápido, natural ou calmo ([como](docs/anti-banimento.md)) |
 | **Status (stories)** | posta texto com fundo colorido, foto, vídeo ou áudio no status do número, pelo painel ou pela rota `/message/sendStatus` da Evolution |
 | **Pronto para automação** | webhook com `replyTo`, `phone`, `text` e `mediaUrl`, sem precisar entender o formato do WhatsApp |
@@ -89,8 +89,8 @@ Cada instância tem as mesmas abas da Evolution, cada campo com a explicação d
 | **Configurações › Comportamento** | rejeitar ligações (com mensagem), ignorar grupos, sempre online, marcar como lida, ver e postar status, histórico completo e **Ritmo humano**: rápido, natural ou calmo, pausas no "digitando..." e cada tempo à mão |
 | **Configurações › Proxy** | HTTP/HTTPS/SOCKS por instância, com teste do IP de saída |
 | **Eventos › Webhook** | URL, "por eventos", Base64, cabeçalhos extras, marcar/desmarcar todos os 25 eventos, botão de teste |
-| **Eventos › WebSocket / RabbitMQ** | os mesmos eventos em `/ws` ou numa exchange do RabbitMQ |
-| **Integrações** | Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP: bots com gatilho, opções e sessões |
+| **Integrações › WebSocket** | os mesmos eventos em `/ws` |
+| **Integrações › Bot n8n / Bot OpenAI** | bots com gatilho, opções e sessões |
 | **Status** | posta status (stories) com prévia no formato do celular e histórico dos últimos 30; desligado por padrão (liga em Comportamento) |
 | **Grupos** | grupos do número com ID para copiar e a chave Acompanhar |
 
@@ -104,8 +104,7 @@ O guia completo está em **[docs/integracoes.md](docs/integracoes.md)**. Resumo:
 | --- | --- | --- |
 | **n8n** | webhook do Ballys → fluxo → HTTP Request de volta | [5 fluxos para importar](integrations/n8n) |
 | **IA** (OpenAI, Claude, Gemini) | n8n AI Agent com memória por cliente | [`02-atendente-ia.json`](integrations/n8n/02-atendente-ia.json) |
-| **Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP** | aba **Integrações** do painel (sem fluxo intermediário) | [bots nativos](docs/integracoes.md#bots-nativos-aba-integrações) |
-| **Chatwoot** | aba **Integrações › Chatwoot**: cria a caixa e liga o webhook sozinho | [roteiro](docs/integracoes.md#chatwoot) |
+| **n8n e OpenAI** | aba **Integrações** do número (sem fluxo intermediário) | [bots nativos](docs/integracoes.md#bots-nativos-aba-integrações) |
 | **Make / Zapier** | Custom webhook + HTTP request | [roteiro](docs/integracoes.md#make-e-zapier) |
 | **CRMs, lojas, cobranças** | o sistema chama o n8n (ou a API) e o Ballys envia | [exemplos](docs/integracoes.md#crms-lojas-e-sistemas-próprios) |
 
@@ -120,7 +119,7 @@ O primeiro bot em 4 passos:
 
 Há duas APIs, as duas com o cabeçalho `apikey`:
 
-- **Compatível com a Evolution v2** (`/instance`, `/message`, `/chat`, `/group`, `/settings`, `/webhook`, `/websocket`, `/rabbitmq`, `/proxy`, `/typebot`, `/openai`, `/dify`, `/flowise`, `/n8n`, `/evolutionBot`, `/chatwoot`). Aceita a `API_KEY` global ou o **token da instância** (que só enxerga aquela instância e não cria outras). A lista completa está no **Guia** do painel e em [docs/integracoes.md](docs/integracoes.md#api-compatível-com-a-evolution).
+- **Compatível com a Evolution v2** (`/instance`, `/message`, `/chat`, `/group`, `/settings`, `/webhook`, `/websocket`, `/proxy`, `/openai`, `/n8n`). Aceita a `API_KEY` global ou o **token da instância** (que só enxerga aquela instância e não cria outras). A lista completa está no **Guia** do painel e em [docs/integracoes.md](docs/integracoes.md#api-compatível-com-a-evolution).
 - **A API simples do Ballys**, abaixo, que o painel usa.
 
 Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Bearer <API_KEY>`). Dentro do Swarm, use `http://baileys-interno:3000`; de fora, a URL pública.
@@ -203,11 +202,10 @@ O instalador gera as chaves, usa o Traefik que já existe no servidor (Swarm/Por
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
 | `API_KEY` | (obrigatória) | protege painel e API; mínimo 16 caracteres |
-| `PUBLIC_URL` | vazio | URL pública; monta o `mediaUrl` do webhook e o retorno do Chatwoot (obrigatória para o Chatwoot) |
+| `PUBLIC_URL` | vazio | URL pública; monta o `mediaUrl` do webhook |
 | `POSTGRES_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | `localhost` / `5432` / `baileys` / `baileys` / `baileys` | banco (ou `DATABASE_URL`) |
 | `WEBHOOK_URL` / `WEBHOOK_TOKEN` / `WEBHOOK_EVENTS` | vazio / vazio / padrão | webhook global, token/assinatura e eventos |
 | `WEBHOOK_BY_EVENTS` | `false` | webhook global com uma URL por evento (`…/messages-upsert`) |
-| `RABBITMQ_URI` / `RABBITMQ_EXCHANGE` | vazio / `ballys` | liga o RabbitMQ (cada instância escolhe em Eventos › RabbitMQ) |
 | `STORE_MESSAGES` | `true` | grava as mensagens novas (necessário para reenvios, mídia e repost). O histórico antigo e a lista de conversas não são gravados |
 | `MESSAGES_RETENTION_DAYS` | `30` | apaga mensagens com mais de N dias (`0` = nunca) |
 | `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar (o aparelho sempre aparece como macOS) |
@@ -224,7 +222,7 @@ O instalador gera as chaves, usa o Traefik que já existe no servidor (Swarm/Por
 
 | Documento | Assunto |
 | --- | --- |
-| [docs/integracoes.md](docs/integracoes.md) | n8n, IA, Typebot, Chatwoot, Make/Zapier, CRMs; formato do webhook; mídia |
+| [docs/integracoes.md](docs/integracoes.md) | n8n, IA, Make/Zapier, CRMs; formato do webhook; mídia |
 | [docs/plataforma.md](docs/plataforma.md) | plataforma de afiliados: instalar, migrar, configurar, atualizar |
 | [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | como a captura e o repost das ofertas funcionam, e os cuidados contra banimento |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |

@@ -1,7 +1,7 @@
-// Painel Ballys v2: JS puro, sem build. Mesmas abas da Evolution (Dashboard, Configurações, Eventos, Integrações),
-// cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
+// Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
+// barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Visão geral, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas */
+/* global AF_ICONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -16,11 +16,17 @@ const STATUS = {
   logged_out: { label: 'Deslogado', desc: 'O aparelho foi removido do WhatsApp. Para voltar, é preciso ler um QR novo.' }
 }
 
-const ACCENTS = ['#128c7e', '#25d366', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#64748b']
-const DEFAULT_PREFS = { theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, poll: 5, brand: 'Afiliado' }
+// roxo do Bolinho primeiro (padrão do Planejai); as outras ficam para quem quiser trocar
+const ACCENTS = ['#6510e0', '#111111', '#2563eb', '#128c7e', '#db2777', '#ea580c']
+const DEFAULT_PREFS = { v: 2, theme: 'auto', accent: ACCENTS[0], density: 'comfortable', hints: true, hat: true, poll: 5, brand: 'Afiliado' }
 
 let prefs = { ...DEFAULT_PREFS }
-try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') } } catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+  // painel antigo (verde): passa para o roxo do novo visual, mantendo o resto
+  if (saved.v !== 2) delete saved.accent
+  prefs = { ...DEFAULT_PREFS, ...saved, v: 2 }
+} catch {}
 let apiKey = ''
 try { apiKey = localStorage.getItem(KEY) || '' } catch {}
 let instances = []
@@ -94,50 +100,21 @@ const ICON = {
   play: 'M7 4v16l13-8z',
   story: 'M12 3a9 9 0 0 1 7.8 4.5M20.6 9.6a9 9 0 0 1-.7 6.9M17.8 19.2A9 9 0 0 1 12 21M9.2 20.6a9 9 0 0 1-5.6-5.2M3.2 10.2A9 9 0 0 1 8.6 3.7M12 8v8M8 12h8',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
-  image: 'M4 5h16v14H4zM4 15l4-4 5 5 3-3 4 4M15.5 9.5h.01'
+  image: 'M4 5h16v14H4zM4 15l4-4 5 5 3-3 4 4M15.5 9.5h.01',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01',
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 18.5h2',
+  ext: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14'
 }
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.chevron}"/></svg>`
 
-/**
- * Momo, o mascote do Ballys: um mochi (bolinho de arroz) fofinho com um brotinho na cabeça, que explica as coisas
- * e avisa o que precisa de atenção. Humores: oi, feliz, pensando, alerta, dormindo.
- * O corpo usa --momo-body (claro, puxado para a cor de destaque) e o brotinho, a cor de destaque.
- */
-function momo(mood = 'oi', size = 40) {
-  const ink = 'fill="#2d2a32"'
-  const line = 'stroke="#2d2a32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"'
-  const glint = (x, y) => `<circle cx="${x}" cy="${y}" r=".9" fill="#fff"/>`
-  const eyes = {
-    feliz: `<path d="M21.5 37.5q3-3.6 6 0M36.5 37.5q3-3.6 6 0" ${line}/>`,
-    dormindo: `<path d="M21.5 37q3 2.4 6 0M36.5 37q3 2.4 6 0" ${line}/>`,
-    pensando: `<g class="momo-eyes"><circle cx="25.5" cy="34.6" r="2.5" ${ink}/><circle cx="40.5" cy="34.6" r="2.5" ${ink}/>${glint(26.3, 33.8)}${glint(41.3, 33.8)}</g>`,
-    alerta: `<g class="momo-eyes"><circle cx="24.5" cy="36" r="3.1" ${ink}/><circle cx="39.5" cy="36" r="3.1" ${ink}/>${glint(25.5, 35)}${glint(40.5, 35)}</g>`
-  }[mood] || `<g class="momo-eyes"><circle cx="24.5" cy="36.4" r="2.6" ${ink}/><circle cx="39.5" cy="36.4" r="2.6" ${ink}/>${glint(25.4, 35.5)}${glint(40.4, 35.5)}</g>`
-  const mouth = {
-    feliz: `<path d="M28.2 41.6q3.8 4.6 7.6 0z" fill="#2d2a32"/><path d="M30 43.4q2 1.3 4 0" stroke="#ff8fa3" stroke-width="1.4" stroke-linecap="round" fill="none"/>`,
-    alerta: `<ellipse cx="32" cy="43" rx="2" ry="2.4" ${ink}/>`,
-    pensando: `<path d="M29.5 42.4h5" ${line}/>`,
-    dormindo: `<path d="M30.4 42.2q1.6 1.2 3.2 0" ${line}/>`
-  }[mood] || `<path d="M28.6 41.2q1.7 1.9 3.4 0q1.7 1.9 3.4 0" ${line}/>`
-  const extra = {
-    pensando: '<circle cx="53" cy="16" r="2.2" fill="var(--accent)" opacity=".5"/><circle cx="58" cy="10" r="1.5" fill="var(--accent)" opacity=".32"/>',
-    alerta: '<path d="M50.5 22.5c0 2-1.3 3.2-2.7 3.2s-2.7-1.2-2.7-3.2 2.7-5.3 2.7-5.3 2.7 3.3 2.7 5.3z" fill="#7cc4f2" opacity=".9"/>',
-    feliz: '<path d="M52 18l1 2.4 2.4 1-2.4 1-1 2.4-1-2.4-2.4-1 2.4-1z" fill="#ffc94d"/>',
-    dormindo: '<text x="47" y="20" font-size="8" font-weight="700" fill="var(--accent)" opacity=".7" font-family="system-ui">z</text>'
-  }[mood] || ''
-  return `<svg class="momo momo-${mood}" viewBox="0 0 64 64" style="width:${size}px;height:${size}px" aria-hidden="true">
-    <ellipse class="momo-shadow" cx="32" cy="57.5" rx="19" ry="2.6" fill="#000" opacity=".1"/>
-    <g class="momo-body">
-      <path class="momo-sprout" d="M32 17.5c-.4-3.8 1.6-7.2 6.4-8.4-.2 4.6-2.6 7.6-6.4 8.4zM32 17.5c-.6-3-2.8-5-6-5.2.4 3.2 2.6 5 6 5.2z" fill="var(--accent)"/>
-      <path d="M32 16.5c13.6 0 23 10.2 23 23.2 0 11-9.6 16.8-23 16.8S9 50.7 9 39.7C9 26.7 18.4 16.5 32 16.5z" fill="var(--momo-body)" stroke="var(--momo-line)" stroke-width="1.2"/>
-      <ellipse cx="21" cy="26.5" rx="4.6" ry="2.4" transform="rotate(-28 21 26.5)" fill="#fff" opacity=".75"/>
-      <ellipse cx="18.5" cy="42" rx="3.6" ry="2.3" fill="#ff8fa3" opacity=".55"/><ellipse cx="45.5" cy="42" rx="3.6" ry="2.3" fill="#ff8fa3" opacity=".55"/>
-      ${eyes}${mouth}
-    </g>${extra}</svg>`
-}
-const momoBox = (mood, html) => `<div class="momo-say">${momo(mood, 40)}<p>${html}</p></div>`
+// fala do Bolinho (o mascote do Planejai, em bolinho.js) no topo das telas
+const momoBox = (mood, html) => `<div class="momo-say">${bolinho(mood, 46)}<p>${html}</p></div>`
 
-// o que o Momo diz no topo da lista, conforme o estado das instâncias
+// o que o Bolinho diz no topo da lista, conforme o estado dos números
 function momoSays() {
   const by = st => instances.filter(i => st.includes(i.status))
   const down = by(['close', 'logged_out'])
@@ -183,18 +160,42 @@ function fmtTime(d) {
 
 // --- preferências (Ajustes) ---
 
+const darkNow = () => document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
+
 function applyPrefs() {
   const d = document.documentElement
   if (prefs.theme === 'auto') delete d.dataset.theme
   else d.dataset.theme = prefs.theme
-  d.style.setProperty('--accent', prefs.accent)
+  // o roxo padrão troca de tom no escuro (vem do CSS); outra cor escolhida vale nos dois temas
+  if (prefs.accent && prefs.accent !== ACCENTS[0]) d.style.setProperty('--accent', prefs.accent)
+  else d.style.removeProperty('--accent')
   d.dataset.density = prefs.density
   if (prefs.hints) delete d.dataset.hints
   else d.dataset.hints = 'off'
-  document.querySelector('meta[name="theme-color"]').content = prefs.accent
+  if (prefs.hat) delete d.dataset.bolinhoHat
+  else d.dataset.bolinhoHat = 'off'
+  document.querySelector('meta[name="theme-color"]').content = darkNow() ? '#111111' : '#fafafa'
   $('#brand-name').textContent = prefs.brand || 'Afiliado'
   document.title = prefs.brand || 'Afiliado'
+  for (const b of $$('[data-theme-toggle]')) {
+    b.innerHTML = icon(darkNow() ? 'sun' : 'moon')
+    b.title = darkNow() ? 'Tema claro' : 'Tema escuro'
+  }
+  paintMascots()
 }
+
+/** O Bolinho da barra de cima (notebook e celular): toque nele leva ao Início. */
+function paintMascots() {
+  $('#frame-mascote').innerHTML = bolinho('idle', 62, { crop: true })
+  $('#top-mascote').innerHTML = bolinho('idle', 44, { crop: true })
+}
+
+/** Troca claro/escuro na hora (o automático passa a ser o contrário do que está na tela). */
+function toggleTheme() {
+  savePrefs({ theme: darkNow() ? 'light' : 'dark' })
+  if (route.view === 'settings') renderSettings()
+}
+$$('[data-theme-toggle]').forEach(b => b.addEventListener('click', toggleTheme))
 
 function savePrefs(patch) {
   prefs = { ...prefs, ...patch }
@@ -206,9 +207,9 @@ function savePrefs(patch) {
 // --- login e navegação (rotas no #: #/, #/i/<nome>/<aba>, #/guia, #/ajustes) ---
 
 function showLogin() {
-  $('#login-momo').innerHTML = momo('oi', 84)
+  $('#login-momo').innerHTML = bolinho('greeting', 104)
   $('#login').hidden = false
-  $('#tabs').hidden = true
+  $('#layout').hidden = true
   $('#view').innerHTML = ''
   clearInterval(pollTimer)
   clearInterval(paneTimer)
@@ -216,10 +217,10 @@ function showLogin() {
 
 async function showPanel() {
   $('#login').hidden = true
-  $('#tabs').hidden = false
+  $('#layout').hidden = false
   info = await api('/info')
-  for (const t of $$('.tab[data-af]')) t.hidden = !isGlobal()
   await refreshInstances()
+  paintNav()
   // atalhos antigos do app instalado (?aba=guide, ?acao=nova)
   const params = new URLSearchParams(location.search)
   if (params.get('aba') === 'guide') location.hash = '#/guia'
@@ -239,6 +240,7 @@ async function tick() {
   await refreshInstances()
   if (route.view === 'instances') updateList()
   if (route.view === 'overview') updateOverview()
+  paintFrameLinks()
   if (route.view === 'instance') {
     const inst = instances.find(i => i.name === route.name)
     if (inst) updateSideHead(inst)
@@ -253,7 +255,9 @@ function parseRoute() {
   const first = (parts[0] || '').split('?')[0]
   if (first === 'guia') return { view: 'guide' }
   if (first === 'ajustes') return { view: 'settings' }
-  if (first === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: (parts[2] || 'dashboard').split('?')[0], sub: parts[3] || null }
+  if (first === 'mais') return { view: 'more' }
+  // sem aba no endereço: no celular abre o menu do número (lista de cima para baixo); no notebook, o Painel
+  if (first === 'i' && parts[1]) return { view: 'instance', name: parts[1], tab: (parts[2] || 'dashboard').split('?')[0], sub: parts[3] || null, menu: !parts[2] }
   // quem entrou com o token de um número só vê os números (a plataforma precisa da API_KEY global)
   if (first === 'numeros' || !isGlobal()) return { view: 'instances' }
   if (first === 'ofertas') return { view: 'offers' }
@@ -263,22 +267,126 @@ function parseRoute() {
 
 const href = (name, tab, sub) => `#/i/${enc(name)}${tab ? `/${tab}` : ''}${sub ? `/${enc(sub)}` : ''}`
 
+// --- menu: trilho lateral e barra de cima (notebook), barra de baixo e "Mais" (celular) ---
+
+/** Telas do dia a dia: ficam no trilho e na barra de baixo do celular. `af` = precisa da API_KEY global. */
+const MAIN_NAV = [
+  { view: 'overview', to: '#/', label: 'Início', icon: 'home', af: true },
+  { view: 'offers', to: '#/ofertas', label: 'Ofertas', icon: 'tag', af: true },
+  { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
+  { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true }
+]
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
+const navItems = () => MAIN_NAV.filter(n => !n.af || isGlobal())
+
+function paintNav() {
+  const link = n => `<a href="${n.to}" data-view="${n.view}"><span class="nav-ico">${icon(n.icon)}</span><span class="label">${n.label}</span></a>`
+  $('#nav').innerHTML = `${navItems().map(link).join('')}
+    <span class="nav-sep" role="separator"></span>
+    ${link({ view: 'guide', to: '#/guia', label: 'Guia', icon: 'help' })}
+    <span class="nav-grow"></span>
+    <a href="#/ajustes" data-view="settings"><span class="nav-ico nav-me">${bolinho('idle', 34, { crop: true, still: true })}</span><span class="label">Ajustes</span></a>`
+  const tabs = [...navItems(), { view: 'more', to: '#/mais', label: 'Mais', icon: 'grid' }]
+  $('#tabbar').style.setProperty('--n', tabs.length)
+  $('#tabbar').innerHTML = `<span class="tab-glider" aria-hidden="true"></span>${tabs.map(n =>
+    `<a href="${n.to}" class="tab" data-view="${n.view}" aria-label="${n.label}">${icon(n.icon)}<span class="tab-label">${n.label}</span></a>`).join('')}`
+  paintFrameLinks()
+}
+
+/** Barra de cima do notebook: quantos números estão conectados e o atalho para ligar outro. */
+function paintFrameLinks() {
+  const box = $('#frame-links')
+  if (!box) return
+  const open = instances.filter(i => i.status === 'open').length
+  const all = instances.length
+  const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
+      <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
+    ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}`
+  if (box.dataset.html !== html) {
+    box.innerHTML = html
+    box.dataset.html = html
+  }
+}
+
+/** Acende o item da tela aberta, ajusta o título e a seta de voltar do celular. */
+function markNav() {
+  const v = route.view === 'instance' ? 'instances' : route.view
+  for (const a of $$('#nav a, #tabbar .tab')) {
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more'].includes(v))
+    a.classList.toggle('active', on)
+    if (on) a.setAttribute('aria-current', 'page')
+    else a.removeAttribute('aria-current')
+  }
+  const tabs = $$('#tabbar .tab')
+  const i = tabs.findIndex(t => t.classList.contains('active'))
+  $('#tabbar').style.setProperty('--i', Math.max(0, i))
+  // título e voltar (celular): telas abertas por "Mais" voltam para ele; abas de um número voltam ao menu dele
+  let title = VIEW_TITLE[route.view] || 'Início'
+  let back = null
+  if (route.view === 'instance') {
+    const tab = TABS.flatMap(g => g.items).find(t => t[0] === route.tab)
+    title = route.menu ? route.name : tab ? tab[1] : route.name
+    back = route.menu ? '#/numeros' : href(route.name)
+  } else if (route.view === 'guide' || route.view === 'settings') back = '#/mais'
+  $('#top-title').textContent = title
+  $('#top-back').hidden = !back
+  $('#top-mascote').hidden = !!back
+  if (back) $('#top-back').setAttribute('href', back)
+}
+
+const scrollTop = () => {
+  $('#main').scrollTo({ top: 0 })
+  window.scrollTo({ top: 0 })
+}
+
+// --- Mais (celular): o que não cabe na barra de baixo, em blocos de cima para baixo, como a Conta do Planejai ---
+
+function renderMore() {
+  const open = instances.filter(i => i.status === 'open').length
+  const tile = (attrs, ic, label, cls = '') => `<${attrs.startsWith('href') ? 'a' : 'button type="button"'} class="more-tile ${cls}" ${attrs}>${icon(ic)}<span>${label}</span></${attrs.startsWith('href') ? 'a' : 'button'}>`
+  $('#view').innerHTML = `<section class="view more">
+    <div class="more-card">${bolinho('greeting', 64)}<div class="who"><b>${esc(prefs.brand || 'Afiliado')}</b>
+      <small>${isGlobal() ? 'Acesso completo (API key)' : 'Acesso de um número'} · ${open} de ${instances.length} conectado${instances.length === 1 ? '' : 's'}</small></div></div>
+    <div><h4>Painel</h4><div class="more-grid">
+      ${tile('href="#/guia"', 'help', 'Guia')}
+      ${tile('href="#/ajustes"', 'sliders', 'Ajustes')}
+      ${tile('data-more="theme"', darkNow() ? 'sun' : 'moon', darkNow() ? 'Tema claro' : 'Tema escuro')}
+      ${installEvent ? tile('data-more="install"', 'download', 'Instalar app') : ''}
+    </div></div>
+    ${isGlobal() ? `<div><h4>Números</h4><div class="more-grid">
+      ${tile('href="#/numeros"', 'phone', 'Meus números')}
+      ${tile('data-more="new"', 'plus', 'Novo número')}
+      ${tile('href="#/automacao"', 'flow', 'Automação')}
+    </div></div>` : ''}
+    <div><h4>Conta</h4><div class="more-grid">${tile('data-more="logout"', 'logout', 'Sair', 'quiet')}</div></div>
+  </section>`
+  $('#view').addEventListener('click', async e => {
+    const b = e.target.closest('[data-more]')
+    if (!b) return
+    const act = b.dataset.more
+    if (act === 'theme') { toggleTheme(); renderMore() } else if (act === 'new') openCreate()
+    else if (act === 'logout') logoutPanel()
+    else if (act === 'install' && installEvent) {
+      installEvent.prompt()
+      await installEvent.userChoice.catch(() => {})
+      installEvent = null
+      renderMore()
+    }
+  })
+}
+
 async function render() {
   if (!apiKey) return
   const prev = route
   route = parseRoute()
   clearInterval(paneTimer)
   clearInterval(modalTimer)
-  const navView = route.view === 'instance' ? 'instances' : route.view
-  for (const t of $$('.tab')) {
-    const on = t.dataset.view === navView
-    t.classList.toggle('active', on)
-    if (on) t.setAttribute('aria-current', 'page')
-    else t.removeAttribute('aria-current')
-  }
+  markNav()
+  if (prev.view !== route.view || prev.name !== route.name) $('#main').scrollTo({ top: 0 })
   try {
     if (route.view === 'guide') renderGuide()
     else if (route.view === 'settings') renderSettings()
+    else if (route.view === 'more') renderMore()
     else if (route.view === 'instance') await renderInstance(prev)
     else if (route.view === 'overview') await renderOverview()
     else if (route.view === 'offers') await renderOffers()
@@ -313,7 +421,7 @@ $('#login-form').addEventListener('submit', async e => {
   }
 })
 
-// --- lista de instâncias ---
+// --- lista de números ---
 
 async function refreshInstances() {
   instances = await api('/instances')
@@ -324,7 +432,7 @@ function renderInstances() {
     <section class="view">
       <div class="view-head">
         <div><h1>Números</h1><p id="summary" class="muted"></p></div>
-        ${isGlobal() ? `<button id="btn-new">${icon('plus')}Instância</button>` : ''}
+        ${isGlobal() ? `<button id="btn-new">${icon('plus')}Novo número</button>` : ''}
       </div>
       <div id="momo-say"></div>
       <div class="toolbar">
@@ -342,6 +450,11 @@ function renderInstances() {
   $('#btn-new')?.addEventListener('click', openCreate)
   $('#grid').addEventListener('click', onCardClick)
   updateList()
+  // "Novo número" da barra de cima
+  if (location.hash.includes('novo=1') && isGlobal()) {
+    history.replaceState(null, '', '#/numeros')
+    openCreate()
+  }
 }
 
 function updateList() {
@@ -352,18 +465,18 @@ function updateList() {
     (listFilter.status === 'all' || i.status === listFilter.status) &&
     (!q || [i.name, i.phone, i.profileName].some(v => String(v || '').toLowerCase().includes(q))))
   const open = instances.filter(i => i.status === 'open').length
-  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectada${instances.length > 1 ? 's' : ''}` : 'Nenhuma instância'
+  $('#summary').textContent = instances.length ? `${open} de ${instances.length} conectado${open > 1 ? 's' : ''}` : 'Nenhum número ainda'
   const say = momoSays()
   $('#momo-say').innerHTML = say ? momoBox(say[0], say[1]) : ''
   grid.innerHTML = list.map(card).join('')
   const empty = $('#empty')
   empty.hidden = list.length > 0
   if (!instances.length) {
-    empty.innerHTML = `${momo('pensando', 72)}<p><strong>Vamos ligar o primeiro número?</strong></p>
-      <p class="muted">Crie uma instância, leia o QR code com o celular e eu cuido do resto: mensagens, webhooks, bots e reconexão.</p>
-      ${isGlobal() ? '<button id="btn-new-empty">Criar instância</button>' : ''}`
+    empty.innerHTML = `${bolinho('thinking', 80)}<p><strong>Vamos ligar o primeiro número?</strong></p>
+      <p class="muted">Crie um número, leia o QR code com o celular e eu cuido do resto: captura das ofertas, envio no ritmo humano e reconexão.</p>
+      ${isGlobal() ? '<button id="btn-new-empty">Novo número</button>' : ''}`
     $('#btn-new-empty')?.addEventListener('click', openCreate)
-  } else empty.innerHTML = '<p class="muted">Nenhuma instância com esse filtro.</p>'
+  } else empty.innerHTML = '<p class="muted">Nenhum número com esse filtro.</p>'
 }
 
 function avatar(i, cls = '') {
@@ -434,9 +547,9 @@ async function onCardClick(e) {
 }
 
 async function deleteInstance(name) {
-  if (!confirm(`Excluir "${name}"? Isso desloga o número e apaga a instância, mensagens, contatos e bots. Não tem volta.`)) return false
+  if (!confirm(`Excluir "${name}"? Isso desloga o número e apaga as configurações, contatos e bots dele. Não tem volta.`)) return false
   await api(`/instances/${enc(name)}`, { method: 'DELETE' })
-  toast('Instância excluída')
+  toast('Número excluído')
   await refreshInstances()
   if (route.view === 'instance') location.hash = '#/numeros'
   else updateList()
@@ -468,7 +581,7 @@ $('#modal').addEventListener('click', e => {
 })
 
 function openCreate() {
-  openModal('Nova instância', `
+  openModal('Novo número', `
     <form id="create-form">
       <label class="field"><span>Nome *</span>
         <input name="name" placeholder="ex: vendas" pattern="[A-Za-z0-9_\\-]{1,64}" required autocapitalize="off" autocomplete="off">
@@ -480,7 +593,7 @@ function openCreate() {
       </label>
       <label class="field"><span>Token <span class="opt">(opcional)</span></span>
         <input name="token" placeholder="deixe vazio para gerar" autocomplete="off" autocapitalize="off">
-        ${hint('A senha só desta instância (cabeçalho <code>apikey</code>). Quem tem o token envia e configura só este número; dá para entrar no painel com ele. Vazio = o Ballys gera um.')}
+        ${hint('A senha só deste número (cabeçalho <code>apikey</code>). Quem tem o token envia e configura só este número; dá para entrar no painel com ele. Vazio = o painel gera um.')}
       </label>
       <label class="field"><span>Número <span class="opt">(opcional)</span></span>
         <input name="pairingPhone" placeholder="5511999990000" inputmode="tel">
@@ -507,65 +620,87 @@ function openCreate() {
   })
 }
 
-// --- página da instância: mesmas abas da Evolution ---
+// --- página de um número ---
 
+// Abas de um número, agrupadas pelo que respondem: o que está acontecendo, o WhatsApp em si, como ele se
+// comporta e para onde mandar os eventos. No celular viram uma lista de cima para baixo (menu do número).
 const TABS = [
-  { items: [['dashboard', 'Dashboard', 'home'], ['metricas', 'Métricas', 'chart']] },
-  { group: 'Configurações', items: [['comportamento', 'Comportamento', 'sliders'], ['proxy', 'Proxy', 'globe']] },
-  { group: 'Eventos', items: [['webhook', 'Webhook', 'link'], ['websocket', 'WebSocket', 'plug'], ['rabbitmq', 'RabbitMQ', 'layers']] },
-  {
-    group: 'Integrações',
-    items: [['typebot', 'Typebot', 'flow'], ['chatwoot', 'Chatwoot', 'headset'], ['openai', 'OpenAI', 'spark'], ['dify', 'Dify', 'cube'],
-      ['flowise', 'Flowise', 'flow'], ['n8n', 'n8n', 'zap'], ['evolutionBot', 'Bot HTTP', 'code']]
-  },
-  { group: 'WhatsApp', items: [['status', 'Status', 'story'], ['grupos', 'Grupos', 'users']] }
+  { items: [['dashboard', 'Painel', 'home', 'QR code, token e teste de envio'], ['metricas', 'Métricas', 'chart', 'Envios, recebidas e grupos por dia']] },
+  { group: 'WhatsApp', items: [['grupos', 'Grupos', 'users', 'IDs e grupos acompanhados'], ['status', 'Status', 'story', 'Postar stories no número']] },
+  { group: 'Comportamento', items: [['comportamento', 'Ritmo e ajustes', 'sliders', 'Ritmo humano, ligações, online e leitura'], ['proxy', 'Proxy', 'globe', 'Sair por outro IP']] },
+  { group: 'Integrações', items: [['webhook', 'Webhook', 'link', 'Avisa o n8n a cada mensagem'], ['websocket', 'WebSocket', 'plug', 'Eventos em tempo real'], ['n8n', 'Bot n8n', 'zap', 'Responde pelo fluxo do n8n'], ['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }
 ]
 
 async function renderInstance(prev) {
   const inst = instances.find(i => i.name === route.name)
   if (!inst) {
-    $('#view').innerHTML = `<section class="view"><div class="empty">${momo('pensando', 64)}<p><b>Instância "${esc(route.name)}" não encontrada.</b></p><a class="btn" href="#/numeros">Voltar aos números</a></div></section>`
+    $('#view').innerHTML = `<section class="view"><div class="empty">${bolinho('thinking', 72)}<p><b>Número "${esc(route.name)}" não encontrado.</b></p><a class="btn" href="#/numeros">Voltar aos números</a></div></section>`
     return
   }
-  // mesma instância: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
+  // no celular, o endereço sem aba mostra o menu do número; no notebook vai direto para o Painel
+  const phone = window.matchMedia('(max-width: 767px)').matches
+  const menu = route.menu && phone
+  // mesmo número: troca só o conteúdo da aba (o menu não pisca e mantém a rolagem)
   const same = prev?.view === 'instance' && prev.name === route.name && $('#pane')
   if (!same) {
-    $('#view').innerHTML = `
-      <div class="ipage">
+    $('#view').innerHTML = `<section class="view">
+      <a href="#/numeros" class="back hide-sm">${icon('back')}Números</a>
+      <div class="ihead" id="ihead"></div>
+      <div class="ipage" id="ipage">
         <aside class="side">
-          <a href="#/numeros" class="back">${icon('back')}Números</a>
-          <div class="side-head" id="side-head"></div>
           <nav class="side-nav" id="side-nav">
             ${TABS.map(g => `<div class="side-group">${g.group ? `<p class="side-label">${g.group}</p>` : ''}
               ${g.items.map(([k, label, ic]) => `<a href="${href(inst.name, k)}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}
           </nav>
         </aside>
+        <div class="imenu">${TABS.map(g => `<div class="imenu-group">${g.group ? `<h4>${g.group}</h4>` : ''}<div class="imenu-rows">
+          ${g.items.map(([k, label, ic, desc]) => `<a class="imenu-row" href="${href(inst.name, k)}"><span class="imenu-ico">${icon(ic)}</span>
+            <span class="imenu-text"><b>${label}</b><small>${desc}</small></span>${icon('chevron')}</a>`).join('')}</div></div>`).join('')}</div>
         <section class="pane" id="pane"></section>
-      </div>`
-    window.scrollTo({ top: 0 })
+      </div></section>`
+    scrollTop()
   }
+  $('#ipage').classList.toggle('menu-mode', menu)
   updateSideHead(inst)
   for (const a of $$('#side-nav a')) a.classList.toggle('active', a.dataset.tab === route.tab)
-  $('#side-nav a.active')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  if (menu) return
   const pane = $('#pane')
   pane.innerHTML = '<p class="muted pad">Carregando…</p>'
   const fn = TAB_RENDER[route.tab] || TAB_RENDER.dashboard
   await fn(inst, pane)
-  if (same && window.matchMedia('(max-width: 860px)').matches) pane.scrollIntoView({ block: 'start' })
+  if (same && phone) scrollTop()
 }
 
+/** Cabeçalho do número: foto, nome, status e o atalho que importa agora (conectar ou ver o QR). */
 function updateSideHead(inst) {
-  const el = $('#side-head')
+  const el = $('#ihead')
   if (!el) return
   const st = STATUS[inst.status] || { label: inst.status }
-  el.innerHTML = `${avatar(inst, 'lg')}<div class="who"><b>${esc(inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : ''}</small>
-    <span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>`
+  const busy = inst.status === 'qr' || inst.status === 'connecting'
+  const act = inst.status === 'open' ? ''
+    : busy ? (route.tab === 'dashboard' && !route.menu ? '' : `<a class="btn small" href="${href(inst.name, 'dashboard')}">${icon('qr')}Ver QR</a>`)
+      : `<button class="small" data-ihead="connect">${icon('zap')}Conectar</button>`
+  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.profilePicUrl}|${act}`
+  if (el.dataset.key === key) return
+  el.dataset.key = key
+  el.innerHTML = `${avatar(inst, 'lg')}<div class="who grow"><b>${esc(inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : 'Ainda não pareado'}${inst.profileName ? ` · ${esc(inst.profileName)}` : ''}</small>
+    <span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>${act ? `<div class="acts">${act}</div>` : ''}`
+  el.querySelector('[data-ihead="connect"]')?.addEventListener('click', async e => {
+    e.target.disabled = true
+    try {
+      await api(`/instances/${enc(inst.name)}/connect`, { method: 'POST' })
+      location.hash = href(inst.name, 'dashboard')
+    } catch (err) {
+      toast(err.message)
+      e.target.disabled = false
+    }
+  })
 }
 
 const paneHead = (title, desc, extra = '') =>
   `<div class="pane-head"><div><h2>${title}</h2>${desc ? hint(desc) : ''}</div>${extra}</div>`
 
-// --- campos de formulário (mesmo jeito para configurações, eventos, bots e Chatwoot) ---
+// --- campos de formulário (mesmo jeito para configurações, eventos e bots) ---
 
 const toggleRow = (name, label, help, checked, extra = '') =>
   `<label class="trow ${extra}"><span class="trow-text"><b>${label}</b>${help ? `<small class="hint">${help}</small>` : ''}</span>
@@ -633,30 +768,30 @@ async function tabDashboard(inst, pane) {
   -H "apikey: ${inst.token || 'TOKEN'}" -H "content-type: application/json" \\
   -d '{"number":"5511999990000","text":"Olá!"}'`
   pane.innerHTML = `
-    ${paneHead('Dashboard', 'Estado do número, QR code e os dados para usar a API.')}
+    ${paneHead('Painel', 'Estado do número, QR code e os dados para usar a API.')}
     <div class="card" id="dash-status"></div>
     <div class="stats" id="dash-stats">${['Contatos', 'Mensagens', 'Últimas 24h', 'Bots ativos'].map(l => `<div class="stat"><b>–</b><small>${l}</small></div>`).join('')}</div>
     <div class="cols-2">
     <div class="card">
-      <div class="card-title">${icon('key')}<b>Token da instância</b></div>
-      ${hint('Use no cabeçalho <code>apikey</code> das chamadas desta instância (rotas no formato da Evolution). Ele só dá acesso a este número.')}
+      <div class="card-title">${icon('key')}<b>Token do número</b></div>
+      ${hint('Use no cabeçalho <code>apikey</code> das chamadas deste número (rotas no formato da Evolution). Ele só dá acesso a este número.')}
       ${tokenRow(inst) || '<p class="muted">Entre com a API key global para ver o token.</p>'}
       <div class="row-end">${isGlobal() ? '<button class="ghost small" id="btn-regen">Gerar novo token</button>' : ''}</div>
       <details><summary class="hint">Exemplo: enviar uma mensagem</summary><pre>${esc(curl)}</pre></details>
     </div>
     <form class="card" id="send-form">
       <div class="card-title">${icon('send')}<b>Mensagem de teste</b></div>
-      ${hint('Confere se o envio funciona. Vai no ritmo humano do Ballys: abre a conversa, mostra "digitando..." e envia. Leva alguns segundos de propósito.')}
+      ${hint('Confere se o envio funciona. Vai no ritmo humano: abre a conversa, mostra "digitando..." e envia. Leva alguns segundos de propósito.')}
       <div class="row">
         <input name="number" placeholder="5511999990000" inputmode="tel" required aria-label="Número">
-        <input name="text" value="Teste do Ballys ✅" required aria-label="Mensagem">
+        <input name="text" value="Teste ✅" required aria-label="Mensagem">
       </div>
       <div class="row-end"><button type="submit">${icon('send')}Enviar</button></div>
     </form>
     </div>
     ${isGlobal() ? `<div class="card danger-zone"><div class="card-title"><b>Zona de perigo</b></div>
-      ${hint('Excluir desloga o número e apaga a instância com mensagens, contatos e bots.')}
-      <div class="row-end"><button class="danger" id="btn-delete">${icon('trash')}Excluir instância</button></div></div>` : ''}`
+      ${hint('Excluir desloga o número e apaga as configurações, contatos e bots dele.')}
+      <div class="row-end"><button class="danger" id="btn-delete">${icon('trash')}Excluir número</button></div></div>` : ''}`
   updateDashboard(inst)
   api(`/instances/${enc(inst.name)}/stats`).then(s => {
     const vals = [s.contacts, s.messages, s.messages24h, s.botSessions]
@@ -707,11 +842,7 @@ function updateDashboard(inst) {
   if (box.dataset.key === key) return
   box.dataset.key = key
   box.innerHTML = `
-    <div class="dash-top">
-      ${avatar(inst, 'xl')}
-      <div class="who"><b>${esc(inst.profileName || inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : 'Ainda não pareado'}</small>
-        <span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>
-    </div>
+    <div class="card-title">${icon('plug')}<b>Conexão</b><span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>
     ${hint(esc(st.desc))}
     ${inst.lastError && !connected ? `<p class="warn-box">${icon('alert')}${esc(inst.lastError)}</p>` : ''}
     ${busy ? '<div class="qr-box" id="qr-box"><p class="muted">Gerando QR code…</p></div>' : ''}
@@ -755,7 +886,7 @@ function updateDashboard(inst) {
       try {
         const d = await api(`/instances/${enc(inst.name)}/qr`)
         if (d.status === 'open') {
-          q.innerHTML = `${momo('feliz', 72)}<p><b>Conectado!</b></p>`
+          q.innerHTML = `${bolinho('happy', 76)}<p><b>Conectado!</b></p>`
           clearInterval(paneTimer)
           return tick()
         }
@@ -782,8 +913,8 @@ function updateDashboard(inst) {
 const SETTINGS_INFO = [
   ['rejectCall', 'Rejeitar ligações', 'Recusa chamadas de voz e vídeo na hora. Use com a mensagem abaixo para avisar o cliente que o atendimento é por texto.'],
   ['msgCall', 'Mensagem ao rejeitar', 'Enviada para quem ligou (só com "Rejeitar ligações" ligado). Em branco = não envia.', 'text'],
-  ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para webhook, bots nem Chatwoot (continuam salvas no banco).'],
-  ['alwaysOnline', 'Sempre online', 'Fica "online" o tempo todo. ⚠ Nenhuma pessoa fica online 24h: deixe desligado para o número parecer humano; o Ballys entra online só enquanto envia.', 'warn'],
+  ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para o webhook nem para os bots. Os grupos acompanhados continuam sendo capturados.'],
+  ['alwaysOnline', 'Sempre online', 'Fica "online" o tempo todo. ⚠ Nenhuma pessoa fica online 24h: deixe desligado para o número parecer humano; o número entra online só enquanto envia.', 'warn'],
   ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
   ['readStatus', 'Ver status dos contatos', 'Marca como vistos os status (stories) dos contatos, alguns segundos ou minutos depois de saírem, como quem passa pelos stories. Desligado é mais discreto.'],
   ['statusEnabled', 'Postar status', 'Libera a aba <b>Status</b> e a rota <code>/message/sendStatus</code> para postar stories neste número. Poste com moderação: poucos por dia.'],
@@ -808,7 +939,7 @@ async function tabComportamento(inst, pane) {
   const custom = s.timing || {}
   const shown = k => (custom[k] === undefined ? '' : MS_KEYS(k) ? custom[k] / 1000 : custom[k])
   pane.innerHTML = `
-    ${paneHead('Comportamento', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
+    ${paneHead('Ritmo e ajustes', 'Como este número se comporta no WhatsApp. Os padrões já são os mais seguros contra banimento.')}
     <form id="set-form" class="stack">
       <div class="cols-2 top">
       <div class="card">
@@ -911,7 +1042,7 @@ async function tabProxy(inst, pane) {
   })
 }
 
-// --- Eventos: Webhook, WebSocket, RabbitMQ ---
+// --- Integrações › Webhook e WebSocket ---
 
 function payloadExample(name) {
   return JSON.stringify({
@@ -937,15 +1068,11 @@ function payloadExample(name) {
 const EVENT_KINDS = {
   webhook: {
     title: 'Webhook',
-    desc: 'Endereço que o Ballys chama (POST com JSON) a cada evento desta instância. É assim que o n8n, o Make ou seu sistema ficam sabendo das mensagens na hora.'
+    desc: 'Endereço que o painel chama (POST com JSON) a cada evento deste número. É assim que o n8n fica sabendo das mensagens na hora.'
   },
   websocket: {
     title: 'WebSocket',
     desc: 'Uma conexão aberta que recebe os eventos em tempo real, sem precisar de uma URL pública do seu lado. Bom para painéis e apps.'
-  },
-  rabbitmq: {
-    title: 'RabbitMQ',
-    desc: 'Publica cada evento numa fila do RabbitMQ. Bom para volume alto: se o seu sistema cair, as mensagens esperam na fila.'
   }
 }
 
@@ -959,30 +1086,25 @@ async function tabEvents(kind, inst, pane) {
   const selected = new Set(cfg.events?.length ? cfg.events : info?.defaultEvents || [])
   const k = EVENT_KINDS[kind]
   const wsUrl = `${location.origin.replace(/^http/, 'ws')}/ws?apikey=${enc(inst.token || 'TOKEN')}&instance=${enc(inst.name)}`
-  const rb = info?.rabbitmq || {}
   let specific
   if (kind === 'webhook') {
     specific = `
       <label class="field"><span>URL</span><input name="url" type="url" inputmode="url" value="${esc(cfg.url || '')}" placeholder="https://seu-n8n.com/webhook/whatsapp">
-        ${hint('Precisa responder 2xx. Se falhar, o Ballys tenta de novo até 3 vezes.')}</label>
+        ${hint('Precisa responder 2xx. Se falhar, o painel tenta de novo até 3 vezes.')}</label>
       ${toggleRow('byEvents', 'Webhook por eventos', 'Cada evento vai para um endereço próprio: a URL + o nome do evento, ex.: <code>…/whatsapp/messages-upsert</code>. Útil para separar fluxos no n8n.', cfg.byEvents)}
       ${toggleRow('base64', 'Webhook Base64', 'Mídias (foto, áudio, documento) vão dentro do JSON em base64, sem precisar baixar depois. Deixa cada chamada bem mais pesada.', cfg.base64)}
       <label class="field"><span>Cabeçalhos extras <span class="opt">(opcional)</span></span>
         <textarea name="headers" rows="2" placeholder="Authorization: Bearer abc123">${esc(headersText(cfg.headers))}</textarea>
-        ${hint('Um por linha, no formato <code>Nome: valor</code>. Vão em toda chamada, para o destino conferir que veio do Ballys.')}</label>`
-  } else if (kind === 'websocket') {
+        ${hint('Um por linha, no formato <code>Nome: valor</code>. Vão em toda chamada, para o destino conferir que veio do painel.')}</label>`
+  } else {
     specific = `<div class="field"><span>Endereço para conectar</span>
       <div class="copy-box"><code>${esc(wsUrl)}</code><button type="button" class="icon-btn" data-copy="${esc(wsUrl)}" aria-label="Copiar">${icon('copy')}</button></div>
-      ${hint(`Cada mensagem é um JSON no mesmo formato do webhook. Dá para usar a API key global no lugar do token para ouvir todas as instâncias. Conectados agora: ${fmtNum(info?.websocket?.clients)}.`)}</div>`
-  } else {
-    specific = `<div class="note">${rb.configured
-      ? `RabbitMQ ${rb.connected ? '<b class="ok-text">conectado</b>' : 'configurado (conecta no primeiro evento)'}. Exchange <code>${esc(rb.exchange)}</code> (tipo topic); cada evento sai com a routing key <code>${esc(inst.name)}.messages.upsert</code>, etc. Para consumir, crie uma fila com bind em <code>${esc(inst.name)}.#</code>.${rb.error ? `<br><span class="error">Último erro: ${esc(rb.error)}</span>` : ''}`
-      : 'O servidor ainda não tem RabbitMQ. Defina <code>RABBITMQ_URI</code> (ex.: <code>amqp://usuario:senha@rabbitmq:5672</code>) na stack e reinicie; depois ligue aqui.'}</div>`
+      ${hint(`Cada mensagem é um JSON no mesmo formato do webhook. Dá para usar a API key global no lugar do token para ouvir todos os números. Conectados agora: ${fmtNum(info?.websocket?.clients)}.`)}</div>`
   }
   pane.innerHTML = `
     ${paneHead(k.title, k.desc)}
     <form class="card" id="ev-form">
-      ${toggleRow('enabled', 'Ativado', `Liga o envio dos eventos desta instância por ${k.title}.`, cfg.enabled)}
+      ${toggleRow('enabled', 'Ativado', `Liga o envio dos eventos deste número por ${k.title}.`, cfg.enabled)}
       ${specific}
       <div class="ev-head"><b>Eventos</b><span class="grow"></span>
         <button type="button" class="ghost small" data-mark="1">Marcar todos</button><button type="button" class="ghost small" data-mark="0">Desmarcar todos</button></div>
@@ -1022,7 +1144,7 @@ async function tabEvents(kind, inst, pane) {
   })
 }
 
-// --- Integrações: Typebot, OpenAI, Dify, Flowise, n8n, Bot HTTP (mesmo motor) ---
+// --- Integrações › Bot n8n e Bot OpenAI (mesmo motor) ---
 
 const SESSION_STATUS = { opened: ['Ativa', 'st-open'], paused: ['Pausada', 'st-qr'], closed: ['Encerrada', 'st-close'] }
 
@@ -1103,7 +1225,7 @@ async function tabBots(type, inst, pane) {
 function credsCard(creds) {
   return `<div class="card">
     <div class="card-title">${icon('key')}<b>Credenciais</b></div>
-    ${hint('Chaves da OpenAI (ou API compatível) guardadas nesta instância. A chave nunca volta para o painel depois de salva.')}
+    ${hint('Chaves da OpenAI (ou API compatível) guardadas neste número. A chave nunca volta para o painel depois de salva.')}
     ${creds.length ? `<div class="list" id="creds-list">${creds.map(c => `<div class="list-row" data-id="${c.id}"><span class="grow"><b>${esc(c.name)}</b><small class="hint">criada ${fmtTime(c.created_at)}</small></span>
       <button class="icon-btn" data-del aria-label="Apagar">${icon('trash')}</button></div>`).join('')}</div>` : ''}
     <form id="creds-form" class="row">
@@ -1224,32 +1346,6 @@ function botForm(inst, pane, type, bot, creds) {
   })
 }
 
-// --- Integrações › Chatwoot ---
-
-async function tabChatwoot(inst, pane) {
-  const c = await api(`/instances/${enc(inst.name)}/chatwoot`)
-  const fields = info.chatwootFields
-  pane.innerHTML = `
-    ${paneHead('Chatwoot', 'Atenda o WhatsApp pelo Chatwoot: cada conversa vira uma conversa numa caixa de entrada, e o que o atendente responde lá sai pelo número.')}
-    ${!info.publicUrl ? `<p class="warn-box">${icon('alert')}Defina <code>PUBLIC_URL</code> na stack (ex.: <code>https://baileys.tekvosoft.com</code>) para o Chatwoot conseguir devolver as respostas ao Ballys.</p>` : ''}
-    <form class="card" id="cw-form">
-      ${toggleRow('enabled', 'Ativado', 'Ao salvar ligado, o Ballys confere o acesso e prepara a caixa de entrada.', c.enabled)}
-      ${fields.map(f => fieldHtml(f, c[f.key], { hasSecret: c.hasToken })).join('')}
-      <div class="field"><span>URL do webhook (para colar no Chatwoot)</span>
-        <div class="copy-box"><code>${esc(c.webhookUrl)}</code><button type="button" class="icon-btn" data-copy aria-label="Copiar">${icon('copy')}</button></div>
-        ${hint('Com "Criar caixa automaticamente" o Ballys já configura isso. Se criou a caixa à mão: Configurações da caixa › Webhook URL.')}</div>
-      ${c.inboxId ? `<p class="note">Caixa de entrada ligada: <b>#${esc(c.inboxId)}</b></p>` : ''}
-      <div class="row-end"><button type="submit">Salvar</button></div>
-    </form>`
-  const form = $('#cw-form')
-  form.querySelector('[data-copy]').addEventListener('click', () => copy(c.webhookUrl))
-  onSubmit(form, async () => {
-    await api(`/instances/${enc(inst.name)}/chatwoot`, { method: 'PUT', body: { enabled: form.enabled.checked, ...readFields(form, fields) } })
-    toast('Chatwoot salvo')
-    tabChatwoot(inst, pane)
-  })
-}
-
 // --- WhatsApp › Grupos: IDs e grupos acompanhados ---
 
 async function tabGroups(inst, pane) {
@@ -1347,8 +1443,8 @@ async function tabStatus(inst, pane) {
   const head = paneHead('Status', 'Poste status (stories) neste número: texto com fundo colorido, foto, vídeo ou áudio de voz. Aparece para os seus contatos, igual a postar pelo celular.')
   if (!s.statusEnabled) {
     pane.innerHTML = `${head}
-      <div class="card center-card">${momo('dormindo', 76)}
-        <p><b>Postar status está desligado nesta instância.</b></p>
+      <div class="card center-card">${bolinho('sleeping', 80)}
+        <p><b>Postar status está desligado neste número.</b></p>
         ${hint('Fica desligado por padrão para ninguém postar sem querer. Ligando, a aba e a rota <code>/message/sendStatus</code> passam a funcionar.')}
         <button id="st-enable">${icon('story')}Ligar postar status</button></div>`
     $('#st-enable').addEventListener('click', async e => {
@@ -1464,11 +1560,10 @@ const TAB_RENDER = {
   proxy: tabProxy,
   webhook: (i, p) => tabEvents('webhook', i, p),
   websocket: (i, p) => tabEvents('websocket', i, p),
-  rabbitmq: (i, p) => tabEvents('rabbitmq', i, p),
-  chatwoot: tabChatwoot,
   grupos: tabGroups,
   status: tabStatus,
-  ...Object.fromEntries(['typebot', 'openai', 'dify', 'flowise', 'n8n', 'evolutionBot'].map(t => [t, (i, p) => tabBots(t, i, p)]))
+  n8n: (i, p) => tabBots('n8n', i, p),
+  openai: (i, p) => tabBots('openai', i, p)
 }
 
 // --- guia ---
@@ -1479,21 +1574,27 @@ function renderGuide() {
   const sections = [
     ['Começando em 3 passos', `
       <ol class="steps" style="color:inherit">
-        <li>Em <b>Instâncias</b>, toque em <b>+ Instância</b> e dê um nome (ex.: <code>vendas</code>).</li>
-        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR do <b>Dashboard</b>.</li>
-        <li>Pronto. Ligue um <b>Webhook</b> (Eventos) para receber as mensagens, ou um bot em <b>Integrações</b>.</li>
+        <li>Em <b>Números</b>, toque em <b>Novo número</b> e dê um nome (ex.: <code>leitor-1</code>).</li>
+        <li>No celular do número: WhatsApp › Aparelhos conectados › Conectar um aparelho, e leia o QR do <b>Painel</b> do número.</li>
+        <li>Em <b>Grupos</b>, ligue <b>Acompanhar</b> nos grupos de ofertas, e em <b>Automação</b> escolha o número que posta e o grupo de destino.</li>
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
-    ['As abas de uma instância', `<table>
-        <tr><td><b>Dashboard</b></td><td>Status, QR code, número, contadores, token da instância e teste de envio.</td></tr>
-        <tr><td><b>Comportamento</b></td><td>Rejeitar ligações, ignorar grupos, sempre online, marcar como lida, ver e postar status, histórico completo e o <b>ritmo humano</b> (rápido, natural ou calmo, ou cada tempo à mão).</td></tr>
+    ['O menu', `<table>
+        <tr><td><b>Início</b></td><td>Ofertas capturadas, postadas e na fila, a saúde da automação, o seu grupo e um cartão por número.</td></tr>
+        <tr><td><b>Ofertas</b></td><td>A fila completa com a prévia no formato do WhatsApp: postar agora, descartar e voltar para a fila.</td></tr>
+        <tr><td><b>Números</b></td><td>Os números de WhatsApp ligados ao painel (leitores e o que posta).</td></tr>
+        <tr><td><b>Automação</b></td><td>Número que posta, grupo de destino, ritmo, horário, status do WhatsApp, tags e cookies das contas de afiliado.</td></tr>
+      </table>`],
+    ['Dentro de um número', `<table>
+        <tr><td><b>Painel</b></td><td>Status, QR code, contadores, token do número e teste de envio.</td></tr>
+        <tr><td><b>Métricas</b></td><td>Envios, recebidas, entradas e saídas nos grupos e ofertas, por dia.</td></tr>
+        <tr><td><b>Grupos</b></td><td>Todos os grupos com o ID para copiar e a chave <b>Acompanhar</b> (de onde as ofertas são capturadas).</td></tr>
+        <tr><td><b>Status</b></td><td>Posta status (stories): texto com fundo colorido, foto, vídeo ou áudio. Liga em Ritmo e ajustes › Postar status.</td></tr>
+        <tr><td><b>Ritmo e ajustes</b></td><td>O <b>ritmo humano</b> (rápido, natural ou calmo), rejeitar ligações, ignorar grupos, sempre online, marcar como lida e histórico.</td></tr>
         <tr><td><b>Proxy</b></td><td>Sair por outro IP (HTTP ou SOCKS), com botão de teste.</td></tr>
-        <tr><td><b>Webhook</b></td><td>Avisa uma URL a cada evento. "Por eventos" separa uma URL por evento; "Base64" manda as mídias junto.</td></tr>
+        <tr><td><b>Webhook</b></td><td>Avisa uma URL (o n8n) a cada evento. "Por eventos" separa uma URL por evento; "Base64" manda as mídias junto.</td></tr>
         <tr><td><b>WebSocket</b></td><td>Os mesmos eventos por uma conexão aberta em <code>/ws</code>.</td></tr>
-        <tr><td><b>RabbitMQ</b></td><td>Os mesmos eventos numa fila (precisa de <code>RABBITMQ_URI</code> na stack).</td></tr>
-        <tr><td><b>Integrações</b></td><td>Typebot, Chatwoot, OpenAI, Dify, Flowise, n8n e Bot HTTP. Os bots usam o envio humano do Ballys.</td></tr>
-        <tr><td><b>Status</b></td><td>Posta status (stories): texto com fundo colorido, foto, vídeo ou áudio, com prévia de como fica no celular. Liga em Comportamento › Postar status.</td></tr>
-        <tr><td><b>Grupos</b></td><td>Todos os grupos com o ID para copiar e a chave Acompanhar.</td></tr>
+        <tr><td><b>Bot n8n</b> e <b>Bot OpenAI</b></td><td>Respondem conversas sozinhos, com gatilho por palavra-chave, no envio humano do painel.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
       <ul>
@@ -1504,9 +1605,9 @@ function renderGuide() {
         <li>As respostas saem como uma pessoa: fila, "digitando..." e quebra em parágrafos.</li>
       </ul>`],
     ['Eventos', `<table>${Object.entries(events).map(([k, d]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
-      <p class="hint">Exemplo do JSON de uma mensagem recebida (mesmo formato da Evolution, com campos extras do Ballys):</p><pre>${esc(payloadExample('vendas'))}</pre>`],
+      <p class="hint">Exemplo do JSON de uma mensagem recebida (mesmo formato da Evolution, com campos extras):</p><pre>${esc(payloadExample('vendas'))}</pre>`],
     ['API compatível com a Evolution', `
-      <p>As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integrações prontas funcionam trocando só a URL. Use a API key global ou o token da instância no cabeçalho <code>apikey</code>.</p>
+      <p>As rotas seguem a Evolution API v2, então o nó da Evolution no n8n e integrações prontas funcionam trocando só a URL. Use a API key global ou o token do número no cabeçalho <code>apikey</code>.</p>
       <pre>curl -X POST ${esc(base)}/message/sendText/vendas \\
   -H "apikey: TOKEN" -H "content-type: application/json" \\
   -d '{"number":"5511999990000","text":"Olá!"}'</pre>
@@ -1515,13 +1616,13 @@ function renderGuide() {
         <tr><td><code>/message/*</code></td><td>sendText, sendMedia, sendWhatsAppAudio, sendSticker, sendLocation, sendContact, sendPoll, sendReaction</td></tr>
         <tr><td><code>/chat/*</code></td><td>whatsappNumbers, markMessageAsRead, archiveChat, findChats, findContacts, findMessages, sendPresence, getBase64FromMediaMessage…</td></tr>
         <tr><td><code>/group/*</code></td><td>create, fetchAllGroups, participants, updateParticipant, inviteCode, leaveGroup…</td></tr>
-        <tr><td><code>/webhook</code> <code>/websocket</code> <code>/rabbitmq</code> <code>/settings</code> <code>/proxy</code></td><td>set e find</td></tr>
-        <tr><td><code>/typebot</code> <code>/openai</code> <code>/dify</code> <code>/flowise</code> <code>/n8n</code> <code>/evolutionBot</code> <code>/chatwoot</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
-        <tr><td><code>/api/instances/*</code></td><td>a API simples do Ballys (a que este painel usa) continua valendo</td></tr>
+        <tr><td><code>/webhook</code> <code>/websocket</code> <code>/settings</code> <code>/proxy</code></td><td>set e find</td></tr>
+        <tr><td><code>/openai</code> <code>/n8n</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
+        <tr><td><code>/api/instances/*</code></td><td>a API simples (a que este painel usa) continua valendo</td></tr>
         <tr><td><code>GET /health</code></td><td>saúde do servidor (sem chave), para monitoramento</td></tr>
       </table>`],
     ['Cuidados para o número não cair', `
-      <p>O Ballys já envia como uma pessoa: fila de uma mensagem por vez, tempo de reação, marca como lido, mostra "digitando..." ou "gravando áudio..." e só fica online enquanto envia. Os valores ativos estão em <a href="#/ajustes">Ajustes › Este servidor</a>; detalhes em <code>docs/anti-banimento.md</code>.</p>
+      <p>O painel já envia como uma pessoa: fila de uma mensagem por vez, tempo de reação, marca como lido, mostra "digitando..." ou "gravando áudio..." e só fica online enquanto envia. Os valores ativos estão em <a href="#/ajustes">Ajustes › Este servidor</a>; detalhes em <code>docs/anti-banimento.md</code>.</p>
       <ul>
         <li>Contato novo é o maior risco: há um teto diário (<code>NEW_CONTACTS_PER_DAY</code>). Em número novo, comece com 10 a 20.</li>
         <li>Deixe <b>Sempre online</b> desligado e <b>Marcar como lidas</b> ligado.</li>
@@ -1531,8 +1632,9 @@ function renderGuide() {
         <li>Use <b>Reiniciar</b> antes de <b>Deslogar</b>: deslogar obriga a parear de novo.</li>
       </ul>`],
     ['Glossário', `<table>
-        <tr><td><b>Instância</b></td><td>Um número de WhatsApp ligado ao Ballys (o nome da Evolution para "conexão").</td></tr>
-        <tr><td><b>Token</b></td><td>A senha de uma instância só. A API key global vê e cria todas.</td></tr>
+        <tr><td><b>Número</b></td><td>Um WhatsApp ligado ao painel (na API, a "instância", como na Evolution).</td></tr>
+        <tr><td><b>Leitor</b> e <b>postador</b></td><td>O leitor acompanha os grupos de ofertas; o postador manda as ofertas no seu grupo.</td></tr>
+        <tr><td><b>Token</b></td><td>A senha de um número só. A API key global vê e cria todos.</td></tr>
         <tr><td><b>Sessão</b></td><td>As chaves que mantêm o número logado, no Postgres. Reiniciar o servidor não pede QR de novo.</td></tr>
         <tr><td><b>Webhook</b></td><td>Um endereço que recebe, na hora, cada mensagem e mudança de status.</td></tr>
         <tr><td><b>JID</b></td><td>O "endereço" de um contato, como <code>5511999990000@s.whatsapp.net</code>. Grupos terminam em <code>@g.us</code>.</td></tr>
@@ -1540,14 +1642,14 @@ function renderGuide() {
       </table>`],
     ['Instalar no celular', `
       <ul>
-        <li><b>Android (Chrome):</b> menu ⋮ › <b>Instalar app</b> (ou o botão "Instalar app" no topo).</li>
+        <li><b>Android (Chrome):</b> menu ⋮ › <b>Instalar app</b> (ou <b>Mais › Instalar app</b>).</li>
         <li><b>iPhone (Safari):</b> Compartilhar › <b>Adicionar à Tela de Início</b>.</li>
       </ul>
       <p class="hint">Abre em tela cheia, como um aplicativo. A chave fica salva só no aparelho.</p>`]
   ]
-  $('#view').innerHTML = `<section class="view">
-    <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do Ballys, explicado pelo Momo.</p></div></div>
-    <div class="guide">${momoBox('oi', 'Oi! Eu sou o <b>Momo</b>. Fico de olho nos seus números e explico cada parte do Ballys. Comece pelos 3 passos; o resto você consulta quando precisar.')}
+  $('#view').innerHTML = `<section class="view narrow">
+    <div class="view-head"><div><h1>Guia</h1><p class="muted">Para que serve cada coisa do painel, explicado pelo Bolinho.</p></div></div>
+    <div class="guide">${momoBox('oi', 'Oi! Eu sou o <b>Bolinho</b>. Fico de olho nos seus números e nas ofertas e explico cada parte do painel. Comece pelos 3 passos; o resto você consulta quando precisar.')}
     ${sections.map(([t, b], i) => `<details ${i === 0 ? 'open' : ''}><summary>${t}</summary><div class="body">${b}</div></details>`).join('')}</div></section>`
 }
 
@@ -1579,7 +1681,7 @@ const seg = (key, options) => `<div class="seg" data-key="${key}">${options.map(
 
 function renderSettings() {
   const i = info
-  $('#view').innerHTML = `<section class="view">
+  $('#view').innerHTML = `<section class="view narrow">
     <div class="view-head"><div><h1>Ajustes</h1><p class="muted">Personalize o painel. Fica salvo só neste aparelho.</p></div></div>
     <div class="settings" id="settings">
     <div class="set"><div class="set-head"><b>Tema</b>${seg('theme', [['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']])}</div>
@@ -1589,26 +1691,27 @@ function renderSettings() {
         <label class="swatch" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer" title="Outra cor"><input type="color" id="accent-custom" value="${esc(prefs.accent)}" style="opacity:0;width:0;height:0;padding:0;border:0"></label></div></div>
     <div class="set"><div class="set-head"><b>Densidade</b>${seg('density', [['comfortable', 'Confortável'], ['compact', 'Compacta']])}</div>
       ${hint('Compacta cabe mais coisa na tela.')}</div>
-    <div class="set"><div class="set-head"><b>Mostrar o Momo e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
-      ${hint('Os avisos do Momo e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
+    <div class="set"><div class="set-head"><b>Mostrar o Bolinho e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
+      ${hint('Os avisos do Bolinho e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
+    <div class="set"><div class="set-head"><b>Gorro do Bolinho</b><input type="checkbox" class="switch" id="hat-toggle" ${prefs.hat ? 'checked' : ''}></div>
+      ${hint('O gorro azul de lã que ele usa no Planejai. Sem ele, fica a bolinha branca.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
       ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
     <div class="set"><label class="field"><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
       ${hint('Aparece no topo e na aba do navegador. Útil se você tem mais de um servidor.')}</div>
     ${i ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
       <table><tbody>
-        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todas as instâncias)' : 'token de uma instância'}</td></tr>
-        <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook e Chatwoot)</span></td></tr>
+        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todos os números)' : 'token de um número'}</td></tr>
+        <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook)</span></td></tr>
         <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(como aparece em Aparelhos conectados)</span></td></tr>
-        <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda no Postgres para o Chat e o Chatwoot)</span></td></tr>
+        <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda as mensagens no Postgres)</span></td></tr>
         <tr><td class="muted">Webhook global</td><td>${i.webhook.global ? 'ativo' : 'não'}${i.webhook.tokenSet ? ', com token' : ''} <span class="hint">(<code>WEBHOOK_URL</code>)</span></td></tr>
-        <tr><td class="muted">RabbitMQ</td><td>${i.rabbitmq.configured ? `exchange <code>${esc(i.rabbitmq.exchange)}</code>` : 'não configurado'} <span class="hint">(<code>RABBITMQ_URI</code>)</span></td></tr>
         <tr><td class="muted">Tentativas de QR</td><td>${esc(i.qrMaxAttempts)} <span class="hint">(<code>QR_MAX_ATTEMPTS</code>)</span></td></tr>
       </tbody></table>
       ${i.humanize ? antiBanTable(i) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
-      ${hint('Apaga a chave deste aparelho. As instâncias continuam funcionando no servidor.')}</div>
+      ${hint('Apaga a chave deste aparelho. Os números continuam funcionando no servidor.')}</div>
     <button type="button" class="ghost" id="prefs-reset">Restaurar aparência padrão</button>
     </div></section>`
 
@@ -1623,6 +1726,7 @@ function renderSettings() {
   root.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', () => { savePrefs({ accent: b.dataset.accent }); renderSettings() }))
   $('#accent-custom').addEventListener('change', e => { savePrefs({ accent: e.target.value }); renderSettings() })
   $('#hints-toggle').addEventListener('change', e => savePrefs({ hints: e.target.checked }))
+  $('#hat-toggle').addEventListener('change', e => { savePrefs({ hat: e.target.checked }); paintNav(); markNav() })
   $('#brand-input').addEventListener('input', e => savePrefs({ brand: e.target.value.trim() || 'Afiliado' }))
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
@@ -1635,6 +1739,7 @@ window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault()
   installEvent = e
   $('#btn-install').hidden = false
+  if (route.view === 'more') renderMore()
 })
 $('#btn-install').addEventListener('click', async () => {
   if (!installEvent) return

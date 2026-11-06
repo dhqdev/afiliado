@@ -119,7 +119,7 @@ async function renderOverview() {
   $('#view').innerHTML = `
     <section class="view af">
       <div class="view-head">
-        <div><h1>Visão geral</h1><p class="muted" id="ov-date"></p></div>
+        <div><h1>Início</h1><p class="muted" id="ov-date"></p></div>
         <div class="head-actions">
           <div class="seg" id="ov-days">${[[1, 'Hoje'], [7, '7 dias'], [30, '30 dias']].map(([v, l]) => `<button type="button" data-val="${v}" class="${afState.dias === v ? 'on' : ''}">${l}</button>`).join('')}</div>
           <button class="ghost" id="ov-pause"></button>
