@@ -219,9 +219,12 @@ export function offerInput(b = {}) {
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
 export class Afiliados {
-  constructor(manager) {
+  constructor(manager, clientes = null) {
     this.manager = manager
+    // white label: cada cliente tem as contas de afiliado, o alerta e a captura dele (aff_settings "c<id>:...")
+    this.clientes = clientes
     this.config = { ...CONFIG_DEFAULT }
+    this.configs = new Map()
     // automações por número que posta: name -> { name, cfg, engine, flow }
     this.autos = new Map()
     this.engine = new FlowEngine(this)
@@ -243,6 +246,8 @@ export class Afiliados {
   async init() {
     const { rows } = await query("SELECT value FROM aff_settings WHERE key = 'config'")
     this.config = normalizeConfig(rows[0]?.value || {}, CONFIG_DEFAULT)
+    const { rows: deles } = await query("SELECT key, value FROM aff_settings WHERE key ~ '^c[0-9]+:config$'")
+    for (const r of deles) this.configs.set(Number(r.key.slice(1, r.key.indexOf(':'))), normalizeConfig(r.value || {}, CONFIG_DEFAULT))
     await this.loadAutomations()
     await this.busca.load()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
@@ -297,6 +302,52 @@ export class Afiliados {
     return [...this.autos.values()]
   }
 
+  // --- dono de cada número (white label) ---
+
+  /** Dono do número: id do cliente ou null (dono da plataforma). */
+  dono(name) {
+    return this.manager.get(name)?.clienteId ?? null
+  }
+
+  /** O dono do número pode rodar automação? (cliente com assinatura em dia; o dono da plataforma, sempre) */
+  donoAtivo(name) {
+    const d = this.dono(name)
+    return d === null || !this.clientes || this.clientes.ativo(d)
+  }
+
+  /** Configuração de contas de afiliado/alerta do dono (cliente ou plataforma). */
+  cfgDe(dono) {
+    if (dono === null || dono === undefined) return this.config
+    return this.configs.get(Number(dono)) || { ...CONFIG_DEFAULT, n8nCapturaUrl: '' }
+  }
+
+  /** Automações de um dono. */
+  automationsDe(dono) {
+    return this.automations().filter(a => this.dono(a.name) === (dono ?? null))
+  }
+
+  /** Nomes dos números de um dono. */
+  numerosDe(dono) {
+    return this.manager.list().filter(i => (i.clienteId ?? null) === (dono ?? null)).map(i => i.name)
+  }
+
+  /** Filtro SQL das ofertas do dono (coluna o.automation); empurra o parâmetro em params. */
+  scopeSql(dono, params, col = 'o.automation') {
+    if (dono === null || dono === undefined) {
+      // dono da plataforma: tudo menos o que é de cliente
+      params.push(this.manager.list().filter(i => i.clienteId != null).map(i => i.name))
+      return `(${col} IS NULL OR NOT (${col} = ANY($${params.length})))`
+    }
+    params.push(this.numerosDe(dono))
+    return `${col} = ANY($${params.length})`
+  }
+
+  /** Erro 404 se o número não é do dono (cliente não enxerga número de outro). */
+  checkDono(name, dono) {
+    if (dono === null || dono === undefined) return
+    if (this.dono(name) !== Number(dono)) throw httpError(404, `conexão "${name}" não encontrada`)
+  }
+
   auto(name, { required = true } = {}) {
     const a = this.autos.get(name)
     if (!a && required) throw httpError(404, `o número "${name}" ainda não tem automação`)
@@ -332,6 +383,9 @@ export class Afiliados {
       patch = { ...n.bound, ...input }
     }
     const cfg = normalizeConfig(patch, cur?.cfg || AUTO_DEFAULT, AUTO_DEFAULT)
+    // só lê grupos de números do mesmo dono
+    const dono = this.dono(name)
+    cfg.leitores = (cfg.leitores || []).filter(n => this.manager.get(n) && this.dono(n) === dono)
     if (cfg.grupoDestino && this.automations().some(x => x.name !== name && x.cfg.grupoDestino === cfg.grupoDestino)) {
       throw httpError(409, 'outro número já posta nesse grupo: cada número tem o seu grupo de destino')
     }
@@ -400,7 +454,20 @@ export class Afiliados {
 
   // --- configuração e cookies ---
 
-  async saveConfig(input) {
+  async saveConfig(input, dono = null) {
+    if (dono !== null && dono !== undefined) {
+      // cliente não aponta a captura para outro endereço
+      const { n8nCapturaUrl, ...rest } = input || {}
+      void n8nCapturaUrl
+      const cfg = normalizeConfig(rest, this.cfgDe(dono))
+      this.configs.set(Number(dono), cfg)
+      await query(
+        `INSERT INTO aff_settings (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [`c${Number(dono)}:config`, cfg]
+      )
+      return cfg
+    }
     this.config = normalizeConfig(input, this.config)
     await query(
       `INSERT INTO aff_settings (key, value) VALUES ('config', $1)
@@ -410,16 +477,22 @@ export class Afiliados {
     return this.config
   }
 
-  async cookies() {
-    const { rows } = await query("SELECT key, value, updated_at FROM aff_settings WHERE key LIKE 'cookie:%'")
+  /** Prefixo dos cookies do dono no aff_settings. */
+  cookiePrefix(dono) {
+    return dono === null || dono === undefined ? 'cookie:' : `c${Number(dono)}:cookie:`
+  }
+
+  async cookies(dono = null) {
+    const prefix = this.cookiePrefix(dono)
+    const { rows } = await query('SELECT key, value, updated_at FROM aff_settings WHERE key LIKE $1', [`${prefix}%`])
     const out = {}
-    for (const r of rows) out[r.key.slice(7)] = { ...r.value, salvoEm: r.updated_at }
+    for (const r of rows) out[r.key.slice(prefix.length)] = { ...r.value, salvoEm: r.updated_at }
     return out
   }
 
   /** Resumo dos cookies para o painel (sem o valor). */
-  async cookiesStatus() {
-    const all = await this.cookies()
+  async cookiesStatus(dono = null) {
+    const all = await this.cookies(dono)
     const now = Date.now()
     return Object.fromEntries(
       ['mercadolivre', 'amazon'].map(loja => {
@@ -437,27 +510,27 @@ export class Afiliados {
     )
   }
 
-  async saveCookie(loja, cookie) {
+  async saveCookie(loja, cookie, dono = null) {
     const r = confereCookie(loja, cookie)
     if (!r.ok) throw httpError(400, r.mensagem)
     await query(
       `INSERT INTO aff_settings (key, value) VALUES ($1, $2)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-      [`cookie:${r.loja}`, { valor: r.cookie }]
+      [`${this.cookiePrefix(dono)}${r.loja}`, { valor: r.cookie }]
     )
     return { loja: r.loja, mensagem: r.mensagem }
   }
 
-  async deleteCookie(loja) {
+  async deleteCookie(loja, dono = null) {
     const key = lojaKey(loja)
     if (!key) throw httpError(400, 'loja inválida')
-    await query('DELETE FROM aff_settings WHERE key = $1', [`cookie:${key}`])
+    await query('DELETE FROM aff_settings WHERE key = $1', [`${this.cookiePrefix(dono)}${key}`])
   }
 
-  /** Tags, chaves e cookies para gerar os links (motor do painel). */
-  async linkConfig() {
-    const c = this.config
-    const cookies = await this.cookies()
+  /** Tags, chaves e cookies para gerar os links (motor do painel), do dono do número. */
+  async linkConfig(dono = null) {
+    const c = this.cfgDe(dono)
+    const cookies = await this.cookies(dono)
     return {
       tagMercadoLivre: c.tagMercadoLivre,
       tagAmazon: c.tagAmazon,
@@ -472,7 +545,7 @@ export class Afiliados {
   /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
   async automationConfig() {
     this.sync.config = new Date()
-    const first = this.automations().find(a => a.engine === 'n8n')
+    const first = this.automationsDe(null).find(a => a.engine === 'n8n')
     return {
       ativo: this.config.ativo,
       ...(await this.linkConfig()),
@@ -575,7 +648,9 @@ export class Afiliados {
    * posta nunca chega aqui (sai como SEND_MESSAGE) e o grupo de destino é sempre ignorado.
    */
   maybeCapture(inst, data) {
-    if (!this.config.ativo || !data.isGroup || !data.watched) return
+    if (!this.cfgDe(inst.clienteId ?? null).ativo || !data.isGroup || !data.watched) return
+    // cliente com a assinatura vencida: não captura
+    if (!this.donoAtivo(inst.name)) return
     // grupo de destino de qualquer número nunca é capturado (pegaria de volta o que foi postado)
     if (this.automations().some(a => a.cfg.grupoDestino === data.chat)) return
     const autos = this.fedBy(inst.name).filter(a => a.cfg.ativo)
@@ -601,7 +676,8 @@ export class Afiliados {
       if (hasLink) countOnce()
       this.engine.onMessage(a, msg)
     }
-    if (hasLink && autos.some(a => a.engine === 'n8n')) {
+    // o n8n é da plataforma: número de cliente não manda captura para ele
+    if (hasLink && inst.clienteId == null && autos.some(a => a.engine === 'n8n')) {
       countOnce()
       this.forwardToN8n(inst, data)
     }
@@ -657,7 +733,7 @@ export class Afiliados {
 
   /** Dono de uma oferta vinda do n8n: a automação (pelo n8n) que esse número alimenta. */
   ownerOf(reader) {
-    const list = this.automations().filter(a => a.engine === 'n8n')
+    const list = this.automationsDe(null).filter(a => a.engine === 'n8n')
     return (reader && list.find(a => this.readersOf(a).includes(reader))?.name) || list[0]?.name || (this.autos.size === 1 ? this.automations()[0].name : null)
   }
 
@@ -677,9 +753,11 @@ export class Afiliados {
     return rows[0]
   }
 
-  async listOffers({ status, loja, q, limit = 50, antes, numero } = {}) {
+  async listOffers({ status, loja, q, limit = 50, antes, numero, dono } = {}) {
     const params = []
     const where = []
+    // painel: só as ofertas dos números de quem está vendo (dono undefined = todas, uso interno)
+    if (!numero && dono !== undefined) where.push(this.scopeSql(dono, params))
     if (status) {
       const list = String(status).split(',').filter(s => STATUS.includes(s))
       if (list.length) {
@@ -767,9 +845,18 @@ export class Afiliados {
     return rows[0].n
   }
 
+  /** Ofertas prontas de todos os números do dono. */
+  async readyCountDe(dono) {
+    const params = []
+    const f = this.scopeSql(dono, params, 'automation')
+    const { rows } = await query(`SELECT count(*)::int AS n FROM aff_offers WHERE status = 'pronta' AND created_at >= now() - interval '12 hours' AND ${f}`, params)
+    return rows[0].n
+  }
+
   /** Problema que impede o número de postar agora (ou null). */
   sendBlocker(a) {
     if (!a) return 'escolha um número em Automação e defina o grupo de destino'
+    if (!this.donoAtivo(a.name)) return 'a assinatura venceu: pague em Assinatura para voltar a postar'
     if (!a.cfg.grupoDestino) return `informe o grupo de destino de "${a.name}" em Automação`
     const inst = this.manager.get(a.name)
     if (!inst) return `a conexão "${a.name}" não existe`
@@ -829,7 +916,7 @@ export class Afiliados {
   async tick(now = Date.now()) {
     this.lastTickAt = new Date(now)
     await this.expireStale()
-    const list = this.automations().filter(a => a.engine === 'n8n')
+    const list = this.automationsDe(null).filter(a => a.engine === 'n8n')
     if (!list.length) return { postar: false, motivo: 'nenhum número usa o n8n' }
     const motivos = []
     // começa por um número diferente a cada sonda, para nenhum ficar sempre por último
@@ -937,7 +1024,7 @@ export class Afiliados {
 
   /** A cada minuto, para os números pelo n8n: quando é hora, posta no status a oferta enviada mais recente. */
   async statusTick() {
-    for (const a of this.automations()) {
+    for (const a of this.automationsDe(null)) {
       if (a.engine !== 'n8n' || a.statusBusy || !a.cfg.statusAtivo || this.sendBlocker(a)) continue
       const d = decideStatus({ cfg: a.cfg, estado: await this.statusState(a), tz: this.tz })
       if (!d.postar) continue
@@ -1058,13 +1145,14 @@ export class Afiliados {
 
   // --- painel: visão geral, números e saúde ---
 
-  async summary(dias = 7, numero = null) {
+  async summary(dias = 7, numero = null, dono = null) {
     dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
     const tz = this.tz
     const a = numero ? this.auto(numero, { required: false }) : null
-    // filtro do número escolhido no topo do painel ($3 em todas as consultas)
-    const f = numero ? 'AND o.automation = $3' : ''
-    const p = (...args) => (numero ? [...args, numero] : args)
+    // filtro do número escolhido no topo do painel, ou de todos os números do dono ($3 em todas as consultas)
+    const sp = ['', '']
+    const f = numero ? 'AND o.automation = $3' : `AND ${this.scopeSql(dono, sp)}`
+    const p = (...args) => [...args, numero || sp[2]]
     const [{ rows: hoje }, { rows: serie }, { rows: lojas }, { rows: fontes }] = await Promise.all([
       query(
         `SELECT count(*)::int AS capturadas,
@@ -1101,23 +1189,24 @@ export class Afiliados {
         p(tz, dias)
       )
     ])
-    const ritmoDe = a || (!numero && this.autos.size === 1 ? this.automations()[0] : null)
+    const meus = this.automationsDe(dono)
+    const ritmoDe = a || (!numero && meus.length === 1 ? meus[0] : null)
     return {
       dias,
       numero: numero || null,
-      hoje: { ...hoje[0], fila: await this.readyCount(a || null) },
+      hoje: { ...hoje[0], fila: a ? await this.readyCount(a) : await this.readyCountDe(dono) },
       serie: serie.map(r => ({ ...r, dia: localDay(r.dia) })),
       lojas: lojas.map(r => ({ ...r, nome: LOJAS[r.loja] || r.loja })),
       fontes,
       ritmo: await this.preview(ritmoDe),
-      envioPausado: ritmoDe ? ritmoDe.cfg.envioPausado : this.automations().every(x => x.cfg.envioPausado) && this.autos.size > 0,
-      ativo: this.config.ativo && (!a || a.cfg.ativo),
+      envioPausado: ritmoDe ? ritmoDe.cfg.envioPausado : meus.every(x => x.cfg.envioPausado) && meus.length > 0,
+      ativo: this.cfgDe(dono).ativo && (!a || a.cfg.ativo),
       motor: a?.engine || null
     }
   }
 
   /** Métricas diárias de cada número nos últimos N dias. */
-  async numbers(dias = 7, only = null) {
+  async numbers(dias = 7, only = null, dono = null) {
     dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
     await this.flush().catch(() => {})
     const params = [this.tz, dias]
@@ -1131,7 +1220,7 @@ export class Afiliados {
     const today = localClock(Date.now(), this.tz).dia
     const days = []
     for (let i = dias - 1; i >= 0; i--) days.push(localClock(Date.now() - i * 86_400_000, this.tz).dia)
-    return this.manager.list().filter(i => !only || i.name === only).map(inst => {
+    return this.manager.list().filter(i => (only ? i.name === only : (i.clienteId ?? null) === dono)).map(inst => {
       const mine = rows.filter(r => r.instance_name === inst.name)
       const per = metric => days.map(d => mine.find(r => r.metric === metric && localDay(r.day) === d)?.value || 0)
       const serie = Object.fromEntries(Object.keys(METRICS).map(m => [m, per(m)]))
@@ -1217,17 +1306,22 @@ export class Afiliados {
   }
 
   /** Automação que o painel mostra: a do número escolhido, ou a única que existe. */
-  pick(numero) {
+  pick(numero, dono = null) {
     if (numero) return this.auto(numero, { required: false })
-    return this.autos.size === 1 ? this.automations()[0] : null
+    const meus = this.automationsDe(dono)
+    return meus.length === 1 ? meus[0] : null
   }
 
   /** Checklist de saúde de um número (ou de todos): o que está certo e o que falta para a automação rodar. */
-  async health(numero = null) {
-    const c = this.config
+  async health(numero = null, dono = null) {
+    if (numero) dono = this.dono(numero)
+    const c = this.cfgDe(dono)
     const items = []
     const add = (chave, ok, titulo, detalhe, nivel) => items.push({ chave, ok, nivel: nivel || (ok ? 'ok' : 'erro'), titulo, detalhe })
-    const list = numero ? [this.auto(numero, { required: false })].filter(Boolean) : this.automations()
+    const list = numero ? [this.auto(numero, { required: false })].filter(Boolean) : this.automationsDe(dono)
+    if (dono !== null && this.clientes && !this.clientes.ativo(dono)) {
+      add('assinatura', false, 'Assinatura', 'Venceu. Pague em Assinatura para as automações voltarem a rodar.')
+    }
 
     if (!list.length) {
       add('postador', false, 'Número que posta', numero ? `"${numero}" ainda não posta. Em Automação, escolha o grupo de destino dele.` : 'Nenhum número posta ainda. Em Automação, escolha o grupo de destino.')
@@ -1263,7 +1357,7 @@ export class Afiliados {
     }
 
     // aparece quando algum número roda pelo n8n ou quando o n8n está chamando (stack com n8n ligado)
-    if (list.some(a => a.engine === 'n8n') || (!numero && this.lastTickAt)) {
+    if (dono === null && (list.some(a => a.engine === 'n8n') || (!numero && this.lastTickAt))) {
       const url = this.captureUrl()
       const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
       if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
@@ -1272,11 +1366,13 @@ export class Afiliados {
       else add('n8n', true, 'n8n', `Fluxo ativo · última sonda há ${Math.max(1, Math.round(tickAge / 60_000))} min`)
     }
 
-    const { rows } = await query(`SELECT max(created_at) AS ultima FROM aff_offers ${numero ? 'WHERE automation = $1' : ''}`, numero ? [numero] : [])
-    const ultima = rows[0].ultima || (!numero && this.lastCaptureAt)
+    const up = numero ? [numero] : []
+    const uw = numero ? 'automation = $1' : this.scopeSql(dono, up, 'automation')
+    const { rows } = await query(`SELECT max(created_at) AS ultima FROM aff_offers WHERE ${uw}`, up)
+    const ultima = rows[0].ultima || (!numero && dono === null && this.lastCaptureAt)
     add('captura', !!ultima, 'Última oferta', ultima ? new Date(ultima).toISOString() : 'Nenhuma oferta capturada ainda.', ultima ? 'ok' : 'aviso')
 
-    const ck = await this.cookiesStatus()
+    const ck = await this.cookiesStatus(dono)
     const ml = ck.mercadolivre
     if (!ml.definido) add('cookie-ml', false, 'Cookie do Mercado Livre', 'Cole o cookie da conta de afiliado.')
     else if (ml.vencido) add('cookie-ml', false, 'Cookie do Mercado Livre', 'Venceu. Cole um novo.')
@@ -1299,8 +1395,9 @@ export class Afiliados {
   }
 
   /** Checagem diária (o n8n às 23:30 ou o nó "Checar problemas"): só devolve texto quando algo está errado. */
-  async report(numero = null) {
-    const c = this.config
+  async report(numero = null, dono = null) {
+    if (numero) dono = this.dono(numero)
+    const c = this.cfgDe(dono)
     const params = numero ? [numero] : []
     const { rows } = await query(
       `SELECT count(*)::int AS total,
@@ -1314,19 +1411,19 @@ export class Afiliados {
     )
     const s = rows[0]
     const problemas = []
-    const health = await this.health(numero)
+    const health = await this.health(numero, dono)
     for (const h of health) if (!h.ok && h.nivel === 'erro' && h.chave !== 'tags') problemas.push(`*${h.titulo}:* ${h.detalhe}`)
     if (s.total === 0) problemas.push('*Nenhuma oferta capturada nas últimas 24h.* Pode ser a conexão leitora fora do ar, nenhum grupo acompanhado ou só silêncio nos grupos.')
     if (s.erro_afiliado >= 3) problemas.push(`*${s.erro_afiliado} de ${s.total} capturas não viraram link de afiliado.* Quase sempre é cookie do Mercado Livre vencido.`)
     if (s.sitestripe >= 3) problemas.push(`*O encurtador da Amazon falhou ${s.sitestripe} vezes.* Os links saem longos (a comissão continua sua). Atualize o cookie da Amazon.`)
     if (s.erro_envio >= 3) problemas.push(`*${s.erro_envio} ofertas falharam no envio.* Confira a conexão${numero ? ` "${numero}"` : ''} e se ela ainda é admin do grupo.`)
-    const ml = (await this.cookiesStatus()).mercadolivre
+    const ml = (await this.cookiesStatus(dono)).mercadolivre
     if (ml.definido && !ml.vencido && ml.diasRestantes !== null && ml.diasRestantes <= 3) problemas.push(`*O cookie do Mercado Livre vence em ${ml.diasRestantes} dia(s).* Cole um novo no painel.`)
 
     const texto = problemas.length
       ? `🚨 *Alerta · plataforma de afiliados${numero ? ` · ${numero}` : ''}*\n\n${problemas.join('\n\n')}\n\n_Últimas 24h: ${s.total} capturas · ${s.enviadas} enviadas · ${s.erro_afiliado} erro de afiliado · ${s.erro_envio} erro de envio · ${s.sem_imagem} sem imagem._`
       : null
-    const instancia = numero || this.automations().find(a => this.manager.get(a.name)?.status === 'open')?.name || null
+    const instancia = numero || this.automationsDe(dono).find(a => this.manager.get(a.name)?.status === 'open')?.name || null
     return { ok: !problemas.length, problemas, texto, numeroAlerta: c.numeroAlerta || null, instancia, ultimas24h: s }
   }
 }

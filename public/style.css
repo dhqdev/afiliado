@@ -1044,3 +1044,8 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 .wa-preview { white-space: pre-wrap; font-size: 13px; line-height: 1.45; background: var(--surface-2); border-radius: 12px; padding: 10px 12px; overflow-wrap: anywhere; }
 .bu-offer { gap: 8px; }
 .bu-img { max-width: 140px; border-radius: 10px; }
+
+/* white label: logo da marca no login e na barra de cima */
+.login-logo { width: 72px; height: 72px; object-fit: contain; border-radius: 16px; margin: 0 auto; display: block; }
+.brand-logo { width: 28px; height: 28px; object-fit: contain; border-radius: 8px; }
+#login-signup { display: block; text-align: center; margin-top: 4px; color: var(--accent); font-weight: 550; }

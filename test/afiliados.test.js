@@ -167,6 +167,8 @@ test('captura: mensagem que o próprio número manda pelo celular num grupo acom
   const auto = { name: 'tekvo', engine: 'interno', cfg: { ativo: true, grupoDestino: 'destino@g.us' } }
   const fake = {
     config: { ativo: true },
+    cfgDe: () => ({ ativo: true }),
+    donoAtivo: () => true,
     automations: () => [auto],
     fedBy: () => [auto],
     count: () => {},
@@ -226,4 +228,21 @@ test('status de oferta vai para o status do grupo de destino por padrão', async
   const noNumero = await Afiliados.prototype.postStatus.call(fake, row, { name: 'tekvo', cfg: { grupoDestino: '123@g.us', statusOnde: 'numero' } })
   assert.equal(noNumero.onde, 'numero')
   assert.equal(chamadas[1][2].allContacts, true)
+})
+
+test('captura: número de cliente com a assinatura vencida não captura', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const recebidas = []
+  const auto = { name: 'cli', engine: 'interno', cfg: { ativo: true, grupoDestino: 'destino@g.us' } }
+  const fake = {
+    cfgDe: () => ({ ativo: true }),
+    donoAtivo: () => false,
+    automations: () => [auto],
+    fedBy: () => [auto],
+    count: () => {},
+    engine: { onMessage: (a, msg) => recebidas.push(msg) }
+  }
+  const inst = { name: 'cli', clienteId: 7, watchedGroups: new Map([['g@g.us', 'G']]) }
+  Afiliados.prototype.maybeCapture.call(fake, inst, { isGroup: true, watched: true, chat: 'g@g.us', text: 'https://meli.la/x', id: 'A' })
+  assert.equal(recebidas.length, 0)
 })

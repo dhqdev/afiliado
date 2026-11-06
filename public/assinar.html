@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Criar conta</title>
+  <meta name="description" content="Crie a sua conta e automatize os seus grupos de ofertas de afiliado">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .plano { width: 100%; text-align: left; background: var(--surface-2); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+    .plano b.preco { font-size: 26px; letter-spacing: -.02em; }
+    .plano b.preco small { font-size: 14px; font-weight: 500; letter-spacing: 0; }
+    .plano ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+    .login form { display: flex; flex-direction: column; }
+    .login form input { width: 100%; }
+    .ok-box { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+    .fine { font-size: 11.5px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <section class="login">
+    <div class="login-card">
+      <div id="momo" class="momo-hero"></div>
+      <img data-marca-logo class="login-logo" alt="" hidden>
+      <h1 id="titulo">Criar conta</h1>
+      <p class="muted" id="sub">Conecte o seu WhatsApp, escolha os grupos de onde copiar ofertas e o painel troca os links pelos seus e posta no seu grupo, no ritmo certo.</p>
+      <div class="plano" id="plano" hidden></div>
+      <form id="form" hidden>
+        <input name="nome" placeholder="Seu nome" required autocomplete="name">
+        <input name="email" type="email" placeholder="E-mail (vai ser o seu login)" required autocomplete="email" autocapitalize="none">
+        <input name="senha" type="password" placeholder="Crie uma senha (mínimo 8)" minlength="8" required autocomplete="new-password">
+        <input name="telefone" inputmode="tel" placeholder="WhatsApp com DDD" required autocomplete="tel">
+        <input name="cpfCnpj" inputmode="numeric" placeholder="CPF ou CNPJ (para a cobrança)" required>
+        <button type="submit" id="btn">Criar conta e pagar</button>
+        <p class="error" id="erro" hidden></p>
+        <p class="fine">O pagamento é feito pelo Asaas (Pix, boleto ou cartão). O acesso libera sozinho quando o pagamento é confirmado.</p>
+      </form>
+      <div class="ok-box" id="ok" hidden></div>
+      <p class="muted" id="fechado" hidden>As vendas estão fechadas no momento.</p>
+      <a class="link small" href="/">Já tenho conta: entrar</a>
+    </div>
+  </section>
+  <script src="bolinho.js"></script>
+  <script src="assinar.js"></script>
+</body>
+</html>

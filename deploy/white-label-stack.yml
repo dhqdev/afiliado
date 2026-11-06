@@ -1,0 +1,137 @@
+# White label: a plataforma com a SUA marca, para vender acesso. Painel + Postgres, sem n8n
+# (o fluxo roda dentro do painel). Para Docker Swarm com Traefik (o padrão do Portainer).
+#
+# No Portainer: Stacks › Add stack › cole este arquivo e preencha as variáveis abaixo em "Environment variables".
+# Sem Portainer, na VPS:   set -a; . ./.env; set +a; docker stack deploy -c white-label-stack.yml painel
+# VPS sem Swarm/Traefik:   use o ./install.sh (ele sobe o Traefik e gera as chaves sozinho).
+#
+# Guia completo, campo por campo: docs/white-label.md
+#
+# Obrigatórias
+#   DOMAIN             painel.suamarca.com.br (o DNS tipo A dele aponta para o IP da VPS)
+#   API_KEY            openssl rand -hex 32  (chave mestra da API; nunca compartilhe)
+#   PANEL_USER         seu login de dono (ex.: admin)
+#   PANEL_PASSWORD     sua senha de dono (forte)
+#   POSTGRES_PASSWORD  openssl rand -hex 24
+# Marca (dá para mudar depois no painel, em Clientes › Marca e venda)
+#   MARCA_NOME, MARCA_COR (#RRGGBB), MARCA_LOGO_URL (https://...), MARCA_SUPORTE (5511999990000)
+# Venda (idem)
+#   VENDAS_ATIVAS (true/false), PLANO_NOME, PLANO_VALOR (97.00), PLANO_DIAS (30), PLANO_LIMITE_NUMEROS (2), PLANO_DIAS_TESTE (0)
+#   ASAAS_AMBIENTE (sandbox/producao), ASAAS_API_KEY ($aact_...), ASAAS_WEBHOOK_TOKEN (openssl rand -hex 24)
+# Traefik (só se o seu for diferente do padrão do Portainer)
+#   TRAEFIK_NETWORK (network_public), TRAEFIK_ENTRYPOINT (websecure), TRAEFIK_CERTRESOLVER (letsencryptresolver)
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  painel:
+    image: ${IMAGE:-ghcr.io/dhqdev/afiliado}:${TAG:-latest}
+    logging: *logging
+    environment:
+      - API_KEY=${API_KEY:?defina API_KEY}
+      - PANEL_USER=${PANEL_USER:-admin}
+      - PANEL_PASSWORD=${PANEL_PASSWORD:?defina PANEL_PASSWORD}
+      - PUBLIC_URL=https://${DOMAIN:?defina DOMAIN}
+      - POSTGRES_HOST=painel-postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=painel
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      - POSTGRES_DB=painel
+      - STORE_MESSAGES=true
+      - MESSAGES_RETENTION_DAYS=${MESSAGES_RETENTION_DAYS:-15}
+      - AFILIADOS_RETENTION_DAYS=${AFILIADOS_RETENTION_DAYS:-7}
+      - SYNC_FULL_HISTORY=true
+      - HUMANIZE=true
+      - READ_BEFORE_REPLY=true
+      - AUTO_READ=false
+      - TZ=${TZ:-America/Sao_Paulo}
+      - LOG_LEVEL=info
+      - BAILEYS_LOG_LEVEL=warn
+      - NODE_OPTIONS=--max-old-space-size=1536
+      - UPDATE_WEBHOOK_URL=${UPDATE_WEBHOOK_URL:-}
+      - GHCR_TOKEN=${GHCR_TOKEN:-}
+      # marca e venda: valem até você salvar em Clientes › Marca e venda (depois vale o do painel)
+      - MARCA_NOME=${MARCA_NOME:-}
+      - MARCA_COR=${MARCA_COR:-}
+      - MARCA_LOGO_URL=${MARCA_LOGO_URL:-}
+      - MARCA_SUPORTE=${MARCA_SUPORTE:-}
+      - VENDAS_ATIVAS=${VENDAS_ATIVAS:-}
+      - PLANO_NOME=${PLANO_NOME:-}
+      - PLANO_VALOR=${PLANO_VALOR:-}
+      - PLANO_DIAS=${PLANO_DIAS:-}
+      - PLANO_LIMITE_NUMEROS=${PLANO_LIMITE_NUMEROS:-}
+      - PLANO_DIAS_TESTE=${PLANO_DIAS_TESTE:-}
+      - ASAAS_AMBIENTE=${ASAAS_AMBIENTE:-}
+      - ASAAS_API_KEY=${ASAAS_API_KEY:-}
+      - ASAAS_WEBHOOK_TOKEN=${ASAAS_WEBHOOK_TOKEN:-}
+    networks:
+      internal:
+        aliases: [painel-app]
+      traefik:
+    stop_grace_period: 30s
+    deploy:
+      mode: replicated
+      # SEMPRE 1: duas réplicas com a mesma sessão derrubam uma à outra no WhatsApp
+      replicas: 1
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 5s
+      placement:
+        constraints:
+          - node.role == manager
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=${TRAEFIK_NETWORK:-network_public}
+        - traefik.http.routers.painel.rule=Host(`${DOMAIN}`)
+        - traefik.http.routers.painel.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+        - traefik.http.routers.painel.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencryptresolver}
+        - traefik.http.routers.painel.service=painel
+        - traefik.http.routers.painel.middlewares=painel-rl
+        - traefik.http.middlewares.painel-rl.ratelimit.average=50
+        - traefik.http.middlewares.painel-rl.ratelimit.burst=150
+        - traefik.http.middlewares.painel-rl.ratelimit.period=1s
+        - traefik.http.services.painel.loadbalancer.server.port=3000
+
+  postgres:
+    image: postgres:17-alpine
+    logging: *logging
+    environment:
+      - POSTGRES_USER=painel
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=painel
+      - TZ=${TZ:-America/Sao_Paulo}
+    volumes:
+      - painel_pgdata:/var/lib/postgresql/data
+    networks:
+      internal:
+        aliases: [painel-postgres]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U painel -d painel"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+volumes:
+  painel_pgdata:
+    name: painel_pgdata
+
+networks:
+  internal:
+    driver: overlay
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-network_public}

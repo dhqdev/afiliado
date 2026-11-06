@@ -264,6 +264,46 @@ const migrations = [
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS origin TEXT;
+  `,
+  // 11: white label: clientes que compram acesso (cada um com os seus números e contas de afiliado),
+  // as cobranças do Asaas e o dono de cada número (NULL = o dono da plataforma)
+  `
+  CREATE TABLE IF NOT EXISTS clientes (
+    id            SERIAL PRIMARY KEY,
+    nome          TEXT NOT NULL,
+    email         TEXT NOT NULL,
+    senha_hash    TEXT NOT NULL,
+    telefone      TEXT,
+    cpf_cnpj      TEXT,
+    status        TEXT NOT NULL DEFAULT 'ativo',
+    pago_ate      TIMESTAMPTZ,
+    limite_numeros INTEGER,
+    asaas_customer_id TEXT,
+    obs           TEXT,
+    ultimo_login  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS clientes_email_idx ON clientes (lower(email));
+
+  CREATE TABLE IF NOT EXISTS pagamentos (
+    id            BIGSERIAL PRIMARY KEY,
+    cliente_id    INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+    asaas_id      TEXT UNIQUE,
+    valor         NUMERIC(10, 2) NOT NULL,
+    dias          INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pendente',
+    forma         TEXT,
+    link          TEXT,
+    vencimento    DATE,
+    origem        TEXT NOT NULL DEFAULT 'asaas',
+    pago_em       TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS pagamentos_cliente_idx ON pagamentos (cliente_id, created_at DESC);
+
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS instances_cliente_idx ON instances (cliente_id);
   `
 ]
 

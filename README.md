@@ -14,6 +14,7 @@
   <a href="#configurar">Configurar</a> ·
   <a href="#api">API</a> ·
   <a href="docs/plataforma.md">Guia completo</a> ·
+  <a href="docs/white-label.md">White label</a> ·
   <a href="docs/anti-banimento.md">Anti-banimento</a>
 </p>
 
@@ -95,6 +96,8 @@ sudo ./install.sh importar-ballys a.sql  # traz o banco de um Ballys antigo, com
 ```
 
 DNS, migração do servidor antigo, atualização automática e backup: [docs/plataforma.md](docs/plataforma.md).
+
+Para vender com a sua marca (clientes com login próprio, cobrança pelo Asaas liberando 30 dias, stack só com painel e Postgres em `deploy/white-label-stack.yml`): [docs/white-label.md](docs/white-label.md).
 
 ### No seu computador
 
@@ -203,6 +206,7 @@ Cada push e pull request roda lint, testes no Node 20/22/24, auditoria, validaç
 | Documento | Assunto |
 | --- | --- |
 | [docs/plataforma.md](docs/plataforma.md) | instalar, migrar, configurar, atualizar e fazer backup |
+| [docs/white-label.md](docs/white-label.md) | vender com a sua marca: clientes, Asaas e instalação na VPS do comprador |
 | [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | captura, conversão e repost das ofertas |
 | [integrations/n8n/](integrations/n8n) | o fluxo do n8n e como ele fala com o Ballys |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |

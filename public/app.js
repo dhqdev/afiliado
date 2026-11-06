@@ -1,8 +1,9 @@
 // Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho, renderFlow */
-/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker */
+/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho, renderFlow,
+   applyMarca, renderClientes, renderVenda, renderAssinatura */
+/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -43,6 +44,11 @@ async function api(path, opts = {}) {
   if (res.status === 401) {
     logoutPanel()
     throw new Error('chave inválida')
+  }
+  // cliente com a assinatura vencida tentou mudar algo: leva para a tela de pagamento
+  if (res.status === 402) {
+    if (info) info.vencido = true
+    if (!location.hash.startsWith('#/assinatura')) location.hash = '#/assinatura'
   }
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
@@ -132,7 +138,10 @@ function momoSays() {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 const hint = text => `<p class="hint">${text}</p>`
 const enc = encodeURIComponent
+// acesso à plataforma: o dono (global) e os clientes do white label; isAdmin = só o dono
 const isGlobal = () => info?.auth !== 'instance'
+const isAdmin = () => info?.auth === 'global'
+const isCliente = () => info?.auth === 'cliente'
 const fmtNum = n => Number(n || 0).toLocaleString('pt-BR')
 const initials = s => esc(String(s || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2) || '?')
 
@@ -210,8 +219,10 @@ async function showPanel() {
   $('#login').hidden = true
   $('#layout').hidden = false
   info = await api('/info')
+  fetch('/api/publico/marca').then(r => r.json()).then(applyMarca).catch(() => {})
   await refreshInstances()
   paintNav()
+  if (isCliente() && info.vencido) location.hash = '#/assinatura'
   // atalhos antigos do app instalado (?aba=guide, ?acao=nova)
   const params = new URLSearchParams(location.search)
   if (params.get('aba') === 'guide') location.hash = '#/guia'
@@ -228,7 +239,7 @@ let sys = null
 let sysTimer = null
 async function loadSystem(force = false) {
   clearTimeout(sysTimer)
-  if (!isGlobal()) return
+  if (!isAdmin()) return
   sysTimer = setTimeout(() => loadSystem(), 30 * 60 * 1000)
   try {
     sys = await api(`/system${force ? '?refresh=1' : ''}`)
@@ -359,6 +370,10 @@ function parseRoute() {
   if (first === 'guia') return { view: 'guide' }
   if (first === 'ajustes') return { view: 'settings' }
   if (first === 'mais') return { view: 'more' }
+  // white label: o dono vê os clientes e a marca; o cliente vê a assinatura (e só ela, se venceu)
+  if (isAdmin() && first === 'clientes') return { view: 'clientes' }
+  if (isAdmin() && first === 'venda') return { view: 'venda' }
+  if (isCliente() && (first === 'assinatura' || info?.vencido)) return { view: 'assinatura' }
   if (first === 'i' && parts[1]) {
     // endereços antigos (#/i/<número>/<aba>): leva para onde a aba mora agora
     const tab = parts[2]
@@ -397,10 +412,12 @@ const MAIN_NAV = [
   { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
   { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true },
   { view: 'flow', to: '#/fluxo', label: 'Fluxo', icon: 'nodes', af: true, rail: true },
-  { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true }
+  { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true, admin: true },
+  { view: 'clientes', to: '#/clientes', label: 'Clientes', icon: 'users', rail: true, admin: true },
+  { view: 'assinatura', to: '#/assinatura', label: 'Assinatura', icon: 'key', rail: true, cliente: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais' }
-const navItems = () => MAIN_NAV.filter(n => !n.af || isGlobal())
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
+const navItems = () => MAIN_NAV.filter(n => (!n.af || isGlobal()) && (!n.admin || isAdmin()) && (!n.cliente || isCliente()))
 
 function paintNav() {
   const link = n => `<a href="${n.to}" data-view="${n.view}"><span class="nav-ico">${icon(n.icon)}</span><span class="label">${n.label}</span></a>`
@@ -425,7 +442,7 @@ function paintFrameLinks() {
   const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
       <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
     ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}
-    ${sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
+    ${isAdmin() && sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
   if (box.dataset.html !== html) {
     box.innerHTML = html
     box.dataset.html = html
@@ -434,9 +451,9 @@ function paintFrameLinks() {
 
 /** Acende o item da tela aberta, ajusta o título e a seta de voltar do celular. */
 function markNav() {
-  const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view
+  const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view === 'venda' ? 'clientes' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'clientes', 'assinatura'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -459,7 +476,8 @@ function markNav() {
   } else if (route.view === 'bots' && route.sec) {
     title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
     back = route.sub ? `#/bots/${route.sec}` : '#/bots'
-  } else if (['guide', 'settings', 'bots', 'flow'].includes(route.view)) back = '#/mais'
+  } else if (route.view === 'venda') back = '#/clientes'
+  else if (['guide', 'settings', 'bots', 'flow', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -478,7 +496,7 @@ function renderMore() {
   const tile = (attrs, ic, label, cls = '') => `<${attrs.startsWith('href') ? 'a' : 'button type="button"'} class="more-tile ${cls}" ${attrs}>${icon(ic)}<span>${label}</span></${attrs.startsWith('href') ? 'a' : 'button'}>`
   $('#view').innerHTML = `<section class="view more">
     <div class="more-card">${bolinho('greeting', 64)}<div class="who"><b>Afiliado</b>
-      <small>${isGlobal() ? 'Acesso completo' : 'Acesso de um número'} · ${open} de ${instances.length} conectado${instances.length === 1 ? '' : 's'}</small></div></div>
+      <small>${isAdmin() ? 'Dono da plataforma' : isCliente() ? 'Sua conta' : 'Acesso de um número'} · ${open} de ${instances.length} conectado${instances.length === 1 ? '' : 's'}</small></div></div>
     <div><h4>Painel</h4><div class="more-grid">
       ${tile('href="#/guia"', 'help', 'Guia')}
       ${tile('href="#/ajustes"', 'sliders', 'Ajustes')}
@@ -489,9 +507,14 @@ function renderMore() {
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
       ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
-      ${tile('href="#/bots"', 'bot', 'Bots')}
-      ${tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar')}
+      ${isAdmin() ? tile('href="#/bots"', 'bot', 'Bots') : ''}
+      ${isAdmin() ? tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar') : ''}
     </div></div>` : ''}
+    ${isAdmin() ? `<div><h4>Clientes</h4><div class="more-grid">
+      ${tile('href="#/clientes"', 'users', 'Clientes')}
+      ${tile('href="#/venda"', 'gear', 'Marca e venda')}
+    </div></div>` : ''}
+    ${isCliente() ? `<div><h4>Plano</h4><div class="more-grid">${tile('href="#/assinatura"', 'key', 'Assinatura')}</div></div>` : ''}
     <div><h4>Conta</h4><div class="more-grid">${tile('data-more="logout"', 'logout', 'Sair', 'quiet')}</div></div>
   </section>`
   $('#view').querySelector('.more').addEventListener('click', async e => {
@@ -537,6 +560,9 @@ async function render() {
     else if (route.view === 'bots') await renderBots(prev)
     else if (route.view === 'flow') await renderFlow(prev)
     else if (route.view === 'metrics') await renderMetrics()
+    else if (route.view === 'clientes') await renderClientes()
+    else if (route.view === 'venda') await renderVenda()
+    else if (route.view === 'assinatura') await renderAssinatura()
     else renderInstances()
   } catch (err) {
     console.error(err)
@@ -545,6 +571,16 @@ async function render() {
   paintSwitcher()
 }
 window.addEventListener('hashchange', render)
+
+/** Troca a sessão do painel (entrar como um cliente, ou a sessão nova depois de trocar a senha). */
+async function setSession(token, { stay = false } = {}) {
+  apiKey = token
+  try { localStorage.setItem(KEY, apiKey) } catch {}
+  if (stay) return
+  closeModal()
+  history.replaceState(null, '', '#/')
+  await showPanel()
+}
 
 function logoutPanel() {
   apiKey = ''
@@ -568,6 +604,7 @@ function paintLoginMode() {
   $('#login-error').hidden = true
 }
 fetch('/api/login').then(r => r.json()).then(d => {
+  applyMarca(d.marca)
   if (!d.senha) {
     loginMode = 'chave'
     $('#login-alt').hidden = true
@@ -791,7 +828,7 @@ function openCreate() {
         <select disabled><option>Baileys (WhatsApp Web)</option></select>
         ${hint('O número funciona como um "aparelho conectado", igual ao WhatsApp Web. O celular continua normal.')}
       </label>
-      <label class="field"><span>Token <span class="opt">(opcional)</span></span>
+      <label class="field" ${isAdmin() ? '' : 'hidden'}><span>Token <span class="opt">(opcional)</span></span>
         <input name="token" placeholder="deixe vazio para gerar" autocomplete="off" autocapitalize="off">
         ${hint('A senha só deste número (cabeçalho <code>apikey</code>). Quem tem o token envia e configura só este número; dá para entrar no painel com ele. Vazio = o painel gera um.')}
       </label>
@@ -1969,7 +2006,7 @@ function renderSettings() {
       ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
     ${i ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
       <table><tbody>
-        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'completo (todos os números)' : 'token de um número'}</td></tr>
+        <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'dono da plataforma (completo)' : i.auth === 'cliente' ? 'sua conta (os seus números)' : 'token de um número'}</td></tr>
         <tr><td class="muted">Endereço público</td><td>${i.publicUrl ? `<code>${esc(i.publicUrl)}</code>` : 'não definido'} <span class="hint">(<code>PUBLIC_URL</code>: links de mídia no webhook)</span></td></tr>
         <tr><td class="muted">Nome no celular</td><td><code>${esc(i.browserName)}</code> <span class="hint">(como aparece em Aparelhos conectados)</span></td></tr>
         <tr><td class="muted">Salvar mensagens</td><td>${yn(i.storeMessages)} <span class="hint">(<code>STORE_MESSAGES</code>: guarda as mensagens no Postgres)</span></td></tr>

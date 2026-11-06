@@ -123,6 +123,8 @@ export class Instance {
     this.manager = manager
     this.name = row.name
     this.token = row.token
+    // dono do número: id do cliente (white label) ou null = dono da plataforma
+    this.clienteId = row.cliente_id ?? null
     this.settings = normalizeSettings(row.settings || {})
     this.events = normalizeEventsConfig(row.events || {})
     this.proxy = row.proxy || {}
@@ -1226,12 +1228,13 @@ export class InstanceManager {
     if (opts.webhookUrl && !eventsInput.webhook) eventsInput.webhook = { enabled: true, url: opts.webhookUrl, events: opts.webhookEvents || [] }
     const events = normalizeEventsConfig(eventsInput)
     const settings = normalizeSettings(opts.settings || {})
-    const { rows } = await query('INSERT INTO instances (name, token, settings, events, proxy) VALUES ($1, $2, $3, $4, $5) RETURNING *', [
+    const { rows } = await query('INSERT INTO instances (name, token, settings, events, proxy, cliente_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *', [
       name,
       token,
       settings,
       events,
-      opts.proxy || {}
+      opts.proxy || {},
+      opts.clienteId ?? null
     ])
     const inst = new Instance(this, rows[0])
     this.instances.set(name, inst)

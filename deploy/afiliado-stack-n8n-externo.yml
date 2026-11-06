@@ -46,6 +46,20 @@ services:
       # botão "Atualizar" do painel: webhook do Portainer (ou cole em Ajustes › Atualização) e token do GHCR se o pacote for privado
       - UPDATE_WEBHOOK_URL=${UPDATE_WEBHOOK_URL:-}
       - GHCR_TOKEN=${GHCR_TOKEN:-}
+      # --- white label: marca, plano e Asaas. Valem até você salvar em Clientes › Marca e venda (depois vale o do painel) ---
+      - MARCA_NOME=${MARCA_NOME:-}
+      - MARCA_COR=${MARCA_COR:-}
+      - MARCA_LOGO_URL=${MARCA_LOGO_URL:-}
+      - MARCA_SUPORTE=${MARCA_SUPORTE:-}
+      - VENDAS_ATIVAS=${VENDAS_ATIVAS:-}
+      - PLANO_NOME=${PLANO_NOME:-}
+      - PLANO_VALOR=${PLANO_VALOR:-}
+      - PLANO_DIAS=${PLANO_DIAS:-}
+      - PLANO_LIMITE_NUMEROS=${PLANO_LIMITE_NUMEROS:-}
+      - PLANO_DIAS_TESTE=${PLANO_DIAS_TESTE:-}
+      - ASAAS_AMBIENTE=${ASAAS_AMBIENTE:-}
+      - ASAAS_API_KEY=${ASAAS_API_KEY:-}
+      - ASAAS_WEBHOOK_TOKEN=${ASAAS_WEBHOOK_TOKEN:-}
     networks:
       internal:
         aliases: [afiliado-ballys]

@@ -1,7 +1,7 @@
 // Service worker do painel: deixa o app instalável e abrindo mesmo sem rede.
 // A API (/api) e o /health nunca passam pelo cache: o status das conexões é sempre o real.
-const CACHE = 'ballys-v13'
-const SHELL = ['/', '/style.css', '/bolinho.js', '/app.js', '/afiliados.js', '/fluxo.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png']
+const CACHE = 'ballys-v14'
+const SHELL = ['/', '/style.css', '/bolinho.js', '/app.js', '/afiliados.js', '/fluxo.js', '/clientes.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()))
@@ -20,15 +20,17 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
   if (url.pathname.startsWith('/api') || url.pathname === '/health') return
+  // o painel (/) fica numa chave só; outras páginas (como /assinar.html) ficam com o próprio endereço
+  const key = e.request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html') ? '/' : e.request
   e.respondWith(
     fetch(e.request)
       .then(res => {
         if (res.ok) {
           const copy = res.clone()
-          caches.open(CACHE).then(c => c.put(e.request.mode === 'navigate' ? '/' : e.request, copy))
+          caches.open(CACHE).then(c => c.put(key, copy))
         }
         return res
       })
-      .catch(() => caches.match(e.request.mode === 'navigate' ? '/' : e.request).then(r => r || Response.error()))
+      .catch(() => caches.match(key).then(r => r || Response.error()))
   )
 })

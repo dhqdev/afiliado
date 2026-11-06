@@ -6,7 +6,9 @@ import { config } from './config.js'
 import { ensureDatabase, migrate, pool, pruneMessages, query, waitForDb } from './db.js'
 import { afiliadosRouter } from './afiliados/routes.js'
 import { Afiliados } from './afiliados/service.js'
-import { authenticate, login } from './auth.js'
+import { authenticate, login, useClientes } from './auth.js'
+import { asaasRouter, clientesRouter, contaRouter, plataformaRouter, publicoRouter } from './clientes/routes.js'
+import { Clientes } from './clientes/service.js'
 import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
 import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
@@ -38,10 +40,14 @@ if (config.afiliados.n8nDatabase) {
 }
 
 const manager = new InstanceManager()
+// white label: clientes que compram acesso, marca e cobrança pelo Asaas
+const clientes = new Clientes()
+await clientes.init(manager)
+useClientes(clientes)
 // integrações que reagem a cada mensagem recebida
 manager.messageHooks.push(chatbotIncoming)
 // plataforma de afiliados: métricas por número, captura de ofertas e ritmo de postagem
-const afiliados = new Afiliados(manager)
+const afiliados = new Afiliados(manager, clientes)
 await afiliados.init()
 await manager.init()
 
@@ -82,23 +88,35 @@ app.get('/health', async (req, res) => {
   }
 })
 
-// login do painel por usuário e senha (PANEL_USER / PANEL_PASSWORD); 10 tentativas erradas por IP a cada 15 min
-app.get('/api/login', (req, res) => res.json({ senha: !!config.panelPassword }))
-app.post('/api/login', (req, res) => {
-  const ip = req.ip || 'x'
-  if (loginFails.blocked(ip)) return res.status(429).json({ error: 'muitas tentativas: espere 15 minutos' })
-  if (!config.panelPassword) return res.status(400).json({ error: 'login por senha desligado: defina PANEL_PASSWORD na stack' })
-  const s = login(req.body?.usuario, req.body?.senha)
-  if (!s) {
-    loginFails.hit(ip)
-    return res.status(401).json({ error: 'usuário ou senha errados' })
+// login do painel: o dono entra com PANEL_USER / PANEL_PASSWORD; cada cliente com o e-mail e a senha dele.
+// 10 tentativas erradas por IP a cada 15 min
+app.get('/api/login', (req, res) => res.json({ senha: !!config.panelPassword || clientes.cache.size > 0, marca: clientes.marca() }))
+app.post('/api/login', async (req, res, next) => {
+  try {
+    const ip = req.ip || 'x'
+    if (loginFails.blocked(ip)) return res.status(429).json({ error: 'muitas tentativas: espere 15 minutos' })
+    const usuario = String(req.body?.usuario || '').trim()
+    let s = config.panelPassword ? login(usuario, req.body?.senha) : null
+    if (!s && usuario.includes('@')) s = await clientes.login(usuario, req.body?.senha)
+    if (!s) {
+      loginFails.hit(ip)
+      return res.status(401).json({ error: 'usuário ou senha errados' })
+    }
+    loginFails.reset(ip)
+    res.json(s)
+  } catch (err) {
+    next(err)
   }
-  loginFails.reset(ip)
-  res.json(s)
 })
 
+app.use('/api/publico', publicoRouter(clientes))
+app.use('/api/asaas', asaasRouter(clientes))
+app.use('/api/conta', contaRouter(manager, clientes))
+app.use('/api/clientes', clientesRouter(manager, clientes, afiliados))
+app.use('/api/plataforma', plataformaRouter(manager, clientes))
+
 app.use('/api/afiliados', afiliadosRouter(manager, afiliados))
-app.use('/api', apiRouter(manager))
+app.use('/api', apiRouter(manager, clientes))
 // mesmas rotas da Evolution API v2 (/instance/create, /message/sendText/:instance, ...)
 app.use(evolutionRouter(manager))
 app.use(express.static(publicDir))
@@ -113,7 +131,11 @@ const server = app.listen(config.port, () => {
   logger.info({ port: config.port }, 'Ballys no ar')
   emitEvent(null, 'APPLICATION_STARTUP', { version: process.env.npm_package_version || null })
 })
-attachWebSocket(server, key => authenticate(manager, key))
+// WebSocket de eventos: só o dono e o token de um número (o cliente usa o painel)
+attachWebSocket(server, key => {
+  const a = authenticate(manager, key)
+  return a?.cliente ? null : a
+})
 
 let shuttingDown = false
 async function shutdown(signal) {

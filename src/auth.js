@@ -1,5 +1,5 @@
-// Autenticação: a API_KEY global abre tudo; o token de uma conexão abre só as rotas daquela conexão
-// (igual à Evolution: cada instância tem o seu "apikey").
+// Autenticação: a API_KEY global (ou o login do dono) abre tudo; o login de um cliente (white label) abre só os
+// números dele; o token de uma conexão abre só as rotas daquela conexão (igual à Evolution: cada instância tem o seu "apikey").
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { config } from './config.js'
 import { authFails } from './security.js'
@@ -35,14 +35,31 @@ export function checkSession(token) {
   return safeEqual(m[3], sign(data))
 }
 
-/** chave -> { global: true } | { instance: nome } | null */
+// clientes do white label (src/clientes): ligado no boot por useClientes()
+let clientes = null
+export function useClientes(c) {
+  clientes = c
+}
+
+/**
+ * chave -> { global: true } (dono da plataforma) | { cliente: id, vencido } (cliente que comprou acesso)
+ *        | { instance: nome } (token de um número) | null
+ */
 export function authenticate(manager, key) {
   if (!key) return null
   if (safeEqual(key, config.apiKey)) return { global: true }
   if (String(key).startsWith('s1.')) return checkSession(key) ? { global: true, session: true } : null
+  if (String(key).startsWith('c1.')) {
+    const id = clientes?.checkSession(key)
+    return id ? { cliente: id, vencido: !clientes.ativo(id) } : null
+  }
   const inst = manager.findByToken(String(key))
-  return inst ? { instance: inst.name } : null
+  // número de cliente (white label) não entra pelo token: o cliente usa o painel com o login dele
+  return inst && inst.clienteId == null ? { instance: inst.name } : null
 }
+
+/** Dono do que a pessoa vê no painel: null = dono da plataforma, número = id do cliente. */
+export const donoDe = req => req.auth?.cliente ?? null
 
 /** Aceita "apikey: <chave>" ou "Authorization: Bearer <chave>". */
 export function authMiddleware(manager) {
@@ -52,11 +69,15 @@ export function authMiddleware(manager) {
     // quem erra a chave muitas vezes fica bloqueado um tempo (ver security.js)
     if (!req.auth) authFails.hit(req.ip || 'x')
     if (!req.auth) return res.status(401).json({ status: 401, error: 'API key inválida', response: { message: ['Unauthorized'] } })
+    // números do cliente: só os dele
+    if (req.auth.cliente) req.auth.owns = name => manager.get(name)?.clienteId === req.auth.cliente
+    // assinatura vencida: só consulta (o painel mostra a tela de pagamento)
+    if (req.auth.vencido && req.method !== 'GET' && !req.originalUrl.startsWith('/api/conta')) return res.status(402).json({ error: 'sua assinatura venceu: pague em Assinatura para voltar a usar', vencido: true })
     next()
   }
 }
 
-export const canAccess = (req, name) => !!req.auth?.global || req.auth?.instance === name
+export const canAccess = (req, name) => !!req.auth?.global || req.auth?.instance === name || !!req.auth?.owns?.(name)
 
 export function requireGlobal(req) {
   if (!req.auth?.global) throw Object.assign(new Error('esta ação precisa da API_KEY global'), { status: 403 })

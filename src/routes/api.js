@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { authMiddleware, canAccess, requireGlobal } from '../auth.js'
+import { authMiddleware, canAccess, donoDe, requireGlobal } from '../auth.js'
 import {
   BOT_TYPES,
   OPTIONS,
@@ -27,7 +27,16 @@ import { PACE_PRESETS, TIMING_FIELDS, effectiveTiming } from '../humanizer.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 
-export function apiRouter(manager) {
+// clientes do white label (limite de números do plano); ligado no boot por apiRouter
+let clientesRef = null
+
+/** Webhook, proxy e afins: o cliente do white label não mexe (o servidor faria pedidos para onde ele mandasse). */
+function soDono(req) {
+  if (req.auth?.cliente) throw httpError(403, 'só o dono da plataforma ajusta isso')
+}
+
+export function apiRouter(manager, clientes = null) {
+  clientesRef = clientes
   const r = Router()
   r.use(authMiddleware(manager))
 
@@ -36,7 +45,8 @@ export function apiRouter(manager) {
     if (!inst || !canAccess(req, req.params.name)) throw httpError(404, `conexão "${req.params.name}" não encontrada`)
     return inst
   }
-  const view = inst => inst.view({ token: true })
+  // o token do número só aparece para o dono da plataforma (número de cliente não entra pelo token)
+  const view = inst => inst.view({ token: inst.clienteId == null })
 
   /** Opções de envio aceitas em qualquer rota de mensagem (veja Instance.send). */
   const sendOpts = body => ({
@@ -48,7 +58,8 @@ export function apiRouter(manager) {
   // configuração global (sem segredos) e os catálogos que o painel usa para montar e explicar as telas
   r.get('/info', (req, res) => {
     res.json({
-      auth: req.auth.global ? 'global' : 'instance',
+      auth: req.auth.global ? 'global' : req.auth.cliente ? 'cliente' : 'instance',
+      ...(req.auth.cliente ? { cliente: req.auth.cliente, vencido: !!req.auth.vencido } : {}),
       publicUrl: config.publicUrl,
       events: EVENTS,
       defaultEvents: DEFAULT_EVENTS,
@@ -86,15 +97,30 @@ export function apiRouter(manager) {
 
   // --- conexões ---
 
+  // painel: cada um vê os seus números (o dono, os que não são de cliente; ?todos=1 mostra todos)
   r.get('/instances', (req, res) => {
-    res.json(manager.list().filter(i => canAccess(req, i.name)).map(view))
+    const dono = donoDe(req)
+    const todos = req.auth.global && req.query.todos === '1'
+    res.json(manager.list().filter(i => canAccess(req, i.name) && (todos || req.auth.instance || i.clienteId === dono)).map(view))
   })
 
   r.post('/instances', async (req, res) => {
-    requireGlobal(req)
-    const { name, webhookUrl, webhookEvents, connect = true, pairingPhone, token, settings, events, proxy } = req.body || {}
+    // o cliente cria números até o limite do plano dele; o resto, só a chave global
+    if (!req.auth.cliente) requireGlobal(req)
+    const body = req.body || {}
+    const { name, connect = true, pairingPhone, settings } = body
     if (!INSTANCE_NAME_RE.test(name || '')) throw httpError(400, 'nome inválido: use letras, números, "-" ou "_" (até 64)')
-    const inst = await manager.create(name, { webhookUrl, webhookEvents, token, settings, events, proxy })
+    let extra = { webhookUrl: body.webhookUrl, webhookEvents: body.webhookEvents, token: body.token, events: body.events, proxy: body.proxy }
+    if (req.auth.cliente) {
+      const c = clientesRef?.get(req.auth.cliente)
+      const limite = c ? clientesRef.limiteDe(c) : 0
+      if (manager.list().filter(i => i.clienteId === req.auth.cliente).length >= limite) {
+        throw httpError(403, `o seu plano permite ${limite} número${limite === 1 ? '' : 's'}: fale com o suporte para aumentar`)
+      }
+      // cliente não escolhe token, webhook nem proxy
+      extra = { clienteId: req.auth.cliente }
+    }
+    const inst = await manager.create(name, { ...extra, settings })
     if (connect) await inst.connect({ pairingPhone })
     res.status(201).json(view(inst))
   })
@@ -105,6 +131,7 @@ export function apiRouter(manager) {
 
   r.patch('/instances/:name', async (req, res) => {
     const { webhookUrl, webhookEvents, onlyWatchedGroups } = req.body || {}
+    if (webhookUrl !== undefined || webhookEvents !== undefined) soDono(req)
     res.json(view(await manager.update(load(req), { webhookUrl, webhookEvents, onlyWatchedGroups })))
   })
 
@@ -132,9 +159,13 @@ export function apiRouter(manager) {
 
   // --- eventos: webhook e WebSocket ---
   r.get('/instances/:name/events', (req, res) => res.json(load(req).events))
-  r.put('/instances/:name/events', async (req, res) => res.json(await manager.setEvents(load(req), req.body || {})))
+  r.put('/instances/:name/events', async (req, res) => {
+    soDono(req)
+    res.json(await manager.setEvents(load(req), req.body || {}))
+  })
 
   r.post('/instances/:name/webhook/test', async (req, res) => {
+    soDono(req)
     const inst = load(req)
     const url = req.body?.url || inst.webhookUrl || config.webhookUrl
     if (!url) throw httpError(400, 'nenhum webhook configurado para testar')
@@ -144,8 +175,12 @@ export function apiRouter(manager) {
 
   // --- proxy ---
   r.get('/instances/:name/proxy', (req, res) => res.json(publicProxy(load(req).proxy)))
-  r.put('/instances/:name/proxy', async (req, res) => res.json(publicProxy(await manager.setProxy(load(req), req.body || {}))))
+  r.put('/instances/:name/proxy', async (req, res) => {
+    soDono(req)
+    res.json(publicProxy(await manager.setProxy(load(req), req.body || {})))
+  })
   r.post('/instances/:name/proxy/test', async (req, res) => {
+    soDono(req)
     const inst = load(req)
     const input = { ...inst.proxy, ...(req.body || {}) }
     if (!req.body?.password) input.password = inst.proxy.password
@@ -154,8 +189,15 @@ export function apiRouter(manager) {
 
   // --- chatbots ---
   r.get('/instances/:name/bots', async (req, res) => res.json(await listBots(load(req).name, req.query.type)))
-  r.post('/instances/:name/bots', async (req, res) => res.status(201).json(await saveBot(load(req).name, req.body || {})))
-  r.put('/instances/:name/bots/:id', async (req, res) => res.json(await saveBot(load(req).name, req.body || {}, Number(req.params.id))))
+  // bots chamam endereços de fora (n8n, OpenAI): só o dono da plataforma configura
+  r.post('/instances/:name/bots', async (req, res) => {
+    soDono(req)
+    res.status(201).json(await saveBot(load(req).name, req.body || {}))
+  })
+  r.put('/instances/:name/bots/:id', async (req, res) => {
+    soDono(req)
+    res.json(await saveBot(load(req).name, req.body || {}, Number(req.params.id)))
+  })
   r.delete('/instances/:name/bots/:id', async (req, res) => {
     await deleteBot(load(req).name, Number(req.params.id))
     res.status(204).end()

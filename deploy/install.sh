@@ -188,13 +188,15 @@ resumo() {
   echo "   1. DNS: $DOMAIN e $N8N_DOMAIN apontando para o IP deste servidor (o certificado sai sozinho)"
   echo "   2. No painel: Números > conecte o número postador e os leitores e marque os grupos para acompanhar"
   echo "   3. Automação: grupo de destino, tags, chaves da Shopee e cookies das contas"
+  echo "   4. Para vender acesso: Clientes › Marca e venda (chave do Asaas, plano e webhook). Guia: docs/white-label.md"
   echo
 }
 
 instalar() {
   if [ ! -f "$ENV_FILE" ]; then
     info "Criando $ENV_FILE"
-    ask DOMAIN "Domínio do painel" "afiliado.tekvosoft.com"
+    ask DOMAIN "Domínio do painel" "painel.seudominio.com.br"
+    ask MARCA_NOME "Nome da sua marca (aparece no painel e na página de venda)" "Afiliado"
     ask N8N_DOMAIN "Domínio do n8n" "n8n.$DOMAIN"
     detect_mode
     if [ "$MODE" = proprio ]; then ask ACME_EMAIL "E-mail para o Let's Encrypt" "admin@${DOMAIN#*.}"; fi
@@ -213,6 +215,20 @@ ACME_EMAIL=${ACME_EMAIL:-}
 IMAGE=${IMAGE:-ghcr.io/dhqdev/afiliado}
 TAG=${TAG:-latest}
 TZ=${TZ:-America/Sao_Paulo}
+# white label: marca e venda (dá para mudar no painel em Clientes › Marca e venda; o painel vale mais que isto)
+MARCA_NOME="${MARCA_NOME:-Afiliado}"
+MARCA_COR=
+MARCA_LOGO_URL=
+MARCA_SUPORTE=
+VENDAS_ATIVAS=false
+PLANO_NOME="Plano mensal"
+PLANO_VALOR=97
+PLANO_DIAS=30
+PLANO_LIMITE_NUMEROS=2
+PLANO_DIAS_TESTE=0
+ASAAS_AMBIENTE=sandbox
+ASAAS_API_KEY=
+ASAAS_WEBHOOK_TOKEN=$(gen | cut -c1-48)
 EOF
     ok "$ENV_FILE criado com chaves novas"
   else

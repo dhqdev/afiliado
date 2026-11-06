@@ -1,7 +1,7 @@
 // Telas da plataforma de afiliados: Início, Ofertas, Automação e Métricas de cada número.
 // Usa os ajudantes do app.js (api, esc, icon, momo...), carregado logo depois deste arquivo.
 /* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
-   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isGlobal, updateCard, paintUpdate, workspace,
+   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, updateCard, paintUpdate, workspace,
    paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
    instances, numFilter, refreshAutos, autos */
 /* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon */
@@ -158,7 +158,7 @@ async function loadOverview() {
   const [data, ultimas, sync] = await Promise.all([
     api(`/afiliados/visao?dias=${afState.dias}${numQs()}`),
     api(`/afiliados/ofertas?limit=14${numQs()}`),
-    api('/afiliados/sync').catch(() => null)
+    isAdmin() ? api('/afiliados/sync').catch(() => null) : null
   ])
   afState.data = data
   afState.sync = sync
@@ -246,7 +246,7 @@ function paintOverview(d, ultimas) {
     </div>`
   $('#ov-feed').addEventListener('click', onOfferClick)
   // o cartão de atualização é o mesmo elemento sempre (não perde o que você digitou quando o Início repinta)
-  const upd = isGlobal() && updateCard()
+  const upd = isAdmin() && updateCard()
   if (upd) {
     $('#upd-slot').replaceWith(upd)
     if (!upd.dataset.painted) {
@@ -601,6 +601,9 @@ const AUTO_SECTIONS = [
     ]
   }
 ]
+// cliente do white label: sem n8n, webhook e WebSocket (são da plataforma)
+const SO_DONO = ['n8n', 'webhook', 'websocket']
+const autoSections = () => (isAdmin() ? AUTO_SECTIONS : AUTO_SECTIONS.map(g => ({ ...g, items: g.items.filter(i => !SO_DONO.includes(i[0])) })).filter(g => g.items.length))
 const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
 const SAVED_MSG = 'Salvo'
 const FLOW_JSON = 'https://github.com/dhqdev/afiliado/blob/main/integrations/n8n/afiliado-em-uso.json'
@@ -617,7 +620,7 @@ async function renderAutomation(prev) {
     desc: 'Tudo do número escolhido no topo: cada número posta no grupo dele, no ritmo dele. Salva sozinho.',
     extra: '<span id="sync-chip"></span>',
     base: '#/automacao',
-    sections: AUTO_SECTIONS,
+    sections: autoSections(),
     sec: route.sec,
     prev
   })
@@ -625,6 +628,7 @@ async function renderAutomation(prev) {
   if (!ws) return
   if (ws.key === 'fluxo') return location.replace('#/fluxo')
   if (NUMBER_SECS.includes(ws.key) && !inst) return noNumber(ws.pane)
+  if (!isAdmin() && SO_DONO.includes(ws.key)) return location.replace('#/automacao/envio')
   await (AUTO_RENDER[ws.key] || AUTO_RENDER.envio)(inst, ws.pane, cfg)
 }
 
@@ -633,6 +637,7 @@ const syncChip = s => (s.ligado
   : `<a class="sync-chip bad" href="#/automacao/n8n" title="O fluxo do n8n não chamou o painel nos últimos 5 minutos"><i></i>${s.sonda ? `n8n parado desde ${relTime(s.sonda)}` : 'n8n ainda não chamou o painel'}</a>`)
 
 async function paintSyncChip() {
+  if (!isAdmin()) return
   try {
     afState.sync = await api('/afiliados/sync')
   } catch {
@@ -718,7 +723,7 @@ function secEnvio(inst, pane) {
             <div class="fx-chips">${[inst, ...others].map(i => `<label class="fx-chip"><input type="checkbox" name="leitores" value="${esc(i.name)}" ${leitores.includes(i.name) ? 'checked' : ''}><span>${esc(i.name)}${i.name === inst.name ? ' (este)' : ''} · ${fmtNum(i.watchedGroups)} grupos</span></label>`).join('')}</div>
             ${hint('Dá para usar outro número só como leitor (ele lê os grupos e este posta), o que protege o número que posta.')}</div>
         </div>
-        <div class="card">
+        <div class="card" ${isAdmin() ? '' : 'hidden'}>
           <div class="card-title">${icon('nodes')}<b>Quem roda</b></div>
           <div class="pace-pick" id="au-motor">
             <label class="pace ${a.motor === 'interno' ? 'on' : ''}"><input type="radio" name="_motor" value="interno" ${a.motor === 'interno' ? 'checked' : ''}><b>Este painel</b><small>O fluxo do painel troca os links e posta. Sem n8n.</small></label>

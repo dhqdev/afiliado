@@ -34,17 +34,19 @@
   <section id="login" class="login" hidden>
     <div class="login-card">
       <div id="login-momo" class="momo-hero"></div>
-      <h1>Oi, eu sou o Bolinho</h1>
-      <p class="muted">Cuido das suas ofertas e dos seus números de WhatsApp. Entre com o usuário e a senha da stack.</p>
+      <img data-marca-logo class="login-logo" alt="" hidden>
+      <h1 id="login-title">Oi, eu sou o Bolinho</h1>
+      <p class="muted" id="login-sub">Cuido das suas ofertas e dos seus números de WhatsApp. Entre com o seu usuário (ou e-mail) e a senha.</p>
       <form id="login-form">
         <div id="login-pass">
-          <input id="login-user" type="text" placeholder="Usuário" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <input id="login-user" type="text" placeholder="Usuário ou e-mail" autocomplete="username" autocapitalize="none" spellcheck="false">
           <input id="login-senha" type="password" placeholder="Senha" autocomplete="current-password">
         </div>
         <input id="login-key" type="password" placeholder="API key ou token do número" autocomplete="off" hidden>
         <button type="submit">Entrar</button>
         <p id="login-error" class="error" hidden></p>
         <button type="button" class="link small" id="login-alt">Entrar com a API key ou o token de um número</button>
+        <a class="link small" id="login-signup" href="assinar.html" hidden>Ainda não tem conta? Criar agora</a>
       </form>
     </div>
   </section>
@@ -64,6 +66,7 @@
     <header class="frame-top">
       <div class="frame-brand">
         <a class="mascote-badge" id="frame-mascote" href="#/" aria-label="Início"></a>
+        <img data-marca-logo class="brand-logo" alt="" hidden>
         <span class="frame-role" id="brand-name">Afiliado</span>
       </div>
       <div class="nsw-slot" hidden></div>
@@ -101,6 +104,7 @@
   <script src="bolinho.js"></script>
   <script src="afiliados.js"></script>
   <script src="fluxo.js"></script>
+  <script src="clientes.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

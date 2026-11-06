@@ -238,7 +238,8 @@ export class BuscaPropria {
   view(name) {
     const b = this.get(name)
     const a = this.af.auto(name, { required: false })
-    const ia = this.af.config
+    // white label: chave e modelo do dono do número (cliente ou plataforma)
+    const ia = this.af.cfgDe(this.af.dono(name))
     return {
       numero: name,
       posta: !!a,
@@ -268,14 +269,15 @@ export class BuscaPropria {
     this.buscas.delete(name)
   }
 
-  ia() {
-    const c = this.af.config
+  /** OpenRouter com a chave do dono (null = dono da plataforma, número = cliente). */
+  ia(dono = null) {
+    const c = this.af.cfgDe(dono)
     return new OpenRouter({ chave: c.openrouterKey, modelo: c.openrouterModelo, fetchImpl: this.net.fetchImpl, publicUrl: config.publicUrl })
   }
 
   /** Procura nas lojas ligadas com o termo da vez. Erro de uma loja não derruba as outras. */
-  async procurar(cfg, termo) {
-    const lc = await this.af.linkConfig()
+  async procurar(cfg, termo, dono = null) {
+    const lc = await this.af.linkConfig(dono)
     const erros = []
     const achados = []
     for (const loja of cfg.lojas) {
@@ -318,8 +320,8 @@ export class BuscaPropria {
   }
 
   /** Gera o seu link para o produto achado. */
-  async linkDe(p) {
-    const lc = await this.af.linkConfig()
+  async linkDe(p, dono = null) {
+    const lc = await this.af.linkConfig(dono)
     if (p.loja === 'shopee') {
       if (p.linkAfiliado) return { afiliado: p.linkAfiliado, produtoId: p.id }
       return convertShopee(p.link, { appId: lc.shopeeAppId, secret: lc.shopeeAppSecret, ...this.net })
@@ -329,10 +331,10 @@ export class BuscaPropria {
   }
 
   /** Legenda: IA quando ligada e com chave; se a IA falhar, o modelo fixo (a oferta não se perde). */
-  async legendaDe(p, link, cfg) {
-    if (cfg.usarIa && this.af.config.openrouterKey) {
+  async legendaDe(p, link, cfg, dono = null) {
+    if (cfg.usarIa && this.af.cfgDe(dono).openrouterKey) {
       try {
-        const r = await this.ia().legenda(p, link, cfg.instrucoesIa)
+        const r = await this.ia(dono).legenda(p, link, cfg.instrucoesIa)
         return { legenda: r.legenda, via: `IA (${r.modelo})` }
       } catch (err) {
         return { legenda: legendaModelo(p, link), via: 'modelo fixo', aviso: `IA: ${err.message}` }
@@ -357,6 +359,8 @@ export class BuscaPropria {
     if (!a) throw httpError(409, `o ${name} ainda não posta ofertas: ligue em Automação › Envio`)
     const cfg = override ? normalizeBusca(override, this.get(name).cfg) : this.get(name).cfg
     if (!cfg.lojas.length) throw httpError(400, 'escolha pelo menos uma loja')
+    // contas de afiliado e chave da IA do dono do número
+    const dono = this.af.dono(name)
     if (this.busy.has(name)) throw httpError(409, 'a busca deste número já está rodando')
     this.busy.add(name)
     const t0 = Date.now()
@@ -364,7 +368,7 @@ export class BuscaPropria {
     const termo = this.termoDaVez(name, cfg)
     const res = { em: new Date().toISOString(), termo: termo || null, indice: termos.length ? termos.indexOf(termo) : null, teste, achados: 0, aprovados: 0, novas: [], erros: [], avisos: [] }
     try {
-      const { achados, erros } = await this.procurar(cfg, termo)
+      const { achados, erros } = await this.procurar(cfg, termo, dono)
       res.erros.push(...erros)
       res.achados = achados.length
       const bons = this.filtrar(achados, cfg)
@@ -378,7 +382,7 @@ export class BuscaPropria {
         tentativas++
         let link
         try {
-          link = await this.linkDe(p)
+          link = await this.linkDe(p, dono)
         } catch (err) {
           res.erros.push(`${p.loja} ${p.id || p.titulo.slice(0, 30)}: ${err.message}`)
           continue
@@ -386,7 +390,7 @@ export class BuscaPropria {
         if (link.aviso) res.avisos.push(link.aviso)
         const produtoId = link.produtoId || p.id || (p.loja === 'amazon' ? amazonAsin(p.link) : '')
         if (produtoId !== p.id && (await this.jaUsado(name, { ...p, id: produtoId }, cfg.naoRepetirDias))) continue
-        const leg = await this.legendaDe(p, link.afiliado, cfg)
+        const leg = await this.legendaDe(p, link.afiliado, cfg, dono)
         if (leg.aviso) res.avisos.push(leg.aviso)
         const imagem = link.imagem || p.imagem || ''
         const resumo = { loja: p.loja, titulo: p.titulo, preco: p.preco, desconto: p.desconto, link: link.afiliado, imagem, legenda: leg.legenda, texto: leg.via }
@@ -428,6 +432,7 @@ export class BuscaPropria {
   async espera(name, b, now = Date.now()) {
     const a = this.af.auto(name, { required: false })
     if (!a) return 'o número não posta ofertas'
+    if (!this.af.donoAtivo(name)) return 'a assinatura do dono venceu'
     if (b.ultimaEm && now - new Date(b.ultimaEm).getTime() < b.cfg.intervaloMinutos * 60_000) return 'aguardando o intervalo'
     if (b.cfg.soNoHorario) {
       const { minutos } = localClock(now, this.af.tz)

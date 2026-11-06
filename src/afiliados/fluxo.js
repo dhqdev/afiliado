@@ -362,7 +362,7 @@ export class Run {
       case 'oferta.converter': {
         if (!item.legenda) return { stop: true, nota: 'sem texto' }
         const lojas = p('lojas')
-        const r = await convertMessage(item.legenda, await af.linkConfig(), { lojas, buscarFoto: p('buscarFoto') && !item.mensagem?.temMidia })
+        const r = await convertMessage(item.legenda, await af.linkConfig(af.dono(a.name)), { lojas, buscarFoto: p('buscarFoto') && !item.mensagem?.temMidia })
         if (!r.loja) return { stop: true, nota: 'nenhum link de loja na mensagem' }
         Object.assign(item, { legenda: r.legenda, loja: r.loja, produtoId: r.produtoId, linkOriginal: r.linkOriginal, linkAfiliado: r.linkAfiliado, imagemUrl: r.imagemUrl, avisos: r.avisos })
         const falhas = r.naoConvertidos.map(f => `${f.link} (${f.erro})`)
@@ -498,7 +498,7 @@ export class Run {
       }
 
       case 'whatsapp.mensagem': {
-        const para = String(p('para') || '').trim() || af.config.numeroAlerta
+        const para = String(p('para') || '').trim() || af.cfgDe(af.dono(a.name)).numeroAlerta
         const texto = render(p('texto'), item).trim()
         if (!para) return { stop: true, nota: 'sem destino (defina o número de alerta em Ajustes)' }
         if (!texto) return { stop: true, nota: 'texto vazio' }
@@ -517,6 +517,8 @@ export class Run {
       case 'outros.http': {
         const url = String(p('url') || '')
         if (!/^https?:\/\//i.test(url)) return { stop: true, nota: 'URL inválida' }
+        // cliente do white label: o servidor não chama endereços em nome dele
+        if (af.dono(a.name)) return { stop: true, nota: 'só o dono da plataforma usa este nó' }
         if (this.teste) return { item, nota: `teste: chamaria ${url}` }
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero: a.name, ...item }), signal: AbortSignal.timeout(15_000) })
         if (!res.ok) throw new Error(`o endereço respondeu ${res.status}`)
@@ -561,7 +563,8 @@ export class FlowEngine {
   /** A cada minuto: ritmo, status, agenda e intervalos de cada número. */
   async tick(now = Date.now()) {
     for (const a of this.af.automations()) {
-      if (a.engine !== 'interno') continue
+      // assinatura do cliente vencida: o fluxo dele para até pagar
+      if (a.engine !== 'interno' || !this.af.donoAtivo(a.name)) continue
       try {
         await this.tickOne(a, now)
       } catch (err) {

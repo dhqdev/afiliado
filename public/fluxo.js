@@ -2,7 +2,7 @@
 // Arrastar move o nó; puxar a bolinha da direita liga num outro nó (ou solta no vazio para criar um);
 // tocar no nó abre a edição. Tudo salva sozinho. Usa os ajudantes do app.js e do afiliados.js.
 /* global $, $$, api, esc, icon, toast, openModal, enc, refreshInstances, currentNum, noNumber,
-   saveState, saveBadge, saveQueue, instances, bolinho, fillGroups, relTime, aficon, route */
+   saveState, saveBadge, saveQueue, instances, bolinho, fillGroups, relTime, aficon, route, isAdmin */
 /* exported renderFlow */
 
 const FX_W = 236
@@ -148,13 +148,13 @@ function paintFlowEmpty(inst, view) {
 function paintFlowActs() {
   const motor = fx.auto.motor
   $('#fx-acts').innerHTML = `${saveBadge}
-    <div class="seg fx-motor" id="fx-motor" title="Quem roda este fluxo">
+    ${isAdmin() ? `<div class="seg fx-motor" id="fx-motor" title="Quem roda este fluxo">
       <button type="button" data-motor="interno" class="${motor === 'interno' ? 'on' : ''}">Roda no painel</button>
       <button type="button" data-motor="n8n" class="${motor === 'n8n' ? 'on' : ''}">Pelo n8n</button>
-    </div>
+    </div>` : ''}
     <button type="button" class="ghost" id="fx-runs">${fxIcon('list')}<span class="hide-sm">Execuções</span></button>
     <button type="button" id="fx-test">${fxIcon('play')}Testar</button>`
-  $('#fx-motor').addEventListener('click', async e => {
+  $('#fx-motor')?.addEventListener('click', async e => {
     const b = e.target.closest('[data-motor]')
     if (!b || b.dataset.motor === fx.auto.motor) return
     const msg = b.dataset.motor === 'interno'
