@@ -71,6 +71,32 @@ function bEye(shape, x, side, u) {
 const bEyes = (face, u) => bEye(face.l, B_LX, 'l', u) + bEye(face.r, B_RX, 'r', u)
 
 /** Gorro azul de lã com pompom (a roupinha que o Bolinho usa no Planejai). */
+/** Boné roxo escrito AFILIADO (aba para a frente, costuras e bordado em relevo). */
+function bCap(u) {
+  const stitch = 'stroke="rgba(255,255,255,.28)" stroke-width=".7" stroke-dasharray="1.6 1.4" fill="none"'
+  return `<g class="m-cap">
+    <ellipse cx="60" cy="63" rx="36" ry="6" fill="#000" opacity=".22" filter="url(#${u}-soft)" clip-path="url(#${u}-clip)"/>
+    <path d="M24.5 55 C23 31 39 17.5 60 17.5 C81 17.5 97 31 95.5 55 C84 51.5 36 51.5 24.5 55 Z" fill="url(#${u}-cap)"/>
+    <path d="M24.5 55 C23 31 39 17.5 60 17.5 C81 17.5 97 31 95.5 55 C84 51.5 36 51.5 24.5 55 Z" fill="url(#${u}-capside)"/>
+    <path d="M60 18.5 C49 22 41 36 39.5 52.6" stroke="rgba(0,0,0,.22)" stroke-width=".9" fill="none"/>
+    <path d="M60 18.5 C71 22 79 36 80.5 52.6" stroke="rgba(0,0,0,.22)" stroke-width=".9" fill="none"/>
+    <path d="M60 18.5 C49 22 41 36 39.5 52.6" ${stitch} transform="translate(1.1 0)"/>
+    <path d="M60 18.5 C71 22 79 36 80.5 52.6" ${stitch} transform="translate(-1.1 0)"/>
+    <path d="M60 18.5 L60 30" stroke="rgba(0,0,0,.18)" stroke-width=".8"/>
+    <path d="M40 27 C45 22 52 20 57 20" stroke="rgba(255,255,255,.45)" stroke-width="2.6" fill="none" stroke-linecap="round" filter="url(#${u}-blur1)"/>
+    <ellipse cx="60" cy="18.4" rx="4.2" ry="1.9" fill="url(#${u}-capbtn)"/>
+    <g font-family="'Arial Black', 'Helvetica Neue', Arial, sans-serif" font-weight="900" font-size="7.6" letter-spacing=".35" text-anchor="middle">
+      <text x="60" y="44.3" fill="rgba(0,0,0,.35)">AFILIADO</text>
+      <text x="60" y="43.6" fill="url(#${u}-thread)" stroke="rgba(255,255,255,.35)" stroke-width=".18">AFILIADO</text>
+    </g>
+    <path d="M21 55.5 C33 50.5 87 50.5 99 55.5 C101 58.5 96 64.5 86 66.5 C72 69.2 48 69.2 34 66.5 C24 64.5 19 58.5 21 55.5 Z" fill="url(#${u}-brim)"/>
+    <path d="M24 57.2 C36 53.2 84 53.2 96 57.2" stroke="rgba(255,255,255,.22)" stroke-width="1" fill="none"/>
+    <path d="M25 59.8 C37 63.8 83 63.8 95 59.8" ${stitch}/>
+    <path d="M28 62.4 C40 66.2 80 66.2 92 62.4" ${stitch}/>
+    <path d="M34 66.5 C48 69.2 72 69.2 86 66.5" stroke="rgba(0,0,0,.35)" stroke-width="1.1" fill="none" stroke-linecap="round"/>
+  </g>`
+}
+
 function bBeanie(u) {
   const ribs = [40, 46, 53, 60, 67, 74, 80].map(x =>
     `<path d="M${x + (x - 60) * 0.1} 36 Q${x + (x - 60) * 0.2} 46 ${x + (x - 60) * 0.28} 55" stroke="rgba(255,255,255,.16)" stroke-width="2.2" fill="none" stroke-linecap="round"/>`).join('')
@@ -93,6 +119,12 @@ function bDefs(u) {
     <radialGradient id="${u}-white" cx="0.38" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9d8e0"/></radialGradient>
     <linearGradient id="${u}-blue" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#79a5fb"/><stop offset="1" stop-color="#3557c9"/></linearGradient>
     <linearGradient id="${u}-bluecuff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b6fdc"/><stop offset="1" stop-color="#2c47a6"/></linearGradient>
+    <linearGradient id="${u}-cap" x1="0.2" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#9a5cff"/><stop offset="0.55" stop-color="#6510e0"/><stop offset="1" stop-color="#4a0aa8"/></linearGradient>
+    <linearGradient id="${u}-capside" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".28"/><stop offset="0.22" stop-color="#000" stop-opacity="0"/><stop offset="0.72" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>
+    <linearGradient id="${u}-brim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7b33f0"/><stop offset="0.6" stop-color="#5a0fcc"/><stop offset="1" stop-color="#3c0890"/></linearGradient>
+    <radialGradient id="${u}-capbtn" cx="0.4" cy="0.3" r="0.8"><stop offset="0" stop-color="#a874ff"/><stop offset="1" stop-color="#4a0aa8"/></radialGradient>
+    <linearGradient id="${u}-thread" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dcd6ea"/></linearGradient>
+    <filter id="${u}-blur1" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation=".9"/></filter>
     <filter id="${u}-shadow" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="3.2"/></filter>
     <filter id="${u}-contact" x="-50%" y="-300%" width="200%" height="700%"><feGaussianBlur stdDeviation="1.6"/></filter>
     <filter id="${u}-soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
@@ -110,7 +142,7 @@ function bolinho(mood = 'idle', size = 64, opts = {}) {
   const face = B_FACES[m]
   const u = `bo${++bSeq}`
   const hat = opts.hat ?? bWearsHat()
-  // recorte justo no corpo; com o gorro, a caixa cresce para cima na mesma proporção
+  // recorte justo no corpo; com o boné, a caixa cresce para cima na mesma proporção
   const top = hat ? 10 : 34
   const ch = 114 - top
   const cw = (ch * 104) / 80
@@ -138,7 +170,7 @@ function bolinho(mood = 'idle', size = 64, opts = {}) {
         </g>
         <path d="${B_BODY}" fill="none" stroke="#000" stroke-opacity=".07" stroke-width=".8"/>
         <g class="m-look"${gaze}><g class="m-eyes${face.scan ? ' m-scanning' : ''}"><g class="m-blink">${bEyes(face, u)}</g></g></g>
-        ${hat ? bBeanie(u) : ''}
+        ${hat ? bCap(u) : ''}
       </g>
     </g></g></g>
   </svg>`
