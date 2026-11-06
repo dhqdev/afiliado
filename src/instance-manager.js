@@ -1061,6 +1061,11 @@ export class Instance {
     })
   }
 
+  /** Cartão do link pronto para mandar numa mensagem de texto: { text, linkPreview }. */
+  async linkPreviewFor(preview) {
+    return this.buildLinkPreview(await this.ready(), preview)
+  }
+
   async buildLinkPreview(live, { url, title, description, image }) {
     const info = {
       'canonical-url': url,

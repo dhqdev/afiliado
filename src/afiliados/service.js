@@ -14,7 +14,7 @@ import { BuscaPropria } from './busca.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
-import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
+import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, layoutOferta, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
@@ -94,7 +94,9 @@ export const AUTO_DEFAULT = {
   statusFormato: 'link',
   statusCor: 'auto',
   // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
-  statusOnde: 'grupo'
+  statusOnde: 'grupo',
+  // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
+  postFormato: 'cartao'
 }
 
 export const ENGINES = ['interno', 'n8n']
@@ -128,6 +130,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
+  if ('postFormato' in out && !['cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
   if ('statusCor' in out && out.statusCor !== 'auto' && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
   return out
 }
@@ -972,8 +975,27 @@ export class Afiliados {
     const grupo = a.cfg.grupoDestino
     if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3 WHERE id = $1", [row.id, a.name, grupo])
 
-    const caption = row.caption || ''
+    const link = linkDoStatus(row.caption || '', row.link_affiliate)
+    const cartao = (a.cfg.postFormato || 'cartao') === 'cartao' && !!link
+    // no layout dos grupos grandes: 🛒 nome, ❌ ~De~, 💸 *Por* 🚨🔥, 👉🔗 link
+    const caption = cartao ? layoutOferta(row.caption || '', { link }) : row.caption || ''
     const attempts = []
+    let notaCartao = ''
+    if (cartao) {
+      attempts.push(['cartão do link', async () => {
+        let image = null
+        try {
+          image = await this.fotoDaOferta(row, a)
+        } catch (err) {
+          logger.debug({ err: err.message, oferta: row.id }, 'cartão do link sem foto')
+        }
+        // sem foto o cartão sai pequeno: melhor mandar a foto com a legenda (próxima tentativa)
+        if (!image) throw new Error('sem foto para o cartão')
+        const linkPreview = await inst.linkPreviewFor({ url: link, title: tituloDaLegenda(row.caption || ''), description: descricaoDaLegenda(row.caption || '', row.store), image })
+        notaCartao = linkPreview.highQualityThumbnail ? 'grande' : `pequeno${linkPreview.erroFoto ? `: ${linkPreview.erroFoto}` : ''}`
+        return { text: caption, linkPreview }
+      }])
+    }
     if (row.media_message_id) {
       attempts.push(['mídia original', async () => {
         const source = this.manager.get(row.media_instance || row.source_instance || a.name)
@@ -993,7 +1015,7 @@ export class Afiliados {
         const sent = await inst.send(grupo, content)
         await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null })
         this.count(inst.name, 'postadas')
-        return { ok: true, via, oferta: offerView(await this.getOffer(row.id)) }
+        return { ok: true, via: notaCartao && via === 'cartão do link' ? `${via}, ${notaCartao}` : via, oferta: offerView(await this.getOffer(row.id)) }
       } catch (err) {
         erros.push(`${via}: ${err.message}`)
         // conexão caiu ou grupo fechado para não-admins: não adianta tentar de novo com outra foto
@@ -1002,6 +1024,21 @@ export class Afiliados {
     }
     await this.markOffer(row.id, 'erro_envio', { error: erros.join(' | ').slice(0, 2000) })
     return { ok: false, erro: erros.join(' | '), oferta: offerView(await this.getOffer(row.id)) }
+  }
+
+  /** Foto da oferta como Buffer: a mídia da mensagem original ou a foto do produto na loja. */
+  async fotoDaOferta(row, a) {
+    if (row.media_message_id) {
+      try {
+        const source = this.manager.get(row.media_instance || row.source_instance || a.name)
+        const stored = source && await source.downloadMedia(row.media_message_id)
+        if (stored?.mediaType === 'image') return stored.buffer
+      } catch (err) {
+        if (!row.image_url) throw err
+      }
+    }
+    if (row.image_url) return baixaImagem(row.image_url)
+    return null
   }
 
   // --- status do WhatsApp ---

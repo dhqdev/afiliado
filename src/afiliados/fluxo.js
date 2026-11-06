@@ -134,8 +134,11 @@ export const NODE_TYPES = {
   },
   'whatsapp.postar': {
     cat: 'whatsapp', icon: 'send', nome: 'Postar no grupo',
-    desc: 'Posta a oferta no grupo de destino com a foto ou o vídeo.',
-    params: [{ key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true }]
+    desc: 'Posta a oferta no grupo de destino.',
+    params: [
+      { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
+      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'original', l: 'Foto com a legenda como veio' }] }
+    ]
   },
   'whatsapp.status': {
     cat: 'whatsapp', icon: 'status', nome: 'Repetir no status',

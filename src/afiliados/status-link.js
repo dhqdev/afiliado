@@ -35,7 +35,7 @@ export function limpaLinha(s) {
 
 const temLink = l => /https?:\/\/|\b[\w-]+\.(la|ly|com|br|to|me|co)\/\S/i.test(l)
 const temPreco = l => /R\$\s*\d/i.test(l)
-const ehPropaganda = l => /cupom|%\s*off|frete|loja verificada|link|clique|corre|aproveite|promo[cç][aã]o/i.test(l)
+const ehPropaganda = l => /cupom|%\s*off|frete|loja (verificada|oficial)|site oficial|link|clique|corre|aproveite|promo[cç][aã]o/i.test(l)
 const tudoMaiusculo = l => l === l.toUpperCase() && /[A-ZÀ-Ú]/.test(l)
 
 /** Nome do produto para o cartão: a linha mais "de produto" da legenda (sem link, preço ou chamada). */
@@ -49,45 +49,74 @@ export function tituloDaLegenda(legenda) {
   return melhor.length > 90 ? `${melhor.slice(0, 87).trimEnd()}...` : melhor
 }
 
-/** Preço de antes e de agora que a legenda traz ("De R$78" / "Por R$66"), já no formato "R$ 78". */
-export function precosDaLegenda(legenda) {
-  const linhas = String(legenda || '').split('\n').map(limpaLinha).filter(l => temPreco(l) && !temLink(l))
-  const valor = l => l?.match(/R\$\s*[\d.,]*\d/i)?.[0].replace(/R\$\s*/i, 'R$ ') || ''
-  const de = linhas.find(l => /^de\b/i.test(l))
-  const por = linhas.find(l => /^(por|apenas|só|hoje)\b/i.test(l)) || linhas.find(l => l !== de)
-  return { de: valor(de), por: valor(por) }
+/** "149" / "1.299,9" / "54.90" -> "R$ 149,00" (formato brasileiro, sempre com centavos). */
+export function fmtPreco(v) {
+  let t = String(v || '').replace(/[^\d.,]/g, '')
+  if (!t) return ''
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
+  else if (/\.\d{1,2}$/.test(t)) t = t.replace(/\.(?=\d{3}(\D|$))/g, '')
+  else t = t.replace(/\./g, '')
+  const n = Number(t)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  return `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-/** Preço e loja para a segunda linha do cartão: "De R$ 78 por R$ 66 | Mercado Livre". */
+/** Preço de antes e de agora que a legenda traz ("De R$78" e "Por R$66", na mesma linha ou não), já formatados. */
+export function precosDaLegenda(legenda) {
+  const texto = String(legenda || '').split('\n').map(limpaLinha).filter(l => !temLink(l)).join('\n')
+  const num = '([\\d.,]*\\d)'
+  const de = texto.match(new RegExp(`\\bde\\s*:?\\s*R\\$\\s*${num}`, 'i'))?.[1]
+  const por = texto.match(new RegExp(`\\b(?:por|apenas|só|hoje|agora)\\s*:?\\s*R\\$\\s*${num}`, 'i'))?.[1]
+  if (de || por) return { de: fmtPreco(de), por: fmtPreco(por) }
+  // sem "de"/"por": dois preços = o maior é o de antes; um só = o de agora
+  const todos = [...texto.matchAll(/R\$\s*([\d.,]*\d)/gi)].map(m => fmtPreco(m[1])).filter(Boolean)
+  if (todos.length >= 2) {
+    const n = x => Number(x.replace(/[^\d,]/g, '').replace(',', '.'))
+    const [maior, menor] = [...todos].sort((x, y) => n(y) - n(x))
+    return { de: maior, por: menor }
+  }
+  return { de: '', por: todos[0] || '' }
+}
+
+/** Preço e loja para a segunda linha do cartão: "De R$ 149,00 por R$ 54,00 | Mercado Livre". */
 export function descricaoDaLegenda(legenda, loja = '') {
   const { de, por } = precosDaLegenda(legenda)
   let preco = ''
-  if (de && por) preco = `De ${de} por ${por}`
-  else if (por) preco = `Por ${por}`
-  else if (de) preco = de
+  if (de && por && de !== por) preco = `De ${de} por ${por}`
+  else if (por || de) preco = `Por ${por || de}`
   const nome = NOME_LOJA[loja] || ''
   return [preco, nome].filter(Boolean).join(' | ')
 }
 
 /**
- * Texto do status, curto e centrado como nos grupos grandes: nome em negrito, preço riscado e o novo,
- * cupom, loja e o link. Texto curto faz o WhatsApp usar letra maior. Sem nome de produto, volta a legenda.
+ * O texto da oferta no layout dos grupos grandes (igual ao "Ofertas dos Parças"):
+ *   🛒 Nome do produto
+ *
+ *   ❌ ~De: R$ 149,00~
+ *   💸 *Por R$ 54,00* 🚨🔥
+ *
+ *   🎟️ cupom (se tiver)
+ *
+ *   👉🔗 link
+ * Sem nome de produto ou sem link, volta a legenda como veio.
  */
-export function textoDoStatus(legenda, { loja = '', link = '' } = {}) {
+export function layoutOferta(legenda, { link = '' } = {}) {
   const titulo = tituloDaLegenda(legenda)
   if (!titulo || !link) return String(legenda || '')
   const { de, por } = precosDaLegenda(legenda)
-  const linhas = String(legenda || '').split('\n').map(limpaLinha)
-  const cupom = linhas.find(l => /cupom/i.test(l) && !temLink(l))
-  const selo = NOME_LOJA[loja] || linhas.find(l => /oficial|verificad/i.test(l) && !temLink(l)) || ''
+  const agora = por || de
+  const cupom = String(legenda || '').split('\n').map(limpaLinha).find(l => /cupom/i.test(l) && !temLink(l))
   const blocos = [
-    `🛒 *${titulo}*`,
-    [de && de !== por ? `❌ ~De: ${de}~` : '', por ? `🔥 *Por: ${por}*` : ''].filter(Boolean).join('\n'),
-    [cupom ? `🎟️ ${cupom.length > 60 ? `${cupom.slice(0, 57).trimEnd()}...` : cupom}` : '', selo ? `✅ ${selo}` : ''].filter(Boolean).join('\n'),
-    `👉 ${link}`
+    `🛒 ${titulo}`,
+    [de && por && de !== por ? `❌ ~De: ${de}~` : '', agora ? `💸 *Por ${agora}* 🚨🔥` : ''].filter(Boolean).join('\n'),
+    cupom ? `🎟️ ${cupom.length > 60 ? `${cupom.slice(0, 57).trimEnd()}...` : cupom}` : '',
+    `👉🔗 ${link}`
   ]
   return blocos.filter(Boolean).join('\n\n')
 }
+
+// o status usa o mesmo layout
+export const textoDoStatus = layoutOferta
 
 /** O link que vai no cartão: o de afiliado, se estiver na legenda; senão o primeiro link dela. */
 export function linkDoStatus(legenda, linkAfiliado = '') {

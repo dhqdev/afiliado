@@ -714,6 +714,9 @@ function secEnvio(inst, pane) {
           <label class="field"><span>Grupo de destino</span>
             <select name="grupoDestino" id="au-group"><option value="${esc(c.grupoDestino)}">${esc(c.grupoDestino || 'Escolha…')}</option></select>
             ${hint('Onde as ofertas deste número são postadas. Ele precisa estar no grupo (e ser admin, se só admins postam). Cada número tem o seu grupo.')}</label>
+          <label class="field"><span>Como posta</span><select name="postFormato">
+            ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            ${hint('Cartão: foto grande do produto com nome e preço, e embaixo 🛒 nome, ❌ ~De~, 💸 *Por* e 👉🔗 link.')}</label>
           ${toggleRow('envioPausado', 'Pausar o envio deste número', 'A captura continua; nada é postado até você retomar.', c.envioPausado)}
           ${toggleRow('ativo', 'Capturar ofertas para este número', 'Desligado, nada novo entra na fila dele.', c.ativo)}
         </div>

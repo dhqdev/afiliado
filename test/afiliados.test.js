@@ -189,7 +189,7 @@ test('status com link: nome e preço do cartão saem da legenda', async () => {
   const { tituloDaLegenda, descricaoDaLegenda, linkDoStatus } = await import('../src/afiliados/status-link.js')
   const leg = 'TRICOT É SINÔNIMO QUALIDADE\nvárias opções de cores\n\n*Camiseta Masculina Básica Canelada (M ao GG)*\n\nDe ~R$78~ ❌\nPor *R$66* ✅\nAplique o cupom 5%OFF\n\nLoja Verificada no ML\n🛒 https://meli.la/2B4QTLh'
   assert.equal(tituloDaLegenda(leg), 'Camiseta Masculina Básica Canelada (M ao GG)')
-  assert.equal(descricaoDaLegenda(leg, 'mercadolivre'), 'De R$ 78 por R$ 66 | Mercado Livre')
+  assert.equal(descricaoDaLegenda(leg, 'mercadolivre'), 'De R$ 78,00 por R$ 66,00 | Mercado Livre')
   assert.equal(linkDoStatus(leg, 'https://meli.la/2B4QTLh'), 'https://meli.la/2B4QTLh')
   assert.equal(linkDoStatus('sem link nenhum'), '')
 })
@@ -209,7 +209,7 @@ test('status com link: sai como texto com o cartão do link na cor escolhida', a
   assert.equal(body.backgroundColor, '#6510e0')
   assert.equal(body.linkPreview.url, 'https://meli.la/abc')
   assert.equal(body.linkPreview.title, 'Camiseta Canelada Tricot')
-  assert.equal(body.linkPreview.description, 'Por R$ 66 | Mercado Livre')
+  assert.equal(body.linkPreview.description, 'Por R$ 66,00 | Mercado Livre')
 })
 
 test('status de oferta vai para o status do grupo de destino por padrão', async () => {
@@ -251,6 +251,45 @@ test('status com link: texto curto e formatado, e cor diferente a cada post', as
   const { textoDoStatus, proximaCor } = await import('../src/afiliados/status-link.js')
   const leg = 'TRICOT É SINÔNIMO QUALIDADE\n*Camiseta Canelada Tricot (M ao GG)*\nDe ~R$78~ ❌\nPor *R$66* ✅\nAplique o cupom 5%OFF no anúncio\nhttps://meli.la/abc'
   assert.equal(textoDoStatus(leg, { loja: 'mercadolivre', link: 'https://meli.la/abc' }),
-    '🛒 *Camiseta Canelada Tricot (M ao GG)*\n\n❌ ~De: R$ 78~\n🔥 *Por: R$ 66*\n\n🎟️ Aplique o cupom 5%OFF no anúncio\n✅ Mercado Livre\n\n👉 https://meli.la/abc')
+    '🛒 Camiseta Canelada Tricot (M ao GG)\n\n❌ ~De: R$ 78,00~\n💸 *Por R$ 66,00* 🚨🔥\n\n🎟️ Aplique o cupom 5%OFF no anúncio\n\n👉🔗 https://meli.la/abc')
   for (let i = 0; i < 20; i++) assert.notEqual(proximaCor('#128c7e', () => i / 20), '#128c7e')
+})
+
+test('oferta no grupo: layout dos grupos grandes, preços com centavos mesmo na mesma linha', async () => {
+  const { layoutOferta, descricaoDaLegenda, fmtPreco } = await import('../src/afiliados/status-link.js')
+  const leg = 'KIT DE MEIAS NO PREÇÃO\n\nKit com 10 Pares Meia Invisível Soquete Algodão Mash\n\nDe R$ 149 Por R$ 54\n\nLoja Oficial Blog Moda no ML\nhttps://meli.la/2S9kAH1'
+  assert.equal(layoutOferta(leg, { link: 'https://meli.la/2S9kAH1' }),
+    '🛒 Kit com 10 Pares Meia Invisível Soquete Algodão Mash\n\n❌ ~De: R$ 149,00~\n💸 *Por R$ 54,00* 🚨🔥\n\n👉🔗 https://meli.la/2S9kAH1')
+  assert.equal(descricaoDaLegenda(leg, 'mercadolivre'), 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
+  assert.equal(fmtPreco('1.299,9'), 'R$ 1.299,90')
+  assert.equal(fmtPreco('54.90'), 'R$ 54,90')
+  assert.equal(layoutOferta('sem nome nem link'), 'sem nome nem link')
+})
+
+test('oferta no grupo: sai como texto com o cartão do link e a foto', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const enviados = []
+  const foto = Buffer.from('foto')
+  const inst = {
+    name: 'tekvo',
+    linkPreviewFor: async p => ({ ...p, highQualityThumbnail: {} }),
+    send: async (grupo, content) => { enviados.push({ grupo, content }); return { key: { id: 'M1' } } }
+  }
+  const row = { id: 3, status: 'postando', store: 'mercadolivre', caption: 'Meia Soquete Mash\nDe R$ 149 Por R$ 54\nhttps://meli.la/x', link_affiliate: 'https://meli.la/x', image_url: 'https://http2.mlstatic.com/x.jpg' }
+  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us' } }
+  const fake = {
+    getOffer: async () => row,
+    auto: () => a,
+    sendBlocker: () => null,
+    manager: { get: () => inst },
+    fotoDaOferta: async () => foto,
+    markOffer: async () => {},
+    count: () => {}
+  }
+  const out = await Afiliados.prototype.postOffer.call(fake, 3)
+  assert.equal(out.via, 'cartão do link, grande')
+  const { content } = enviados[0]
+  assert.match(content.text, /^🛒 Meia Soquete Mash/)
+  assert.equal(content.linkPreview.image, foto)
+  assert.equal(content.linkPreview.description, 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
 })
