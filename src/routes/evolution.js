@@ -1,9 +1,8 @@
 // Rotas no mesmo formato da Evolution API v2 (mesmos caminhos, corpo e cabeçalho "apikey").
-// Quem já usa a Evolution (nós do n8n, Typebot, scripts) troca só a URL base e a chave.
+// Quem já usa a Evolution (nós do n8n, scripts) troca só a URL base e a chave.
 import { Router } from 'express'
 import { authMiddleware, canAccess, requireGlobal } from '../auth.js'
 import { BOT_TYPES, changeSessionStatus, deleteBot, listBots, listSessions, saveBot, startBot } from '../chatbots/engine.js'
-import { chatwootWebhook, publicChatwoot, setChatwoot } from '../chatwoot.js'
 import { query } from '../db.js'
 import { EVENT_KEYS } from '../events.js'
 import {
@@ -67,13 +66,6 @@ function evoInstance(inst, withToken) {
 export function evolutionRouter(manager) {
   const r = Router()
 
-  // webhook que o Chatwoot chama (o Chatwoot não manda cabeçalho: o token da conexão vai na URL)
-  r.post('/chatwoot/webhook/:instance', async (req, res) => {
-    const inst = manager.get(req.params.instance)
-    if (!inst || req.query.token !== inst.token) return res.status(401).json({ error: 'token inválido' })
-    res.json(await chatwootWebhook(inst, req.body || {}))
-  })
-
   const auth = authMiddleware(manager)
   const load = req => {
     const inst = manager.get(req.params.instance)
@@ -121,22 +113,8 @@ export function evolutionRouter(manager) {
     const events = {}
     if (b.webhook?.url) events.webhook = { enabled: b.webhook.enabled ?? true, ...b.webhook }
     if (b.websocket) events.websocket = b.websocket
-    if (b.rabbitmq) events.rabbitmq = b.rabbitmq
     const proxy = b.proxyHost ? { enabled: true, host: b.proxyHost, port: b.proxyPort, protocol: b.proxyProtocol, username: b.proxyUsername, password: b.proxyPassword } : {}
     const inst = await manager.create(name, { token: b.token, settings, events, proxy })
-    if (b.chatwootUrl) {
-      await setChatwoot(inst, {
-        enabled: true,
-        url: b.chatwootUrl,
-        accountId: b.chatwootAccountId,
-        token: b.chatwootToken,
-        nameInbox: b.chatwootNameInbox,
-        signMsg: b.chatwootSignMsg,
-        reopenConversation: b.chatwootReopenConversation,
-        conversationPending: b.chatwootConversationPending,
-        autoCreate: b.chatwootAutoCreate ?? true
-      }).catch(err => (inst.lastError = `Chatwoot: ${err.message}`))
-    }
     let qrcode = null
     if (b.qrcode || b.number) {
       await inst.connect({ pairingPhone: b.number })
@@ -148,7 +126,6 @@ export function evolutionRouter(manager) {
       hash: inst.token,
       webhook: inst.events.webhook || {},
       websocket: inst.events.websocket || {},
-      rabbitmq: inst.events.rabbitmq || {},
       settings: inst.settings,
       ...(qrcode ? { qrcode } : {})
     })
@@ -207,7 +184,7 @@ export function evolutionRouter(manager) {
   })
   r.get('/settings/find/:instance', auth, (req, res) => res.json(load(req).settings))
 
-  for (const kind of ['webhook', 'websocket', 'rabbitmq']) {
+  for (const kind of ['webhook', 'websocket']) {
     r.post(`/${kind}/set/:instance`, auth, async (req, res) => {
       const inst = load(req)
       const input = req.body?.[kind] || req.body || {}
@@ -374,17 +351,7 @@ export function evolutionRouter(manager) {
     res.json({ groupJid: groupJid(req), leave: true })
   })
 
-  // --- integrações: Chatwoot e chatbots ---
-
-  r.post('/chatwoot/set/:instance', auth, async (req, res) => {
-    const inst = load(req)
-    res.status(201).json(await setChatwoot(inst, req.body || {}))
-  })
-  r.get('/chatwoot/find/:instance', auth, (req, res) => {
-    const inst = load(req)
-    res.json(publicChatwoot(inst.chatwoot, inst))
-  })
-
+  // --- integrações: chatbots (OpenAI e n8n) ---
   for (const type of Object.keys(BOT_TYPES)) {
     r.post(`/${type}/create/:instance`, auth, async (req, res) => res.status(201).json(await saveBot(load(req).name, { ...req.body, type })))
     r.get(`/${type}/find/:instance`, auth, async (req, res) => res.json(await listBots(load(req).name, type)))

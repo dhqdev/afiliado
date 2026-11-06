@@ -1,8 +1,7 @@
-// Catálogo de eventos (mesmos nomes da Evolution API) e entrega para webhook, WebSocket e RabbitMQ.
+// Catálogo de eventos (mesmos nomes da Evolution API) e entrega para webhook e WebSocket.
 // Na configuração os eventos são escritos em MAIÚSCULAS (MESSAGES_UPSERT); no corpo entregue,
 // o campo "event" vai em minúsculas com ponto (messages.upsert), como na Evolution.
 import { config } from './config.js'
-import { publishRabbit } from './transports/rabbitmq.js'
 import { broadcastWs } from './transports/websocket.js'
 import { deliverWebhook } from './webhook.js'
 
@@ -85,6 +84,4 @@ export function emitEvent(instance, key, data) {
   const ws = ev.websocket
   if (ws?.enabled && (ws.events?.length ? ws.events : DEFAULT_EVENTS).includes(key)) broadcastWs(instance.name, payload)
 
-  const rb = ev.rabbitmq
-  if (rb?.enabled && (rb.events?.length ? rb.events : DEFAULT_EVENTS).includes(key)) publishRabbit(instance.name, name, payload)
 }

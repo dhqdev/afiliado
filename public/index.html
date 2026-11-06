@@ -4,17 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Afiliado · Plataforma</title>
-  <meta name="description" content="Painel das conexões WhatsApp do Ballys">
-  <meta name="theme-color" content="#128c7e">
+  <meta name="description" content="Ofertas, números de WhatsApp e automação de afiliados num painel só">
+  <meta name="theme-color" content="#fafafa">
   <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Ballys">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Afiliado">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="style.css">
   <script>
     // aplica tema/cor/densidade antes de pintar a tela (evita "piscar" ao abrir)
@@ -22,51 +25,74 @@
       const p = JSON.parse(localStorage.getItem('ballys.prefs') || '{}')
       const d = document.documentElement
       if (p.theme && p.theme !== 'auto') d.dataset.theme = p.theme
-      if (p.accent) d.style.setProperty('--accent', p.accent)
+      if (p.accent && p.v === 2 && p.accent !== '#6510e0') d.style.setProperty('--accent', p.accent)
       if (p.density) d.dataset.density = p.density
       if (p.hints === false) d.dataset.hints = 'off'
+      if (p.hat === false) d.dataset.bolinhoHat = 'off'
     } catch {}
   </script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#/"><img src="icons/icon.svg" alt="" width="26" height="26"><span id="brand-name">Afiliado</span></a>
-    <nav class="tabs" id="tabs" hidden>
-      <a href="#/" data-view="overview" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Início</span></a>
-      <a href="#/ofertas" data-view="offers" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01"/></svg><span>Ofertas</span></a>
-      <a href="#/numeros" data-view="instances" class="tab"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span>Números</span></a>
-      <a href="#/automacao" data-view="automation" data-af class="tab"><svg viewBox="0 0 24 24"><path d="M6 3v6M6 15v6M18 9v6M6 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9 12h6"/></svg><span>Automação</span></a>
-      <a href="#/ajustes" data-view="settings" class="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></a>
-    </nav>
-    <div class="top-actions">
-      <a href="#/guia" class="icon-btn" id="btn-guide" title="Guia" aria-label="Guia"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg></a>
-      <button id="btn-install" class="ghost small" hidden>Instalar app</button>
-    </div>
-  </header>
-
-  <div id="offline" class="offline" hidden>Sem internet. Os dados voltam a atualizar quando a conexão voltar.</div>
-
-  <main id="main">
-    <section id="login" class="login" hidden>
+  <section id="login" class="login" hidden>
+    <div class="login-card">
       <div id="login-momo" class="momo-hero"></div>
-      <h1>Oi, eu sou o Momo</h1>
-      <p class="muted">Cuido dos seus números de WhatsApp aqui no Ballys. Entre com a <code>API_KEY</code> da stack (vê tudo) ou com o token de uma instância (vê só ela). Fica salvo só neste aparelho.</p>
+      <h1>Oi, eu sou o Bolinho</h1>
+      <p class="muted">Cuido das suas ofertas e dos seus números de WhatsApp. Entre com a <code>API_KEY</code> da stack (vê tudo) ou com o token de um número (vê só ele). Fica salvo só neste aparelho.</p>
       <form id="login-form">
-        <input id="login-key" type="password" placeholder="API key ou token da instância" autocomplete="current-password" required>
+        <input id="login-key" type="password" placeholder="API key ou token do número" autocomplete="current-password" required>
         <button type="submit">Entrar</button>
         <p id="login-error" class="error" hidden></p>
       </form>
-    </section>
-    <div id="view"></div>
-  </main>
+    </div>
+  </section>
 
-  <!-- modal / folha inferior no celular -->
+  <div class="layout" id="layout" hidden>
+    <!-- celular: Bolinho (ou voltar), título da tela e tema -->
+    <header class="topbar">
+      <a class="icon-btn topbar-back" id="top-back" href="#/" aria-label="Voltar" hidden><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a>
+      <a class="mascote-badge" id="top-mascote" href="#/" aria-label="Início"></a>
+      <strong class="topbar-title" id="top-title">Início</strong>
+      <span class="spacer"></span>
+      <button type="button" class="icon-btn" data-theme-toggle aria-label="Trocar tema"></button>
+    </header>
+
+    <!-- notebook e iPad: barra de cima e trilho lateral são uma moldura só -->
+    <header class="frame-top">
+      <div class="frame-brand">
+        <a class="mascote-badge" id="frame-mascote" href="#/" aria-label="Início"></a>
+        <span class="frame-role" id="brand-name">Afiliado</span>
+      </div>
+      <span class="spacer"></span>
+      <nav class="frame-links" id="frame-links" aria-label="Atalhos"></nav>
+      <div class="frame-acts">
+        <button type="button" class="frame-act" id="btn-install" aria-label="Instalar o app" title="Instalar o app" hidden><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+        <button type="button" class="frame-act" data-theme-toggle aria-label="Trocar tema" title="Trocar tema"></button>
+        <button type="button" class="frame-act" id="btn-logout" aria-label="Sair" title="Sair"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
+      </div>
+    </header>
+    <aside class="sidebar">
+      <nav class="nav" id="nav" aria-label="Menu"></nav>
+    </aside>
+
+    <main class="main" id="main" tabindex="-1">
+      <div id="offline" class="offline" hidden>Sem internet. Os dados voltam a atualizar quando a conexão voltar.</div>
+      <div class="view-wrap"><div id="view"></div></div>
+    </main>
+
+    <!-- celular: barra de baixo em cápsula; o fundo desliza até a aba aberta -->
+    <nav class="tabbar" aria-label="Navegação">
+      <div class="tabbar-pill" id="tabbar"><span class="tab-glider" aria-hidden="true"></span></div>
+    </nav>
+  </div>
+
+  <!-- janela / folha que sobe de baixo no celular -->
   <dialog id="modal">
     <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div id="modal-body"></div>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
+  <script src="bolinho.js"></script>
   <script src="afiliados.js"></script>
   <script src="app.js"></script>
 </body>

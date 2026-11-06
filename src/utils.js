@@ -69,7 +69,7 @@ const MEDIA_TYPES = {
 const phoneOf = jid => (jid && jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : null)
 
 /**
- * Resumo "achatado" de uma mensagem, pronto para automações (n8n, Typebot, Chatwoot...):
+ * Resumo "achatado" de uma mensagem, pronto para automações (n8n, IA, seu sistema):
  * quem mandou, para onde responder, texto e se tem mídia, sem precisar entender o formato do Baileys.
  * O Baileys 7 pode trocar o número por um LID (…@lid); quando o WhatsApp manda o número junto
  * (remoteJidAlt/participantAlt), ele é usado.

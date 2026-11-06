@@ -8,7 +8,6 @@ import { afiliadosRouter } from './afiliados/routes.js'
 import { Afiliados } from './afiliados/service.js'
 import { authenticate } from './auth.js'
 import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
-import { chatwootIncoming } from './chatwoot.js'
 import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
@@ -39,7 +38,7 @@ if (config.afiliados.n8nDatabase) {
 
 const manager = new InstanceManager()
 // integrações que reagem a cada mensagem recebida
-manager.messageHooks.push(chatwootIncoming, chatbotIncoming)
+manager.messageHooks.push(chatbotIncoming)
 // plataforma de afiliados: métricas por número, captura de ofertas e ritmo de postagem
 const afiliados = new Afiliados(manager)
 await afiliados.init()

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icons/icon.svg" width="96" alt="Momo, o mascote do Ballys">
+  <img src="public/icons/icon.svg" width="96" alt="Ícone do Afiliado">
 </p>
 
 <h1 align="center">Afiliado</h1>

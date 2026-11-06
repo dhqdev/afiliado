@@ -13,14 +13,12 @@ import {
   saveBot,
   startBot
 } from '../chatbots/engine.js'
-import { CHATWOOT_FIELDS, publicChatwoot, setChatwoot } from '../chatwoot.js'
 import { config } from '../config.js'
 import { query } from '../db.js'
 import { DEFAULT_EVENTS, EVENTS } from '../events.js'
 import { mediaContent } from '../messages.js'
 import { stats } from '../operations.js'
 import { PROXY_PROTOCOLS, publicProxy, testProxy } from '../proxy.js'
-import { rabbitStatus } from '../transports/rabbitmq.js'
 import { wsClients } from '../transports/websocket.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
 import { testWebhook } from '../webhook.js'
@@ -54,9 +52,7 @@ export function apiRouter(manager) {
       events: EVENTS,
       defaultEvents: DEFAULT_EVENTS,
       bots: { types: BOT_TYPES, options: OPTIONS, defaults: defaultOptions(), triggerTypes: TRIGGER_TYPES, triggerOperators: TRIGGER_OPERATORS },
-      chatwootFields: CHATWOOT_FIELDS,
       proxyProtocols: PROXY_PROTOCOLS,
-      rabbitmq: rabbitStatus(),
       websocket: { path: '/ws', clients: wsClients() },
       browserName: config.browserName,
       storeMessages: config.storeMessages,
@@ -118,7 +114,7 @@ export function apiRouter(manager) {
   })
   r.post('/instances/:name/status', async (req, res) => res.status(201).json(await load(req).sendStatus(req.body || {})))
 
-  // --- eventos: webhook, WebSocket, RabbitMQ ---
+  // --- eventos: webhook e WebSocket ---
   r.get('/instances/:name/events', (req, res) => res.json(load(req).events))
   r.put('/instances/:name/events', async (req, res) => res.json(await manager.setEvents(load(req), req.body || {})))
 
@@ -139,13 +135,6 @@ export function apiRouter(manager) {
     if (!req.body?.password) input.password = inst.proxy.password
     res.json(await testProxy(input))
   })
-
-  // --- Chatwoot ---
-  r.get('/instances/:name/chatwoot', (req, res) => {
-    const inst = load(req)
-    res.json(publicChatwoot(inst.chatwoot, inst))
-  })
-  r.put('/instances/:name/chatwoot', async (req, res) => res.json(await setChatwoot(load(req), req.body || {})))
 
   // --- chatbots ---
   r.get('/instances/:name/bots', async (req, res) => res.json(await listBots(load(req).name, req.query.type)))
@@ -281,7 +270,7 @@ export function apiRouter(manager) {
   })
 
   // baixa a mídia de uma mensagem recebida/enviada (o webhook manda esse link em data.mediaUrl)
-  // padrão: o arquivo em si; ?format=base64 devolve JSON (útil para Typebot, IA, Chatwoot)
+  // padrão: o arquivo em si; ?format=base64 devolve JSON (útil para n8n e IA)
   r.get('/instances/:name/messages/:id/media', async (req, res) => {
     const media = await load(req).downloadMedia(req.params.id)
     if (req.query.format === 'base64') {

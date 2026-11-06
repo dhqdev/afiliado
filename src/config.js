@@ -31,11 +31,6 @@ export const config = {
     .filter(Boolean),
   // "webhook por eventos" no webhook global: acrescenta /messages-upsert etc. no fim da URL
   webhookByEvents: bool(env.WEBHOOK_BY_EVENTS, false),
-  // RabbitMQ (opcional): sem RABBITMQ_URI, a aba RabbitMQ das conexões fica só informativa
-  rabbitmq: {
-    uri: env.RABBITMQ_URI || '',
-    exchange: env.RABBITMQ_EXCHANGE || 'ballys'
-  },
   // quantos QR codes gerar antes de desistir (cada um dura ~20-60s)
   qrMaxAttempts: int(env.QR_MAX_ATTEMPTS, 6),
   tz: env.TZ || 'America/Sao_Paulo',
