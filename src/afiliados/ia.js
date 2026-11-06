@@ -80,7 +80,7 @@ export class OpenRouter {
     try {
       return await this.fetch(`${OPENROUTER_URL}${path}`, opts)
     } catch (err) {
-      throw new Error(`não consegui falar com o OpenRouter (${err.name === 'TimeoutError' ? 'demorou demais' : err.message})`)
+      throw new Error(`não consegui falar com o OpenRouter (${err.name === 'TimeoutError' ? 'demorou demais' : err.message})`, { cause: err })
     }
   }
 
