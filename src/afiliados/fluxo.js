@@ -4,6 +4,7 @@
 import { logger } from '../logger.js'
 import { convertMessage, chaveDoTexto, findLinks, tiraConvite } from './links.js'
 import { decide, decideStatus, localClock, hm } from './ritmo.js'
+import { STATUS_CORES } from './status-link.js'
 
 export const CATEGORIAS = [
   { id: 'gatilho', nome: 'Gatilhos', desc: 'O que faz o fluxo começar' },
@@ -139,7 +140,10 @@ export const NODE_TYPES = {
   'whatsapp.status': {
     cat: 'whatsapp', icon: 'status', nome: 'Repetir no status',
     desc: 'Posta a oferta no status do número (a que chegou aqui ou a última enviada).',
-    params: [{ key: 'info', kind: 'info', label: 'Usa a foto da oferta e a mesma legenda.' }]
+    params: [
+      { key: 'statusFormato', kind: 'select', label: 'Como sai', bind: true, options: [{ v: 'link', l: 'Texto com o cartão do link (dá para tocar)' }, { v: 'foto', l: 'Foto com a legenda' }] },
+      { key: 'statusCor', kind: 'select', label: 'Cor do fundo', bind: true, options: STATUS_CORES, when: { statusFormato: 'link' } }
+    ]
   },
   'whatsapp.mensagem': {
     cat: 'whatsapp', icon: 'chat', nome: 'Mandar mensagem',

@@ -73,7 +73,7 @@ function fxSummary(n) {
     }
     case 'logica.esperar': return `${p.min}–${p.max} segundos`
     case 'whatsapp.postar': return fx.groups?.find(g => g.id === p.grupoDestino)?.subject || (p.grupoDestino ? 'Grupo escolhido' : 'Escolha o grupo')
-    case 'whatsapp.status': return 'Status do número'
+    case 'whatsapp.status': return p.statusFormato === 'foto' ? 'Foto com a legenda' : 'Texto com o cartão do link'
     case 'whatsapp.mensagem': return p.para ? `para ${p.para}` : 'para o número de alerta'
     case 'outros.relatorio': return p.soSeProblema ? 'Só segue se tiver problema' : 'Sempre segue'
     case 'outros.http': return p.url ? p.url.replace(/^https?:\/\//, '').split('/')[0] : 'Sem URL'

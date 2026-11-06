@@ -14,6 +14,7 @@ import { BuscaPropria } from './busca.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { decide, decideStatus, localClock } from './ritmo.js'
+import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, linkDoStatus, tituloDaLegenda } from './status-link.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 const rand = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
@@ -88,7 +89,10 @@ export const AUTO_DEFAULT = {
   horaFim: '22:30',
   idadeMaximaHoras: 12,
   statusAtivo: false,
-  statusPorDia: 10
+  statusPorDia: 10,
+  // link = texto com fundo colorido e o cartão clicável do link; foto = a foto com a legenda
+  statusFormato: 'link',
+  statusCor: '#128c7e'
 }
 
 export const ENGINES = ['interno', 'n8n']
@@ -120,6 +124,8 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('ritmo' in out && !['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
+  if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
+  if ('statusCor' in out && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
   return out
 }
 
@@ -987,6 +993,39 @@ export class Afiliados {
     }
     if (row.image_url) fontes.push(async () => ({ type: 'image', content: row.image_url }))
     const erros = []
+
+    // com link: texto no fundo colorido + cartão do link (foto, nome, preço); quem vê toca e vai para a loja
+    const link = linkDoStatus(caption, row.link_affiliate)
+    if ((a.cfg.statusFormato || 'link') === 'link' && link) {
+      let image = null
+      for (const fonte of fontes) {
+        try {
+          const f = await fonte()
+          if (f.type !== 'image') continue
+          image = Buffer.isBuffer(f.content) ? f.content : await baixaImagem(f.content)
+          break
+        } catch (err) {
+          erros.push(`foto: ${err.message}`)
+        }
+      }
+      try {
+        const out = await inst.sendStatus({
+          type: 'text',
+          content: caption,
+          backgroundColor: a.cfg.statusCor,
+          font: 1,
+          linkPreview: { url: link, title: tituloDaLegenda(caption), description: descricaoDaLegenda(caption, row.store), image },
+          allContacts: true
+        }, { force: true })
+        this.count(inst.name, 'status')
+        return { ok: true, oferta: Number(row.id), recipients: out.recipients, formato: 'link' }
+      } catch (err) {
+        erros.push(err.message)
+        // 409 = número fora do ar: não adianta tentar como foto
+        if (err.status === 409) fontes.length = 0
+      }
+    }
+
     for (const fonte of fontes) {
       try {
         const { type, content } = await fonte()

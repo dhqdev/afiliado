@@ -8,7 +8,9 @@ import makeWASocket, {
   generateMessageIDV2,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
+  extractImageThumb,
   normalizeMessageContent,
+  prepareWAMessageMedia,
   proto
 } from 'baileys'
 import QRCode from 'qrcode'
@@ -946,7 +948,11 @@ export class Instance {
    * Posta um status (story). Igual ao sendStatus da Evolution: texto com cor de fundo e fonte,
    * imagem, vídeo ou áudio, para todos os contatos ou uma lista. Passa pela mesma fila e ritmo dos envios.
    */
-  async sendStatus({ type = 'text', content, caption, backgroundColor, font, allContacts, statusJidList } = {}, { force = false } = {}) {
+  /**
+   * linkPreview (só no texto): { url, title, description, image (Buffer) } monta o cartão do link como o WhatsApp faz,
+   * com a foto em alta (enviada como miniatura de link) e uma miniatura pequena de reserva.
+   */
+  async sendStatus({ type = 'text', content, caption, backgroundColor, font, allContacts, statusJidList, linkPreview } = {}, { force = false } = {}) {
     // force: a plataforma de afiliados liga o status pela aba Automação
     if (!this.settings.statusEnabled && !force) {
       throw httpError(403, 'postar status está desligado nesta instância: ligue em Configurações › Comportamento › Postar status')
@@ -981,6 +987,7 @@ export class Instance {
         // escolher a foto ou escrever o status leva alguns segundos
         await sleep(type === 'text' ? typingDuration(String(content), this.timing) : rand(2000, 5000))
       }
+      if (type === 'text' && linkPreview?.url) message.linkPreview = await this.buildLinkPreview(live, linkPreview)
       const sent = await live.sendMessage('status@broadcast', message, {
         backgroundColor: color,
         font: Number.isInteger(Number(font)) ? Number(font) : 0,
@@ -996,6 +1003,31 @@ export class Instance {
       if (this.timing.enabled) this.scheduleOffline(live)
       return { key: sent?.key, recipients: list.length - (self ? 1 : 0), truncated: jids.size > list.length - (self ? 1 : 0) }
     })
+  }
+
+  async buildLinkPreview(live, { url, title, description, image }) {
+    const info = {
+      'canonical-url': url,
+      'matched-text': url,
+      title: String(title || url).slice(0, 200),
+      description: String(description || '').slice(0, 300)
+    }
+    if (!Buffer.isBuffer(image) || !image.length) return info
+    try {
+      info.jpegThumbnail = (await extractImageThumb(image, 192)).buffer
+    } catch (err) {
+      logger.debug({ err: err.message, instance: this.name }, 'sem miniatura pequena do link')
+    }
+    try {
+      const { imageMessage } = await prepareWAMessageMedia({ image }, { upload: live.waUploadToServer, mediaTypeOverride: 'thumbnail-link' })
+      if (imageMessage) {
+        info.highQualityThumbnail = imageMessage
+        if (!info.jpegThumbnail && imageMessage.jpegThumbnail) info.jpegThumbnail = Buffer.from(imageMessage.jpegThumbnail)
+      }
+    } catch (err) {
+      logger.warn({ err: err.message, instance: this.name }, 'foto do cartão do link não subiu; vai a miniatura pequena')
+    }
+    return info
   }
 
   async simulateTyping(sock, jid, content, opts) {

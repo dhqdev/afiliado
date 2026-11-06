@@ -758,6 +758,9 @@ function secEnvio(inst, pane) {
   }, SAVED_MSG)
 }
 
+// cores do fundo do status com link (as mesmas de src/afiliados/status-link.js)
+const STATUS_CORES_UI = [['#128c7e', 'Verde WhatsApp'], ['#6510e0', 'Roxo'], ['#1f5fbf', 'Azul'], ['#d9480f', 'Laranja'], ['#c2185b', 'Rosa'], ['#212121', 'Preto']]
+
 // Status do WhatsApp: o automático (ofertas no status do número) e o feito na mão
 async function secStatus(inst, pane) {
   const a = afState.auto
@@ -771,10 +774,18 @@ async function secStatus(inst, pane) {
           ${hint('Sugestão: 10. Só entram ofertas com foto, uma vez cada.')}</label>
         <div class="field"><span>Hoje</span><p class="muted" id="au-status">…</p></div>
       </div>
+      <div class="grid-2">
+        <label class="field"><span>Como sai</span><select name="statusFormato">
+          ${[['link', 'Texto com o cartão do link'], ['foto', 'Foto com a legenda']].map(([v, l]) => `<option value="${v}" ${(c.statusFormato || 'link') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          ${hint('Com o cartão, quem vê o status toca na foto ou no link e vai direto para a loja.')}</label>
+        <label class="field" id="au-cor" ${c.statusFormato === 'foto' ? 'hidden' : ''}><span>Cor do fundo</span><select name="statusCor">
+          ${STATUS_CORES_UI.map(([v, l]) => `<option value="${v}" ${(c.statusCor || '#128c7e') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
     </form>` : notPosting(inst, 'não tem status automático')}
     <div id="st-manual" class="stack"></div>`
   if (a.existe) {
     autoSave($('#au-form'), names => saveAuto(inst.name, { config: formValues($('#au-form'), names) }), SAVED_MSG)
+    $('#au-form [name=statusFormato]').addEventListener('change', e => { $('#au-cor').hidden = e.target.value === 'foto' })
     api(`/afiliados/status?numero=${enc(inst.name)}`).then(st => {
       const el = $('#au-status')
       if (!el) return

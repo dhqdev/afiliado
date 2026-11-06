@@ -182,3 +182,30 @@ test('captura: mensagem que o próprio número manda pelo celular num grupo acom
   Afiliados.prototype.maybeCapture.call(fake, inst, { ...base, chat: 'teste@g.us', watched: false })
   assert.equal(recebidas.length, 1)
 })
+
+test('status com link: nome e preço do cartão saem da legenda', async () => {
+  const { tituloDaLegenda, descricaoDaLegenda, linkDoStatus } = await import('../src/afiliados/status-link.js')
+  const leg = 'TRICOT É SINÔNIMO QUALIDADE\nvárias opções de cores\n\n*Camiseta Masculina Básica Canelada (M ao GG)*\n\nDe ~R$78~ ❌\nPor *R$66* ✅\nAplique o cupom 5%OFF\n\nLoja Verificada no ML\n🛒 https://meli.la/2B4QTLh'
+  assert.equal(tituloDaLegenda(leg), 'Camiseta Masculina Básica Canelada (M ao GG)')
+  assert.equal(descricaoDaLegenda(leg, 'mercadolivre'), 'De R$ 78 por R$ 66 | Mercado Livre')
+  assert.equal(linkDoStatus(leg, 'https://meli.la/2B4QTLh'), 'https://meli.la/2B4QTLh')
+  assert.equal(linkDoStatus('sem link nenhum'), '')
+})
+
+test('status com link: sai como texto com o cartão do link na cor escolhida', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const enviados = []
+  const inst = { name: 'tekvo', sendStatus: async (body, opts) => { enviados.push({ body, opts }); return { recipients: 12 } } }
+  const a = { name: 'tekvo', cfg: { statusFormato: 'link', statusCor: '#6510e0' } }
+  const fake = { manager: { get: () => inst }, count: () => {} }
+  const row = { id: 7, store: 'mercadolivre', caption: 'Camiseta Canelada Tricot\nPor R$66\nhttps://meli.la/abc', link_affiliate: 'https://meli.la/abc' }
+  const out = await Afiliados.prototype.postStatus.call(fake, row, a)
+  assert.equal(out.ok, true)
+  assert.equal(out.formato, 'link')
+  const { body } = enviados[0]
+  assert.equal(body.type, 'text')
+  assert.equal(body.backgroundColor, '#6510e0')
+  assert.equal(body.linkPreview.url, 'https://meli.la/abc')
+  assert.equal(body.linkPreview.title, 'Camiseta Canelada Tricot')
+  assert.equal(body.linkPreview.description, 'Por R$ 66 | Mercado Livre')
+})
