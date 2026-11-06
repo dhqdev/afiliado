@@ -228,6 +228,100 @@ async function showPanel() {
   if (params.get('acao') === 'nova' && isGlobal()) openCreate()
   if (location.search) history.replaceState(null, '', `/${location.hash}`)
   startPolling()
+  loadSystem()
+}
+
+// --- versão e botão "Atualizar" (só com a API key global) ---
+
+let sys = null
+let sysTimer = null
+async function loadSystem(force = false) {
+  clearTimeout(sysTimer)
+  if (!isGlobal()) return
+  sysTimer = setTimeout(() => loadSystem(), 30 * 60 * 1000)
+  try {
+    sys = await api(`/system${force ? '?refresh=1' : ''}`)
+  } catch {
+    return
+  }
+  paintFrameLinks()
+  if (route.view === 'settings') paintUpdate()
+  if (route.view === 'more') renderMore()
+}
+
+const shortRev = r => (r ? r.slice(0, 7) : '')
+const fmtWhen = d => {
+  const t = Date.parse(d)
+  return Number.isNaN(t) ? '' : new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+/** Cartão "Atualização" em Ajustes: versão instalada x publicada, webhook do Portainer e o botão. */
+function paintUpdate() {
+  const box = $('#upd-body')
+  if (!box) return
+  if (!sys) {
+    box.innerHTML = '<p class="muted">Conferindo a versão…</p>'
+    return
+  }
+  const cur = sys.current
+  const lat = sys.latest
+  const chip = sys.updateAvailable ? '<span class="status st-qr">Versão nova</span>' : sys.updateAvailable === false ? '<span class="status st-open">Em dia</span>' : ''
+  $('#upd-chip').innerHTML = chip
+  box.innerHTML = `
+    <table><tbody>
+      <tr><td class="muted">Instalada</td><td>${cur.revision ? `<code>${esc(shortRev(cur.revision))}</code> ${esc(fmtWhen(cur.created))}` : 'sem a informação (imagem anterior a este botão)'}</td></tr>
+      <tr><td class="muted">Publicada</td><td>${lat?.revision ? `<code>${esc(shortRev(lat.revision))}</code> ${esc(fmtWhen(lat.created))}` : `<span class="warn">${esc(sys.latestError || 'não consegui ler')}</span>`}</td></tr>
+      <tr><td class="muted">Webhook</td><td>${sys.update.configured ? `<code>${esc(sys.update.url)}</code>${sys.update.fromEnv ? ' <span class="hint">(da stack)</span>' : ''}` : 'não configurado'}</td></tr>
+    </tbody></table>
+    <form id="upd-form" class="row">
+      <input name="url" type="url" placeholder="https://portainer…/api/webhooks/…" autocomplete="off" aria-label="Webhook do Portainer">
+      <button type="submit" class="ghost">Salvar webhook</button>
+    </form>
+    ${hint('No Portainer: <b>Services</b> › serviço <code>…_ballys</code> › ligue <b>Service webhook</b> e copie o endereço. Fica guardado no servidor; quem tem o endereço consegue reiniciar o serviço, então não compartilhe.')}
+    <div class="row-end wrap">
+      <button type="button" class="ghost small" id="upd-check">${icon('restart')}Procurar versão nova</button>
+      <button type="button" id="upd-go" ${sys.update.configured ? '' : 'disabled'}>${icon('download')}Atualizar agora</button>
+    </div>`
+  onSubmit($('#upd-form'), async () => {
+    sys = await api('/system', { method: 'PUT', body: { updateWebhookUrl: $('#upd-form').url.value } })
+    toast('Webhook salvo')
+    paintUpdate()
+  })
+  $('#upd-check').addEventListener('click', async e => {
+    e.currentTarget.disabled = true
+    await loadSystem(true)
+    paintUpdate()
+    toast(sys?.updateAvailable ? 'Tem versão nova' : sys?.updateAvailable === false ? 'Já está na versão mais nova' : 'Não deu para comparar as versões')
+  })
+  $('#upd-go').addEventListener('click', runUpdate)
+}
+
+/** Pede a atualização ao Portainer e espera o servidor voltar com a versão nova para recarregar a tela. */
+async function runUpdate() {
+  if (!confirm('Atualizar agora? O painel e os números ficam fora por uns 30 segundos e voltam sozinhos, sem ler QR.')) return
+  const before = await fetch('/health').then(r => r.json()).catch(() => ({}))
+  try {
+    await api('/system/update', { method: 'POST' })
+  } catch (err) {
+    toast(err.message)
+    return
+  }
+  openModal('Atualizando', `<div class="empty">${bolinho('working', 88)}
+    <p><b>Baixando a versão nova e reiniciando.</b></p><p class="muted" id="upd-msg">O painel volta sozinho em instantes. Pode deixar esta tela aberta.</p></div>`)
+  const t0 = Date.now()
+  clearInterval(modalTimer)
+  modalTimer = setInterval(async () => {
+    const h = await fetch('/health', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+    if (h && before.started && h.started !== before.started) {
+      clearInterval(modalTimer)
+      toast(h.revision && h.revision !== before.revision ? 'Atualizado!' : 'Reiniciado')
+      setTimeout(() => location.reload(), 600)
+    } else if (Date.now() - t0 > 4 * 60 * 1000) {
+      clearInterval(modalTimer)
+      const m = $('#upd-msg')
+      if (m) m.textContent = 'O Portainer recebeu o pedido, mas o serviço ainda não reiniciou. Confira em Services › …_ballys no Portainer.'
+    }
+  }, 3000)
 }
 
 function startPolling() {
@@ -301,7 +395,8 @@ function paintFrameLinks() {
   const all = instances.length
   const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
       <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
-    ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}`
+    ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}
+    ${sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/ajustes?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
   if (box.dataset.html !== html) {
     box.innerHTML = html
     box.dataset.html = html
@@ -357,10 +452,11 @@ function renderMore() {
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
       ${tile('href="#/automacao"', 'flow', 'Automação')}
+      ${tile('href="#/ajustes?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar')}
     </div></div>` : ''}
     <div><h4>Conta</h4><div class="more-grid">${tile('data-more="logout"', 'logout', 'Sair', 'quiet')}</div></div>
   </section>`
-  $('#view').addEventListener('click', async e => {
+  $('#view').querySelector('.more').addEventListener('click', async e => {
     const b = e.target.closest('[data-more]')
     if (!b) return
     const act = b.dataset.more
@@ -567,11 +663,59 @@ function openModal(title, html, onClose) {
     clearInterval(modalTimer)
     onClose?.()
   }
+  dlg.classList.remove('closing')
+  dlg.style.transform = ''
   if (!dlg.open) dlg.showModal()
   dlg.scrollTop = 0
 }
-const closeModal = () => $('#modal').open && $('#modal').close()
+/** Fecha com a animação (no celular a folha desce; no notebook a janela some). */
+function closeModal() {
+  const dlg = $('#modal')
+  if (!dlg.open || dlg.classList.contains('closing')) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return dlg.close()
+  dlg.classList.add('closing')
+  setTimeout(() => {
+    dlg.classList.remove('closing')
+    dlg.style.transform = ''
+    if (dlg.open) dlg.close()
+  }, 230)
+}
 $('#modal-close').addEventListener('click', closeModal)
+$('#modal').addEventListener('cancel', e => { e.preventDefault(); closeModal() })
+
+// arrastar a folha para baixo (pela alça, pelo cabeçalho ou com o conteúdo no topo) fecha
+{
+  const dlg = $('#modal')
+  let y0 = null
+  let dy = 0
+  let t0 = 0
+  dlg.addEventListener('touchstart', e => {
+    const onHandle = e.target.closest('.modal-grab, .modal-head') && !e.target.closest('button')
+    if (!onHandle && dlg.scrollTop > 0) return
+    if (e.target.closest('input, textarea, select, .groups, pre')) return
+    y0 = e.touches[0].clientY
+    dy = 0
+    t0 = Date.now()
+  }, { passive: true })
+  dlg.addEventListener('touchmove', e => {
+    if (y0 === null) return
+    dy = e.touches[0].clientY - y0
+    if (dy <= 0) { dlg.style.transform = ''; dlg.classList.remove('dragging'); return }
+    dlg.classList.add('dragging')
+    dlg.style.transform = `translateY(${dy}px)`
+    if (e.cancelable) e.preventDefault()
+  }, { passive: false })
+  dlg.addEventListener('touchend', () => {
+    if (y0 === null) return
+    y0 = null
+    dlg.classList.remove('dragging')
+    const fast = dy > 40 && dy / Math.max(1, Date.now() - t0) > 0.6
+    if (dy > Math.min(140, dlg.offsetHeight * 0.3) || fast) {
+      dlg.style.transform = `translateY(${dlg.offsetHeight}px)`
+      setTimeout(() => { dlg.style.transform = ''; if (dlg.open) dlg.close() }, 260)
+    } else dlg.style.transform = ''
+  })
+}
 // toque fora da caixa fecha
 $('#modal').addEventListener('click', e => {
   if (e.target === e.currentTarget) {
@@ -1693,12 +1837,14 @@ function renderSettings() {
       ${hint('Compacta cabe mais coisa na tela.')}</div>
     <div class="set"><div class="set-head"><b>Mostrar o Bolinho e as explicações</b><input type="checkbox" class="switch" id="hints-toggle" ${prefs.hints ? 'checked' : ''}></div>
       ${hint('Os avisos do Bolinho e os textos cinza que explicam cada campo. Desligue quando já conhecer o painel.')}</div>
-    <div class="set"><div class="set-head"><b>Gorro do Bolinho</b><input type="checkbox" class="switch" id="hat-toggle" ${prefs.hat ? 'checked' : ''}></div>
-      ${hint('O gorro azul de lã que ele usa no Planejai. Sem ele, fica a bolinha branca.')}</div>
+    <div class="set"><div class="set-head"><b>Boné do Bolinho</b><input type="checkbox" class="switch" id="hat-toggle" ${prefs.hat ? 'checked' : ''}></div>
+      ${hint('O boné roxo escrito AFILIADO. Sem ele, fica a bolinha branca.')}</div>
     <div class="set"><div class="set-head"><b>Atualização automática</b>${seg('poll', [[3, '3s'], [5, '5s'], [15, '15s'], [0, 'Off']])}</div>
       ${hint('De quanto em quanto tempo o status é recarregado. Pausa sozinho com o app em segundo plano.')}</div>
     <div class="set"><label class="field"><b style="font-size:14px">Nome do painel</b><input id="brand-input" maxlength="30" value="${esc(prefs.brand)}"></label>
       ${hint('Aparece no topo e na aba do navegador. Útil se você tem mais de um servidor.')}</div>
+    ${isGlobal() ? `<div class="set" id="atualizar"><div class="set-head"><b>Atualização</b><span id="upd-chip"></span></div>
+      <div id="upd-body"></div></div>` : ''}
     ${i ? `<div class="set"><div class="set-head"><b>Este servidor</b></div>
       <table><tbody>
         <tr><td class="muted">Acesso</td><td>${i.auth === 'global' ? 'API key global (todos os números)' : 'token de um número'}</td></tr>
@@ -1730,6 +1876,8 @@ function renderSettings() {
   $('#brand-input').addEventListener('input', e => savePrefs({ brand: e.target.value.trim() || 'Afiliado' }))
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
+  paintUpdate()
+  if (location.hash.includes('atualizar')) $('#atualizar')?.scrollIntoView({ block: 'start' })
 }
 
 // --- PWA: instalação, offline e service worker ---
@@ -1756,6 +1904,11 @@ window.addEventListener('offline', updateOnline)
 updateOnline()
 
 // volta para o app depois de um tempo em segundo plano: atualiza na hora
+// sem zoom: pinça no iPhone (o Safari ignora o user-scalable do viewport), Ctrl+roda e Ctrl +/- no notebook
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false })
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault() }, { passive: false })
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault() }, { passive: false })
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '0'].includes(e.key)) e.preventDefault() })
 document.addEventListener('visibilitychange', () => { if (!document.hidden && apiKey && info) tick().catch(() => {}) })
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})

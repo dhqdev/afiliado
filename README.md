@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icons/icon.svg" width="96" alt="Ícone do Afiliado">
+  <img src="docs/img/bolinho-afiliado.png" width="220" alt="Bolinho, o mascote do Afiliado, de boné roxo escrito AFILIADO">
 </p>
 
 <h1 align="center">Afiliado</h1>
@@ -38,6 +38,14 @@ As sessões ficam salvas no banco: reiniciou o servidor, os números voltam sozi
 ## O painel
 
 Abre em `https://afiliado.tekvosoft.com` (ou no seu domínio), entra com a `API_KEY` e também instala no celular como app.
+
+Quem cuida de tudo é o **Bolinho**, o mascote de boné roxo: ele avisa quando um número cai, quando falta configurar algo na Automação e explica cada campo (dá para esconder as explicações e o boné em **Ajustes**). O visual segue o do Planejai: no notebook, o menu do lado ligado à barra de cima; no celular, a barra de baixo e cada número abre um menu em lista.
+
+<p align="center">
+  <img src="docs/img/painel.png" width="640" alt="Painel no notebook: menu do lado, barra de cima e a página de um número">
+  &nbsp;
+  <img src="docs/img/celular.png" width="180" alt="Painel no celular: menu do número em lista e a barra de baixo">
+</p>
 
 | Tela | O que tem |
 | --- | --- |

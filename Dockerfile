@@ -18,6 +18,11 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+# versão gravada pelo CI (o painel compara com a tag latest do GHCR para mostrar "versão nova")
+ARG APP_REVISION=""
+ARG APP_CREATED=""
+ENV APP_REVISION=$APP_REVISION \
+    APP_CREATED=$APP_CREATED
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
