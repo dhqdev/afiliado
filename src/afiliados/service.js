@@ -1201,7 +1201,8 @@ export class Afiliados {
       }
     }
 
-    if (list.some(a => a.engine === 'n8n')) {
+    // aparece quando algum número roda pelo n8n ou quando o n8n está chamando (stack com n8n ligado)
+    if (list.some(a => a.engine === 'n8n') || (!numero && this.lastTickAt)) {
       const url = this.captureUrl()
       const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
       if (!url) add('n8n', false, 'n8n', 'Sem endereço de captura: defina N8N_WEBHOOK_URL na stack ou a URL em Automação.')
