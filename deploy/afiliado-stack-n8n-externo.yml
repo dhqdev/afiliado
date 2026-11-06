@@ -3,7 +3,7 @@
 # {{ $env.BALLYS_URL || 'http://ballys:3000' }} pelo endereço do painel (ex.: https://afiliado.tekvosoft.com)
 # e crie as credenciais Header Auth "apikey" = API_KEY e "x-webhook-token" = WEBHOOK_TOKEN.
 #
-# Variáveis: DOMAIN, N8N_URL (ex.: https://auto.tekvosoft.com), API_KEY, WEBHOOK_TOKEN, POSTGRES_PASSWORD
+# Variáveis: DOMAIN, N8N_URL (ex.: https://auto.tekvosoft.com), PANEL_USER, PANEL_PASSWORD, API_KEY, WEBHOOK_TOKEN, POSTGRES_PASSWORD
 version: "3.8"
 
 x-logging: &logging
@@ -18,6 +18,8 @@ services:
     logging: *logging
     environment:
       - API_KEY=${API_KEY:?defina API_KEY}
+      - PANEL_USER=${PANEL_USER:-admin}
+      - PANEL_PASSWORD=${PANEL_PASSWORD:-}
       - PUBLIC_URL=https://${DOMAIN:?defina DOMAIN}
       - POSTGRES_HOST=afiliado-postgres
       - POSTGRES_PORT=5432

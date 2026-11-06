@@ -1,6 +1,6 @@
 // Autenticação: a API_KEY global abre tudo; o token de uma conexão abre só as rotas daquela conexão
 // (igual à Evolution: cada instância tem o seu "apikey").
-import { timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { config } from './config.js'
 
 function safeEqual(a, b) {
@@ -9,10 +9,36 @@ function safeEqual(a, b) {
   return ba.length === bb.length && timingSafeEqual(ba, bb)
 }
 
+// --- login do painel: usuário e senha da stack viram uma sessão assinada com a API_KEY (30 dias) ---
+const SESSION_DAYS = 30
+const sign = data => createHmac('sha256', `painel:${config.apiKey}:${config.panelPassword}`).update(data).digest('base64url')
+
+/** Confere usuário e senha (PANEL_USER / PANEL_PASSWORD) e devolve a sessão, ou null. */
+export function login(user, password) {
+  if (!config.panelPassword) return null
+  const okUser = safeEqual(String(user || '').trim().toLowerCase(), config.panelUser.trim().toLowerCase())
+  const okPass = safeEqual(String(password || ''), config.panelPassword)
+  if (!okUser || !okPass) return null
+  const exp = Date.now() + SESSION_DAYS * 86_400_000
+  const data = `${Buffer.from(config.panelUser).toString('base64url')}.${exp}`
+  return { token: `s1.${data}.${sign(data)}`, expira: new Date(exp).toISOString(), usuario: config.panelUser }
+}
+
+/** Sessão válida (assinatura certa e dentro do prazo)? Trocar a API_KEY ou a senha derruba as sessões. */
+export function checkSession(token) {
+  const m = /^s1\.([\w-]+)\.(\d+)\.([\w-]+)$/.exec(String(token || ''))
+  if (!m) return false
+  const data = `${m[1]}.${m[2]}`
+  if (Number(m[2]) < Date.now()) return false
+  if (Buffer.from(m[1], 'base64url').toString() !== config.panelUser) return false
+  return safeEqual(m[3], sign(data))
+}
+
 /** chave -> { global: true } | { instance: nome } | null */
 export function authenticate(manager, key) {
   if (!key) return null
   if (safeEqual(key, config.apiKey)) return { global: true }
+  if (String(key).startsWith('s1.')) return checkSession(key) ? { global: true, session: true } : null
   const inst = manager.findByToken(String(key))
   return inst ? { instance: inst.name } : null
 }

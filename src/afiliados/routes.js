@@ -24,7 +24,7 @@ export function afiliadosRouter(manager, af) {
       ritmos: PRESETS,
       picos: PICOS,
       padrao: publicConfig(CONFIG_DEFAULT),
-      n8n: { editor: config.afiliados.n8nPublicUrl || null, captura: af.captureUrl() || null },
+      n8n: { editor: config.afiliados.n8nPublicUrl || null, captura: af.captureUrl() || null, sync: af.syncInfo() },
       fuso: config.tz
     })
   })
@@ -36,6 +36,7 @@ export function afiliadosRouter(manager, af) {
   })
 
   r.get('/saude', async (req, res) => res.json(await af.health()))
+  r.get('/sync', (req, res) => res.json(af.syncInfo()))
 
   r.get('/numeros', async (req, res) => res.json(await af.numbers(req.query.dias)))
   r.get('/numeros/:name', async (req, res) => {

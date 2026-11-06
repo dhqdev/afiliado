@@ -23,6 +23,8 @@ services:
     logging: *logging
     environment:
       - API_KEY=${API_KEY:?defina API_KEY no .env}
+      - PANEL_USER=${PANEL_USER:-admin}
+      - PANEL_PASSWORD=${PANEL_PASSWORD:-}
       - PUBLIC_URL=https://${DOMAIN:?defina DOMAIN no .env}
       - POSTGRES_HOST=afiliado-postgres
       - POSTGRES_PORT=5432

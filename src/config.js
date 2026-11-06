@@ -8,6 +8,9 @@ export const config = {
   port: int(env.PORT, 3000),
   // chave que protege a API e o painel; obrigatória em produção
   apiKey: env.API_KEY || '',
+  // login do painel por usuário e senha (definidos na stack); sem senha, o painel pede a API_KEY
+  panelUser: env.PANEL_USER || 'admin',
+  panelPassword: env.PANEL_PASSWORD || '',
   publicUrl: env.PUBLIC_URL || '',
   logLevel: env.LOG_LEVEL || 'info',
   baileysLogLevel: env.BAILEYS_LOG_LEVEL || 'warn',
@@ -44,8 +47,8 @@ export const config = {
     n8nPublicUrl: (env.N8N_PUBLIC_URL || '').replace(/\/+$/, ''),
     // banco do n8n no mesmo Postgres: o Ballys cria no boot se não existir (vazio = não cria)
     n8nDatabase: env.N8N_DATABASE || '',
-    // ofertas e eventos de grupo guardados por N dias
-    retentionDays: int(env.AFILIADOS_RETENTION_DAYS, 60)
+    // ofertas guardadas por N dias (a tela Ofertas zera sozinha); eventos de grupo ficam 3x isso
+    retentionDays: int(env.AFILIADOS_RETENTION_DAYS, 7)
   },
 
   // --- comportamento humano no envio (reduz o risco de restrição/banimento) ---

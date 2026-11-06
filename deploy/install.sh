@@ -181,7 +181,7 @@ resumo() {
   load_env
   echo
   ok "${c_b}Plataforma no ar${c_0}"
-  echo "  Painel:  https://$DOMAIN   (entre com a API_KEY que está em $(pwd)/$ENV_FILE)"
+  echo "  Painel:  https://$DOMAIN   (usuário e senha: PANEL_USER e PANEL_PASSWORD em $(pwd)/$ENV_FILE)"
   echo "  n8n:     https://$N8N_DOMAIN   (no primeiro acesso, crie o usuário dono)"
   echo
   echo "  Próximos passos:"
@@ -203,6 +203,8 @@ instalar() {
 # Gerado pelo install.sh em $(date -Iseconds). Guarde uma cópia: sem ele o banco e o n8n não abrem.
 DOMAIN=$DOMAIN
 N8N_DOMAIN=$N8N_DOMAIN
+PANEL_USER=admin
+PANEL_PASSWORD=$(gen | cut -c1-20)
 API_KEY=$(gen)
 WEBHOOK_TOKEN=$(gen)
 POSTGRES_PASSWORD=$(gen)

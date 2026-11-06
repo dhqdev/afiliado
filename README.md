@@ -171,7 +171,8 @@ As stacks já trazem tudo preenchido. As principais:
 
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
-| `API_KEY` | (obrigatória) | entra no painel e na API; mínimo 16 caracteres |
+| `PANEL_USER` / `PANEL_PASSWORD` | `admin` / vazio | login do painel (usuário e senha). Sem senha, o painel pede a `API_KEY` |
+| `API_KEY` | (obrigatória) | chave da API (n8n e integrações); mínimo 16 caracteres |
 | `PUBLIC_URL` | vazio | endereço público do painel; monta o `mediaUrl` |
 | `POSTGRES_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | `localhost` / `5432` / `baileys` / `baileys` / `baileys` | banco (ou `DATABASE_URL`) |
 | `N8N_WEBHOOK_URL` | vazio | base dos webhooks do n8n; as ofertas vão para `…/afiliado-captura` |
@@ -181,7 +182,7 @@ As stacks já trazem tudo preenchido. As principais:
 | `WEBHOOK_URL` / `WEBHOOK_EVENTS` | vazio / padrão | webhook global e seus eventos |
 | `STORE_MESSAGES` | `true` | grava as mensagens (necessário para repostar a mídia) |
 | `MESSAGES_RETENTION_DAYS` | `30` | apaga mensagens com mais de N dias (`0` = nunca) |
-| `AFILIADOS_RETENTION_DAYS` | `60` | apaga ofertas e eventos de grupo com mais de N dias |
+| `AFILIADOS_RETENTION_DAYS` | `7` | apaga ofertas com mais de N dias (eventos de grupo: 3x) |
 | `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | ritmo humano e limites de envio: [docs/anti-banimento.md](docs/anti-banimento.md) |

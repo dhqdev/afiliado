@@ -157,7 +157,7 @@ export async function systemInfo(force = false) {
 /** Chama o webhook. O Portainer responde na hora e reinicia o serviço logo depois (o painel cai por alguns segundos). */
 export async function triggerUpdate() {
   const url = await updateWebhookUrl()
-  if (!url) throw Object.assign(new Error('configure o webhook do Portainer em Ajustes › Atualização'), { status: 400 })
+  if (!url) throw Object.assign(new Error('configure o webhook do Portainer no Início › Atualizações'), { status: 400 })
   const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(20000) }).catch(err => {
     throw Object.assign(new Error(`não consegui falar com o Portainer: ${err.name === 'TimeoutError' ? 'sem resposta' : err.message}`, { cause: err }), { status: 502 })
   })

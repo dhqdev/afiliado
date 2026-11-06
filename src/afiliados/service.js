@@ -178,6 +178,8 @@ export class Afiliados {
     this.lastTickAt = null
     this.lastDecision = null
     this.lastCaptureAt = null
+    // conversa com o n8n, para o painel mostrar o sync: quando ele leu a configuração, mandou oferta, recebeu captura
+    this.sync = { config: null, oferta: null, captura: null, capturaOk: null, capturaErro: null }
     this.timers = []
   }
 
@@ -260,6 +262,7 @@ export class Afiliados {
 
   /** O que o fluxo do n8n precisa para gerar os links (com segredos e cookies). */
   async automationConfig() {
+    this.sync.config = new Date()
     const c = this.config
     const cookies = await this.cookies()
     return {
@@ -274,6 +277,23 @@ export class Afiliados {
       instanciaEnvio: c.instanciaEnvio,
       grupoDestino: c.grupoDestino,
       numeroAlerta: c.numeroAlerta
+    }
+  }
+
+  /** Sync com o n8n: o que ele fez por último (o fluxo roda a sonda a cada 2 min e lê a configuração a cada captura). */
+  syncInfo() {
+    const iso = d => (d ? d.toISOString() : null)
+    const tickAge = this.lastTickAt ? Date.now() - this.lastTickAt.getTime() : null
+    return {
+      sonda: iso(this.lastTickAt),
+      configuracao: iso(this.sync.config),
+      oferta: iso(this.sync.oferta),
+      captura: iso(this.sync.captura),
+      capturaOk: iso(this.sync.capturaOk),
+      capturaErro: this.sync.capturaErro,
+      // em dia: a sonda chamou nos últimos 5 minutos
+      ligado: tickAge !== null && tickAge < 5 * 60_000,
+      retencaoDias: config.afiliados.retentionDays
     }
   }
 
@@ -375,12 +395,19 @@ export class Afiliados {
       date_time: new Date().toISOString(),
       server_url: config.publicUrl || null
     }
-    deliverWebhook({ url, headers: {} }, 'MESSAGES_UPSERT', payload)
+    this.sync.captura = new Date()
+    deliverWebhook({ url, headers: {} }, 'MESSAGES_UPSERT', payload)?.then(r => {
+      if (r?.ok) {
+        this.sync.capturaOk = new Date()
+        this.sync.capturaErro = null
+      } else if (r) this.sync.capturaErro = r.erro
+    })
   }
 
   // --- ofertas ---
 
   async addOffer(body) {
+    this.sync.oferta = new Date()
     const o = offerInput(body)
     const cols = Object.keys(o)
     const { rows } = await query(
@@ -860,7 +887,7 @@ export class Afiliados {
     const leitores = this.manager.list().filter(i => i.watchedGroups.size)
     const grupos = leitores.reduce((n, i) => n + i.watchedGroups.size, 0)
     const fora = leitores.filter(i => i.status !== 'open')
-    if (!leitores.length) add('leitores', false, 'Grupos acompanhados', 'Nenhum grupo marcado. Em Números › Grupos, ligue Acompanhar nos grupos de ofertas.')
+    if (!leitores.length) add('leitores', false, 'Grupos acompanhados', 'Nenhum grupo marcado. Em Automação › Grupos, ligue Acompanhar nos grupos de ofertas.')
     else if (fora.length) add('leitores', false, 'Grupos acompanhados', `Fora do ar: ${fora.map(i => i.name).join(', ')}`)
     else add('leitores', true, 'Grupos acompanhados', `${grupos} grupo${grupos > 1 ? 's' : ''} em ${leitores.length} número${leitores.length > 1 ? 's' : ''}`)
 

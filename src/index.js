@@ -6,7 +6,7 @@ import { config } from './config.js'
 import { ensureDatabase, migrate, pool, pruneMessages, query, waitForDb } from './db.js'
 import { afiliadosRouter } from './afiliados/routes.js'
 import { Afiliados } from './afiliados/service.js'
-import { authenticate } from './auth.js'
+import { authenticate, login } from './auth.js'
 import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
 import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
@@ -75,6 +75,26 @@ app.get('/health', async (req, res) => {
   } catch (err) {
     res.status(503).json({ status: 'error', error: err.message })
   }
+})
+
+// login do painel por usuário e senha (PANEL_USER / PANEL_PASSWORD); 10 tentativas erradas por IP a cada 15 min
+const loginFails = new Map()
+app.get('/api/login', (req, res) => res.json({ senha: !!config.panelPassword }))
+app.post('/api/login', (req, res) => {
+  const ip = req.ip || 'x'
+  const now = Date.now()
+  const f = loginFails.get(ip)
+  if (f && f.until > now && f.count >= 10) return res.status(429).json({ error: 'muitas tentativas: espere 15 minutos' })
+  if (!config.panelPassword) return res.status(400).json({ error: 'login por senha desligado: defina PANEL_PASSWORD na stack' })
+  const s = login(req.body?.usuario, req.body?.senha)
+  if (!s) {
+    const cur = f && f.until > now ? f : { count: 0, until: now + 15 * 60_000 }
+    cur.count++
+    loginFails.set(ip, cur)
+    return res.status(401).json({ error: 'usuário ou senha errados' })
+  }
+  loginFails.delete(ip)
+  res.json(s)
 })
 
 app.use('/api/afiliados', afiliadosRouter(manager, afiliados))

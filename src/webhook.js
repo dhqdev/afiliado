@@ -31,19 +31,19 @@ export function deliverWebhook(cfg, key, payload) {
   const url = webhookUrlFor(cfg, key)
   const body = JSON.stringify(payload)
   const headers = webhookHeaders(body, payload.event, cfg.headers)
-  send(url, body, headers, payload.event, payload.instance)
+  return send(url, body, headers, payload.event, payload.instance)
 }
 
 async function send(url, body, headers, event, instanceName) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) })
-      if (res.ok) return
+      if (res.ok) return { ok: true }
       throw new Error(`HTTP ${res.status}`)
     } catch (err) {
       if (attempt === 3) {
         logger.warn({ url, event, instance: instanceName, err: err.message }, 'falha ao entregar webhook')
-        return
+        return { ok: false, erro: err.message }
       }
       await sleep(1000 * attempt)
     }
