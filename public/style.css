@@ -832,12 +832,13 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 /* ---------- notebook: mais enxuto, mais espaço entre as coisas ---------- */
 @media (min-width: 768px) {
   :root { --gap: 20px; --pad-card: 22px; --radius: 18px; --btn-h: 36px; --btn-h-sm: 30px; }
-  body { font-size: 13.5px; }
-  h1 { font-size: 22px; }
-  .view-wrap { max-width: 1320px; padding: 36px 44px 80px; }
-  .view { gap: 26px; }
-  .view.narrow { max-width: 880px; }
-  .view-head p { font-size: 13.5px; }
+  body { font-size: 14.5px; }
+  h1 { font-size: 24px; }
+  /* usa a largura toda da tela: nada de coluna estreita no meio */
+  .view-wrap { max-width: none; padding: 28px 36px 64px; }
+  .view { gap: 24px; }
+  .view.narrow { max-width: 1240px; }
+  .view-head p { font-size: 14.5px; }
   .card { gap: 14px; }
   .card-title b { font-size: 14.5px; }
   .card-title > svg { width: 17px; height: 17px; }
@@ -924,7 +925,7 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 .fx-empty h3 { font-size: 18px; margin-bottom: 6px; }
 .fx-empty p { max-width: 620px; line-height: 1.55; }
 
-.fx-wrap { --fx-cat: var(--violet); position: relative; height: max(460px, calc(100dvh - var(--top-h, 64px) - 250px)); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.fx-wrap { --fx-cat: var(--violet); position: relative; height: max(560px, calc(100dvh - var(--top-h, 64px) - 190px)); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .fx-canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; outline: none;
   background-image: radial-gradient(circle, color-mix(in srgb, var(--text) 16%, transparent) 1px, transparent 1.2px);
   background-size: calc(22px * var(--z, 1)) calc(22px * var(--z, 1)); background-position: var(--bgx, 0) var(--bgy, 0); }

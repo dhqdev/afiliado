@@ -291,7 +291,8 @@ function fitView() {
   const w = Math.max(...xs) + FX_W - minX
   const h = Math.max(...ys) + FX_H - minY
   const pad = 48
-  const fit = Math.min(1.1, (c.clientWidth - pad * 2) / w, (c.clientHeight - pad * 2) / h)
+  // tela grande: o desenho cresce para ocupar o espaço (até 1,45x)
+  const fit = Math.min(1.45, (c.clientWidth - pad * 2) / w, (c.clientHeight - pad * 2) / h)
   // tela estreita: em vez de encolher tudo até não dar para ler, mostra o começo do fluxo legível (arraste para ver o resto)
   if (fit < 0.55) {
     const z = 0.55
