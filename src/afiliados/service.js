@@ -992,8 +992,23 @@ export class Afiliados {
         if (!row.image_url) throw err
       }
     }
+    // a mensagem de origem veio com cartão do link (grupos de ofertas): a mesma foto grande dele
+    const doCartao = await this.fotoDoCartaoDeOrigem(row, a)
+    if (doCartao) return doCartao
     if (row.image_url) return baixaImagem(row.image_url)
     return null
+  }
+
+  /** Foto em alta do cartão do link da mensagem capturada, se ela tinha uma. */
+  async fotoDoCartaoDeOrigem(row, a) {
+    if (!row.source_message_id || row.media_message_id) return null
+    try {
+      const source = this.manager.get(row.source_instance || a?.name || '')
+      return (await source?.downloadLinkThumb?.(row.source_message_id)) || null
+    } catch (err) {
+      logger.debug({ err: err.message, oferta: row.id }, 'não deu para baixar a foto do cartão de origem')
+      return null
+    }
   }
 
   // --- status do WhatsApp ---
@@ -1059,6 +1074,13 @@ export class Afiliados {
         const stored = await source.downloadMedia(row.media_message_id)
         if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
         return { type: stored.mediaType, content: stored.buffer }
+      })
+    }
+    if (row.source_message_id && !row.media_message_id) {
+      fontes.push(async () => {
+        const foto = await this.fotoDoCartaoDeOrigem(row, a)
+        if (!foto) throw new Error('a mensagem de origem não tem foto no cartão')
+        return { type: 'image', content: foto }
       })
     }
     if (row.image_url) fontes.push(async () => ({ type: 'image', content: row.image_url }))

@@ -276,6 +276,25 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
   assert.equal(content.linkPreview.description, 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
 })
 
+test('cartão do link: foto da mensagem de origem e foto quadrada grande', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const thumb = Buffer.from('thumb-hq')
+  const pedidos = []
+  const fonte = { downloadLinkThumb: async id => { pedidos.push(id); return thumb } }
+  const fake = { manager: { get: nome => (nome === 'leitor' ? fonte : null) }, fotoDoCartaoDeOrigem: Afiliados.prototype.fotoDoCartaoDeOrigem }
+  const row = { id: 9, source_message_id: 'ABC', source_instance: 'leitor', image_url: 'https://http2.mlstatic.com/x.jpg' }
+  assert.equal(await Afiliados.prototype.fotoDaOferta.call(fake, row, { name: 'tekvo' }), thumb)
+  assert.deepEqual(pedidos, ['ABC'])
+
+  const sharp = (await import('sharp')).default
+  const { fotoDoCartao } = await import('../src/instance-manager.js')
+  const comprida = await sharp({ create: { width: 300, height: 600, channels: 3, background: '#c00' } }).png().toBuffer()
+  const pronta = await fotoDoCartao(comprida)
+  const meta = await sharp(pronta.buffer).metadata()
+  assert.deepEqual([meta.format, meta.width, meta.height, pronta.width], ['jpeg', 1080, 1080, 1080])
+  assert.ok(pronta.buffer.length < 600 * 1024)
+})
+
 test('fila: ordem de chegada por padrão, escolhida no painel na frente e limpeza por número', () => {
   assert.equal(AUTO_DEFAULT.ordemFila, 'captura')
   assert.equal(filaOrderSql(), 'queue_next DESC NULLS LAST, created_at ASC, id ASC')

@@ -3,6 +3,7 @@ import NodeCache from '@cacheable/node-cache'
 import makeWASocket, {
   DisconnectReason,
   WAMessageStubType,
+  downloadContentFromMessage,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
   generateMessageIDV2,
@@ -99,6 +100,35 @@ const recipientCache = new NodeCache({ stdTTL: 24 * 3600, useClones: false })
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 /** Como o cartão do link saiu: grande (foto em alta), pequeno (só miniatura, e por quê) ou sem foto. */
 const cartaoDoLink = info => (!info ? null : info.highQualityThumbnail ? 'grande' : info.jpegThumbnail ? `pequeno${info.erroFoto ? ` (${info.erroFoto})` : ''}` : 'sem foto')
+
+// tamanho da foto do cartão do link: quadrada e grande, igual à dos grupos de ofertas
+// (o WhatsApp encolhe o cartão quando a foto é pequena, comprida ou pesada)
+const LADO_CARTAO = 1080
+const MAX_BYTES_CARTAO = 580 * 1024
+
+/**
+ * Foto pronta para o cartão grande do link: JPEG quadrado de 1080 px (produto centralizado no fundo branco,
+ * sem cortar nada) e com menos de ~600 KB. Sem o sharp, vai a foto como veio.
+ */
+export async function fotoDoCartao(image) {
+  let sharp
+  try {
+    sharp = (await import('sharp')).default
+  } catch {
+    return { buffer: image }
+  }
+  const quadrada = await sharp(image, { failOn: 'none' })
+    .rotate()
+    .resize(LADO_CARTAO, LADO_CARTAO, { fit: 'contain', background: '#ffffff' })
+    .flatten({ background: '#ffffff' })
+    .toBuffer()
+  let buffer
+  for (const quality of [85, 75, 65, 55]) {
+    buffer = await sharp(quadrada).jpeg({ quality, mozjpeg: true }).toBuffer()
+    if (buffer.length <= MAX_BYTES_CARTAO) break
+  }
+  return { buffer, width: LADO_CARTAO, height: LADO_CARTAO }
+}
 
 let waVersion = null
 let waVersionAt = 0
@@ -710,6 +740,23 @@ export class Instance {
     return this.downloadFromMessage(fromPlain(rows[0].payload))
   }
 
+  /**
+   * Foto grande do cartão do link de uma mensagem guardada (a que os grupos de ofertas mandam com o link).
+   * Devolve o buffer ou null quando a mensagem não tem cartão com foto em alta.
+   */
+  async downloadLinkThumb(id) {
+    if (!config.storeMessages || !id) return null
+    const { rows } = await query('SELECT payload FROM messages WHERE instance_name = $1 AND id = $2 LIMIT 1', [this.name, id])
+    if (!rows[0]) return null
+    const ext = normalizeMessageContent(fromPlain(rows[0].payload).message)?.extendedTextMessage
+    if (!ext?.thumbnailDirectPath || !ext?.mediaKey) return null
+    const stream = await downloadContentFromMessage({ directPath: ext.thumbnailDirectPath, mediaKey: ext.mediaKey }, 'thumbnail-link')
+    const parts = []
+    for await (const chunk of stream) parts.push(chunk)
+    const buffer = Buffer.concat(parts)
+    return buffer.length ? buffer : null
+  }
+
   async downloadFromMessage(msg) {
     const summary = summarizeMessage(msg)
     if (!summary.hasMedia) throw httpError(400, 'essa mensagem não tem mídia')
@@ -1074,13 +1121,20 @@ export class Instance {
       description: String(description || '').slice(0, 300)
     }
     if (!Buffer.isBuffer(image) || !image.length) return info
+    let foto = { buffer: image }
     try {
-      info.jpegThumbnail = (await extractImageThumb(image, 192)).buffer
+      foto = await fotoDoCartao(image)
+    } catch (err) {
+      logger.debug({ err: err.message, instance: this.name }, 'não deu para ajustar a foto do cartão; vai como veio')
+    }
+    try {
+      info.jpegThumbnail = (await extractImageThumb(foto.buffer, 192)).buffer
     } catch (err) {
       logger.debug({ err: err.message, instance: this.name }, 'sem miniatura pequena do link')
     }
     try {
-      const { imageMessage } = await prepareWAMessageMedia({ image }, { upload: live.waUploadToServer, mediaTypeOverride: 'thumbnail-link' })
+      const media = { image: foto.buffer, ...(foto.width ? { width: foto.width, height: foto.height } : {}) }
+      const { imageMessage } = await prepareWAMessageMedia(media, { upload: live.waUploadToServer, mediaTypeOverride: 'thumbnail-link' })
       if (imageMessage) {
         info.highQualityThumbnail = imageMessage
         if (!info.jpegThumbnail && imageMessage.jpegThumbnail) info.jpegThumbnail = Buffer.from(imageMessage.jpegThumbnail)
