@@ -1134,3 +1134,5 @@ select { scroll-margin-top: calc(72px + var(--safe-top)); }
 
 .q-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .q-all p { margin: 0; font-size: 13.5px; }
+.of-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.of-head > div { flex: 1 1 280px; }

@@ -528,7 +528,8 @@ async function renderOffers() {
   if (qs.has('status')) st.status = qs.get('status')
   $('#view').innerHTML = `
     <section class="view af">
-      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. Em <b>Fila</b> você vê a ordem de cada número, escolhe a próxima, exclui uma ou apaga tudo de uma vez. A fila zera sozinha todo dia, à meia-noite.</p></div></div>
+      <div class="view-head of-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. Em <b>Fila</b> você vê a ordem de cada número, escolhe a próxima, exclui uma ou apaga tudo de uma vez. A fila zera sozinha todo dia, à meia-noite.</p></div>
+        <button type="button" class="danger small" id="of-wipe">${icon('trash')}Apagar todas as ofertas</button></div>
       <div class="kpis" id="of-kpis"></div>
       <div class="toolbar">
         <div class="seg" id="of-status">${OFFER_FILTERS.map(([v, l]) => `<button type="button" data-val="${v}" class="${st.status === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -557,6 +558,20 @@ async function renderOffers() {
     if (e.key === 'Enter' && e.target.matches('.orow[data-id]')) onOfferClick(e)
   })
   $('#of-more').addEventListener('click', () => loadOffers(false))
+  $('#of-wipe').addEventListener('click', async e => {
+    const um = numFilter()
+    if (!confirm(um ? `Apagar todas as ofertas do ${um}? Na fila, enviadas, com erro e fora da fila: tudo some.` : 'Apagar todas as ofertas de todos os números? Na fila, enviadas, com erro e fora da fila: tudo some.')) return
+    e.currentTarget.disabled = true
+    try {
+      const r = await api(`/afiliados/ofertas${um ? `?numero=${enc(um)}` : ''}`, { method: 'DELETE' })
+      toast(`${fmtNum(r.apagadas)} oferta${r.apagadas === 1 ? '' : 's'} apagada${r.apagadas === 1 ? '' : 's'}`)
+      afState.loadedAt = 0
+      renderOffers()
+    } catch (err) {
+      toast(err.message)
+      if ($('#of-wipe')) $('#of-wipe').disabled = false
+    }
+  })
   paintOfferKpis()
   await loadOffers(true)
 }

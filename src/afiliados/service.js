@@ -771,6 +771,14 @@ export class Afiliados {
     return { ok: true, apagadas: rowCount }
   }
 
+  /** Apaga todas as ofertas, de qualquer status (menos a que está sendo postada agora), do número ou de todos os do dono. */
+  async clearAllOffers(dono, numero = null) {
+    const params = []
+    const f = numero ? (params.push(String(numero)), 'automation = $1') : this.scopeSql(dono, params, 'automation')
+    const { rowCount } = await query(`DELETE FROM aff_offers WHERE status <> 'postando' AND ${f}`, params)
+    return { ok: true, apagadas: rowCount }
+  }
+
   /** Esvazia de uma vez a fila de todos os números do dono. */
   async clearQueues(dono) {
     const nomes = this.automationsDe(dono).map(a => a.name)

@@ -175,6 +175,8 @@ export function afiliadosRouter(manager, af) {
   // --- ofertas ---
 
   r.get('/ofertas', async (req, res) => res.json(await af.listOffers({ ...req.query, dono: req.dono })))
+  // apaga todas as ofertas de quem pede (de qualquer status); ?numero= só as daquele número
+  r.delete('/ofertas', async (req, res) => res.json(await af.clearAllOffers(req.dono, req.query.numero || null)))
   r.get('/ofertas/:id', async (req, res) => {
     const row = await minhaOferta(req)
     res.json({ ...offerView(row), limpezaDias: af.limpezaDe(row.automation) })
