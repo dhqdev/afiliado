@@ -528,7 +528,7 @@ async function renderOffers() {
   if (qs.has('status')) st.status = qs.get('status')
   $('#view').innerHTML = `
     <section class="view af">
-      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. Em <b>Fila</b> você vê a ordem de cada número, escolhe a próxima, exclui e define de quanto em quanto tempo a fila zera.</p></div></div>
+      <div class="view-head"><div><h1>Ofertas</h1><p class="muted">${numFilter() ? `As ofertas do <b>${esc(numFilter())}</b>` : 'Tudo o que foi capturado nos grupos acompanhados'}, com o seu link. Em <b>Fila</b> você vê a ordem de cada número, escolhe a próxima, exclui uma ou apaga tudo de uma vez. A fila zera sozinha todo dia, à meia-noite.</p></div></div>
       <div class="kpis" id="of-kpis"></div>
       <div class="toolbar">
         <div class="seg" id="of-status">${OFFER_FILTERS.map(([v, l]) => `<button type="button" data-val="${v}" class="${st.status === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1204,7 +1204,7 @@ async function loadQueues() {
   box.classList.add('queues')
   const total = filas.reduce((n, f) => n + f.ofertas.length, 0)
   const topo = `<div class="q-all"><p class="muted">${fmtNum(total)} oferta${total === 1 ? '' : 's'} na fila${nomes.length > 1 ? ` de ${fmtNum(nomes.length)} números` : ''}. A fila zera sozinha todo dia, à meia-noite.</p>
-    ${total ? `<button type="button" class="danger small" data-qact="apagar-tudo">${icon('trash')}Apagar tudo da fila</button>` : ''}</div>`
+    <button type="button" class="danger small" data-qact="apagar-tudo" ${total ? '' : 'disabled title="A fila está vazia"'}>${icon('trash')}Apagar tudo da fila</button></div>`
   box.innerHTML = topo + filas.map(f => queueCard(f, f.ofertas.filter(filtra))).join('')
 }
 
