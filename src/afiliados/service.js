@@ -12,7 +12,7 @@ import { BuscaPropria } from './busca.js'
 import { Cupons } from './cupons.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
-import { decide, decideStatus, localClock } from './ritmo.js'
+import { MODOS_RITMO, decide, decideStatus, localClock } from './ritmo.js'
 import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, layoutOferta, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
@@ -93,14 +93,13 @@ export const AUTO_DEFAULT = {
   statusOnde: 'grupo',
   // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
   postFormato: 'cartao',
+  // foto do post: loja = a foto do produto na loja (sem a marca d'água de quem divulgou antes); original = a da mensagem capturada
+  fotoOrigem: 'loja',
   // ordem da fila: captura = na ordem em que chegaram dos grupos (a mais antiga sai primeiro); recentes = a mais nova primeiro
   ordemFila: 'captura',
-  // de quantos em quantos dias as ofertas do número são apagadas; 1 = todo dia à meia-noite (padrão: AFILIADOS_RETENTION_DAYS)
-  limpezaDias: config.afiliados.retentionDays > 0 ? config.afiliados.retentionDays : 7
+  // de quantos em quantos dias as ofertas do número são apagadas; 1 = todo dia à meia-noite (a fila começa do zero a cada dia)
+  limpezaDias: 1
 }
-
-// opções de limpeza que o painel mostra (dias)
-export const LIMPEZA_OPCOES = [1, 2, 3, 7, 15, 30]
 
 const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia', 'limpezaDias']
@@ -125,12 +124,13 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   }
   if (out.grupoDestino && !out.grupoDestino.includes('@')) out.grupoDestino = `${out.grupoDestino.replace(/[^\d-]/g, '')}@g.us`
   if ('numeroAlerta' in out) out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
-  if ('ritmo' in out && !['cauteloso', 'normal', 'personalizado'].includes(out.ritmo)) out.ritmo = 'cauteloso'
+  if ('ritmo' in out && !MODOS_RITMO.includes(out.ritmo)) out.ritmo = 'cauteloso'
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
   if ('postFormato' in out && !['cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
+  if ('fotoOrigem' in out && !['loja', 'original'].includes(out.fotoOrigem)) out.fotoOrigem = 'loja'
   if ('ordemFila' in out && !['captura', 'recentes'].includes(out.ordemFila)) out.ordemFila = 'captura'
   if ('limpezaDias' in out) out.limpezaDias = Math.min(out.limpezaDias, 90)
   if ('statusCor' in out && out.statusCor !== 'auto' && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
@@ -230,6 +230,9 @@ export function filaOrderSql(ordem = 'captura') {
 
 // na fila: pronta e capturada há menos de N horas, ou escolhida à mão para sair em seguida (vale mesmo velha)
 const NA_FILA = "status = 'pronta' AND automation = $2 AND (queue_next IS NOT NULL OR created_at >= now() - make_interval(hours => $1::int))"
+
+/** O número usa a foto do produto na loja antes da foto que veio na mensagem capturada? */
+const fotoDaLoja = a => (a?.cfg?.fotoOrigem || 'loja') === 'loja'
 
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
@@ -873,7 +876,7 @@ export class Afiliados {
     const temFila = (await this.readyCount(a)) > 0
     const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz, random: () => 1 })
     const bloqueio = this.sendBlocker(a)
-    const semGatilho = a.engine === 'interno' && !a.flow.nodes.some(n => n.type === 'gatilho.ritmo' && !n.off)
+    const semGatilho = !a.flow.nodes.some(n => n.type === 'gatilho.ritmo' && !n.off)
     return {
       numero: a.name,
       motor: a.engine,
@@ -960,7 +963,13 @@ export class Afiliados {
         return mediaContent({ mediatype: stored.mediaType, media: stored.buffer, mimetype: stored.mimetype, caption })
       }])
     }
-    if (row.image_url) attempts.push(['foto do produto', async () => mediaContent({ mediatype: 'image', url: row.image_url, caption })])
+    if (row.image_url) {
+      const daLoja = ['foto do produto', async () => mediaContent({ mediatype: 'image', url: row.image_url, caption })]
+      // foto da loja primeiro: a da mensagem capturada costuma vir com a marca d'água de quem divulgou antes
+      const i = fotoDaLoja(a) ? attempts.findIndex(([via]) => via === 'mídia original') : -1
+      if (i >= 0) attempts.splice(i, 0, daLoja)
+      else attempts.push(daLoja)
+    }
     if (manual || !attempts.length) attempts.push(['só texto', async () => ({ text: caption })])
 
     const erros = []
@@ -981,8 +990,18 @@ export class Afiliados {
     return { ok: false, erro: erros.join(' | '), oferta: offerView(await this.getOffer(row.id)) }
   }
 
-  /** Foto da oferta como Buffer: a mídia da mensagem original ou a foto do produto na loja. */
+  /**
+   * Foto da oferta como Buffer. Com fotoOrigem = loja (padrão), a foto do produto na loja vem primeiro: a da
+   * mensagem capturada (mídia ou cartão do link) costuma ter a marca d'água do grupo de onde a oferta veio.
+   */
   async fotoDaOferta(row, a) {
+    if (row.image_url && fotoDaLoja(a)) {
+      try {
+        return await baixaImagem(row.image_url)
+      } catch (err) {
+        logger.debug({ err: err.message, oferta: row.id }, 'foto da loja não baixou: vai a da mensagem')
+      }
+    }
     if (row.media_message_id) {
       try {
         const source = this.manager.get(row.media_instance || row.source_instance || a.name)
@@ -1083,7 +1102,11 @@ export class Afiliados {
         return { type: 'image', content: foto }
       })
     }
-    if (row.image_url) fontes.push(async () => ({ type: 'image', content: row.image_url }))
+    if (row.image_url) {
+      const daLoja = async () => ({ type: 'image', content: row.image_url })
+      if (fotoDaLoja(a)) fontes.unshift(daLoja)
+      else fontes.push(daLoja)
+    }
     const erros = []
 
     // com link: texto no fundo colorido + cartão do link (foto, nome, preço); quem vê toca e vai para a loja
@@ -1350,13 +1373,11 @@ export class Afiliados {
       else if (fora.length) add(`leitores:${a.name}`, false, `${pre}Grupos acompanhados`, `Fora do ar: ${fora.map(i => i.name).join(', ')}`)
       else add(`leitores:${a.name}`, true, `${pre}Grupos acompanhados`, `${grupos} grupo${grupos > 1 ? 's' : ''}${leitores.length > 1 || leitores[0]?.name !== a.name ? ` em ${leitores.map(i => i.name).join(', ')}` : ''}`)
 
-      if (a.engine === 'interno') {
-        const faltam = ['gatilho.mensagem', 'gatilho.ritmo', 'oferta.fila', 'whatsapp.postar'].filter(t => !a.flow.nodes.some(n => n.type === t && !n.off))
-        const { rows } = await query("SELECT count(*) FILTER (WHERE status = 'erro')::int AS erros, max(created_at) AS ultima FROM aff_flow_runs WHERE instance_name = $1 AND created_at > now() - interval '24 hours'", [a.name])
-        if (faltam.length) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `Faltam nós essenciais: ${faltam.map(t => t.split('.')[1]).join(', ')}. Restaure o fluxo pronto se precisar.`, 'aviso')
-        else if (rows[0].erros) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `${rows[0].erros} execução(ões) com erro nas últimas 24h. Veja em Fluxo › Execuções.`, 'aviso')
-        else add(`fluxo:${a.name}`, true, `${pre}Fluxo`, `Roda aqui no painel · ${a.flow.nodes.length} nós`)
-      }
+      const faltam = ['gatilho.mensagem', 'gatilho.ritmo', 'oferta.fila', 'whatsapp.postar'].filter(t => !a.flow.nodes.some(n => n.type === t && !n.off))
+      const { rows } = await query("SELECT count(*) FILTER (WHERE status = 'erro')::int AS erros, max(created_at) AS ultima FROM aff_flow_runs WHERE instance_name = $1 AND created_at > now() - interval '24 hours'", [a.name])
+      if (faltam.length) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `Faltam nós essenciais: ${faltam.map(t => t.split('.')[1]).join(', ')}. Restaure o fluxo pronto se precisar.`, 'aviso')
+      else if (rows[0].erros) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `${rows[0].erros} execução(ões) com erro nas últimas 24h. Veja em Fluxo › Execuções.`, 'aviso')
+      else add(`fluxo:${a.name}`, true, `${pre}Fluxo`, `Roda aqui no painel · ${a.flow.nodes.length} nós`)
     }
 
     const up = numero ? [numero] : []

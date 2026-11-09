@@ -1114,3 +1114,20 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 .cp-card > small { display: block; padding: 8px 10px; color: #aebac1; font-size: 12.5px; }
 .cp-bubble .wa-preview { background: transparent; color: inherit; font-size: 14px; }
 .cp-bubble .wa-preview a { color: #53bdeb; }
+
+/* select no celular (select.js): lista que desce logo abaixo do campo, com rolagem */
+.sel-camada { position: fixed; inset: 0; z-index: 1000; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: visible; background: transparent; }
+.sel-lista { position: fixed; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: 6px; border: 1px solid var(--border-2); border-radius: 14px; background: var(--surface); color: var(--text);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .18), 0 2px 8px rgba(0, 0, 0, .08); transform-origin: top center; animation: sel-desce .18s ease-out; }
+.sel-op { display: block; width: 100%; min-height: 46px; padding: 11px 14px; border: 0; border-radius: 10px; background: none;
+  color: inherit; font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+.sel-op + .sel-op { margin-top: 2px; }
+.sel-op:active { background: var(--surface-2); }
+.sel-op[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sel-op:disabled { opacity: .45; }
+.sel-grupo { padding: 10px 14px 4px; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+select.sel-aberto { border-color: var(--accent); }
+select { scroll-margin-top: calc(72px + var(--safe-top)); }
+@keyframes sel-desce { from { opacity: .4; clip-path: inset(0 0 100% 0 round 14px); } to { opacity: 1; clip-path: inset(0 0 0 0 round 14px); } }
+@media (prefers-reduced-motion: reduce) { .sel-lista { animation: none; } }

@@ -45,7 +45,9 @@ O fluxo não baixa a imagem. A oferta guarda o `id` da mensagem original e a con
 
 ## Cuidados contra banimento
 
-- Ritmo: comece no cauteloso. Subir para o normal só depois de semanas sem problema no postador.
+- Ritmo: comece no cauteloso. Subir para o normal só depois de semanas sem problema no postador, e para o acelerado (100/dia) só com o número já rodando bem no normal.
+- Foto do post: "da loja" (padrão) usa a foto do produto no Mercado Livre, na Shopee ou na Amazon. A foto que vem na mensagem capturada costuma ter o @ do grupo de onde a oferta saiu.
+- Limpeza: "Todo dia, à meia-noite" (padrão nos números novos) zera a fila e o histórico de ofertas do número a cada dia; o que foi capturado ontem não sai hoje.
 - Sem mensagens privadas para desconhecidos a partir de grupos de terceiros: é o que mais gera denúncia.
 - O Ballys já põe "digitando...", espaça os envios da fila e guarda os dados dos grupos em cache, então o WhatsApp não é consultado a cada post.
 - Mais em [anti-banimento.md](anti-banimento.md).

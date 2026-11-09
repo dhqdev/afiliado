@@ -304,3 +304,31 @@ test('fila: ordem de chegada por padrão, escolhida no painel na frente e limpez
   assert.equal(c.limpezaDias, 1)
   assert.equal(normalizeConfig({ limpezaDias: 500 }, AUTO_DEFAULT, AUTO_DEFAULT).limpezaDias, 90)
 })
+
+test('ritmo acelerado: 100 posts por dia cabem na janela padrão', () => {
+  const r = resolveRitmo({ ritmo: 'acelerado' })
+  assert.equal(r.modo, 'acelerado')
+  assert.equal(r.postsPorDia, 100)
+  assert.equal(normalizeConfig({ ritmo: 'acelerado' }, AUTO_DEFAULT, AUTO_DEFAULT).ritmo, 'acelerado')
+  // um dia inteiro, de minuto em minuto, como o motor faz (com os pulos de vez sorteados)
+  let seed = 7
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const inicio = Date.UTC(2026, 10, 5, 10, 0) // 07:00 em São Paulo
+  let enviadosHoje = 0
+  let ultimoMs = 0
+  for (let t = inicio; t <= inicio + 16 * 3600_000; t += 60_000) {
+    const d = decide({ agora: t, cfg: { ritmo: 'acelerado' }, estado: { enviadosHoje, ultimoMs }, tz: TZ, random })
+    if (d.postar) {
+      enviadosHoje++
+      ultimoMs = t
+    }
+  }
+  assert.equal(enviadosHoje, 100)
+})
+
+test('foto do post: da loja por padrão (sem a marca d\'água de outros grupos) e limpeza diária', () => {
+  assert.equal(AUTO_DEFAULT.fotoOrigem, 'loja')
+  assert.equal(normalizeConfig({ fotoOrigem: 'original' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'original')
+  assert.equal(normalizeConfig({ fotoOrigem: 'outra' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'loja')
+  assert.equal(AUTO_DEFAULT.limpezaDias, 1)
+})

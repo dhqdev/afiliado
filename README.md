@@ -58,7 +58,7 @@ Quem cuida de tudo é o **Bolinho**, o mascote de boné roxo: ele avisa quando u
 
 1. **Captura.** Os números leitores acompanham os grupos de ofertas. Cada mensagem com link entra no fluxo do número que posta.
 2. **Conversão.** O fluxo gera o link de afiliado da loja, monta a legenda e põe a oferta na fila do número. Ofertas repetidas são ignoradas.
-3. **Ritmo.** A cada minuto o fluxo confere se é hora de postar, conforme o ritmo escolhido (cauteloso 40/dia, normal 60/dia ou personalizado), o horário de funcionamento e intervalos sorteados, mais curtos nos horários de pico. Às vezes ele "pula a vez", como uma pessoa faria.
+3. **Ritmo.** A cada minuto o fluxo confere se é hora de postar, conforme o ritmo escolhido (cauteloso 40/dia, normal 60/dia, acelerado 100/dia ou personalizado), o horário de funcionamento e intervalos sorteados, mais curtos nos horários de pico. Às vezes ele "pula a vez", como uma pessoa faria.
 4. **Envio.** O número postador manda a foto da oferta com a legenda no seu grupo, mostrando "digitando..." antes, como num celular.
 5. **Status (opcional).** Ao longo do dia, o postador repete no status dele algumas das ofertas que já saíram no grupo (10 por dia por padrão).
 6. **Alerta.** Às 23:30 o fluxo confere o dia e manda um WhatsApp se algo precisa de atenção (número caído, cookie vencendo, capturas ou envios falhando).
@@ -108,7 +108,7 @@ Painel em http://localhost:3000 (chave `dev-local-key-0123456789`).
 1. **Números:** em **Números**, conecte o número que posta e os leitores (QR ou código). Nos leitores, abra **Grupos** e ligue **Acompanhar** nos grupos de ofertas. Se o seu grupo for "só admins postam", o postador precisa ser admin.
 2. **Automação:**
    - **Envio:** número que posta, grupo de destino e número que recebe o alerta diário;
-   - **Ritmo:** cauteloso, normal ou personalizado, e o horário de funcionamento;
+   - **Ritmo:** cauteloso, normal, acelerado (100/dia) ou personalizado, e o horário de funcionamento;
    - **Contas de afiliado:** tag do Mercado Livre, tag da Amazon, App ID e chave da Shopee;
    - **Cookies:** cole o cookie da conta logada no Mercado Livre e na Amazon; o painel confere e mostra a validade;
    - **Status do WhatsApp:** ligue e escolha quantas ofertas por dia.

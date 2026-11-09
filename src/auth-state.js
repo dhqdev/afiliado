@@ -87,7 +87,3 @@ export async function clearAuthState(instanceName) {
   await query('DELETE FROM auth_state WHERE instance_name = $1', [instanceName])
 }
 
-export async function hasSavedSession(instanceName) {
-  const { rows } = await query("SELECT 1 FROM auth_state WHERE instance_name = $1 AND type = 'creds' LIMIT 1", [instanceName])
-  return rows.length > 0
-}

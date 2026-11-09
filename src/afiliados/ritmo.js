@@ -3,8 +3,12 @@
 
 export const PRESETS = {
   cauteloso: { postsPorDia: 40, intervaloMin: 25, intervaloMax: 45, picoMin: 9, picoMax: 15 },
-  normal: { postsPorDia: 60, intervaloMin: 13, intervaloMax: 27, picoMin: 6, picoMax: 11 }
+  normal: { postsPorDia: 60, intervaloMin: 13, intervaloMax: 27, picoMin: 6, picoMax: 11 },
+  // ~9 min entre posts fora do pico e ~5 nos picos: dá os 100 na janela padrão (07:00–22:30)
+  acelerado: { postsPorDia: 100, intervaloMin: 7, intervaloMax: 12, picoMin: 4, picoMax: 7 }
 }
+
+export const MODOS_RITMO = [...Object.keys(PRESETS), 'personalizado']
 
 // horários de pico (almoço e noite): o intervalo encurta
 export const PICOS = [
@@ -21,9 +25,9 @@ export const hm = txt => {
   return h * 60 + m
 }
 
-/** Modo (cauteloso | normal | personalizado) + limites efetivos, a partir da configuração do painel. */
+/** Modo (cauteloso | normal | acelerado | personalizado) + limites efetivos, a partir da configuração do painel. */
 export function resolveRitmo(cfg = {}) {
-  const modo = ['cauteloso', 'normal', 'personalizado'].includes(cfg.ritmo) ? cfg.ritmo : 'cauteloso'
+  const modo = MODOS_RITMO.includes(cfg.ritmo) ? cfg.ritmo : 'cauteloso'
   const r = { modo, ...(PRESETS[modo] || PRESETS.cauteloso) }
   if (modo === 'personalizado') {
     for (const k of Object.keys(PRESETS.cauteloso)) {
