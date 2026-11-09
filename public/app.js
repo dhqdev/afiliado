@@ -591,9 +591,15 @@ function logoutPanel() {
   apiKey = ''
   info = null
   try { localStorage.removeItem(KEY) } catch {}
+  clearTimeout(sysTimer)
   $('#modal').open && $('#modal').close()
+  // a próxima entrada começa no Início, não na tela em que a pessoa estava
+  history.replaceState(null, '', '#/')
   showLogin()
 }
+
+// botão Sair da barra de cima (notebook e iPad)
+$('#btn-logout').addEventListener('click', logoutPanel)
 
 // login: usuário e senha da stack (PANEL_USER/PANEL_PASSWORD) viram uma sessão de 30 dias; a API key e o token
 // de um número continuam valendo pelo link de baixo (e são o único jeito quando a stack não tem senha)
