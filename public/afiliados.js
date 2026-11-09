@@ -34,6 +34,7 @@ const ROLES = { postador: 'Postador', leitor: 'Leitor' }
 const RITMO_TXT = {
   cauteloso: ['Cauteloso', 'Até 40 posts por dia, 25 a 45 min entre eles (9 a 15 nos picos). Para começar e para números novos.'],
   normal: ['Normal', 'Até 60 posts por dia, 13 a 27 min (6 a 11 nos picos). Para números aquecidos, depois de 1 a 2 semanas sem aviso.'],
+  acelerado: ['Acelerado', 'Até 100 posts por dia, 7 a 12 min (4 a 7 nos picos). Só para números bem aquecidos, que já rodam no normal sem aviso.'],
   personalizado: ['Personalizado', 'Você define o teto do dia e os intervalos.']
 }
 const afState = { dias: 7, data: null, loadedAt: 0, cfg: null, retencaoDias: null, offers: { status: '', loja: '', q: '', list: [], end: false } }
@@ -728,6 +729,9 @@ function secEnvio(inst, pane) {
           <label class="field"><span>Como posta</span><select name="postFormato">
             ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
             ${hint('Cartão: foto grande do produto com nome e preço, e embaixo 🛒 nome, ❌ ~De~, 💸 *Por* e 👉🔗 link.')}</label>
+          <label class="field"><span>Foto do post</span><select name="fotoOrigem">
+            ${[['loja', 'Da loja (sem marca d\'água de outros grupos)'], ['original', 'A que veio na mensagem capturada']].map(([v, l]) => `<option value="${v}" ${(c.fotoOrigem || 'loja') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            ${hint('Da loja: usa a foto do produto no Mercado Livre, na Shopee ou na Amazon, que não tem o @ do grupo de onde a oferta foi capturada. Se a loja não tiver foto, vai a da mensagem.')}</label>
           ${toggleRow('envioPausado', 'Pausar o envio deste número', 'A captura continua; nada é postado até você retomar.', c.envioPausado)}
           ${toggleRow('ativo', 'Capturar ofertas para este número', 'Desligado, nada novo entra na fila dele.', c.ativo)}
         </div>

@@ -76,7 +76,7 @@ As ofertas antigas não são migradas: a fila nova começa vazia e enche com as 
 1. **Números:** conecte o número que **posta** e os números **leitores**. Nos leitores, abra **Grupos** e ligue **Acompanhar** nos grupos de ofertas. O postador precisa ser admin do seu grupo se ele for "só admins postam".
 2. **Automação:**
    - **Envio:** conexão que posta, grupo de destino e número que recebe o alerta diário;
-   - **Ritmo de postagem:** cauteloso (40/dia), normal (60/dia) ou personalizado, e o horário de funcionamento;
+   - **Ritmo de postagem:** cauteloso (40/dia), normal (60/dia), acelerado (100/dia) ou personalizado, e o horário de funcionamento;
    - **Contas de afiliado:** tag do Mercado Livre, tag da Amazon, App ID e chave da Shopee;
    - **Cookies das contas:** cole o cookie da conta logada no Mercado Livre e na Amazon (o painel confere e mostra a validade).
 3. **Status do WhatsApp (opcional):** em Automação, ligue **Postar ofertas no status** e escolha quantas por dia (sugestão: 10). O número que posta repete no status dele as ofertas com foto que já saíram no grupo, espalhadas no horário de funcionamento, para todos os contatos. Cada oferta também tem o botão **Postar no status**.

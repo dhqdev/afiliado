@@ -36,7 +36,7 @@ export const NODE_TYPES = {
     cat: 'gatilho', icon: 'clock', nome: 'No ritmo do número', trigger: true,
     desc: 'Começa quando é hora de postar a próxima oferta.',
     params: [
-      { key: 'ritmo', kind: 'select', label: 'Ritmo', bind: true, options: [{ v: 'cauteloso', l: 'Cauteloso (40 por dia)' }, { v: 'normal', l: 'Normal (60 por dia)' }, { v: 'personalizado', l: 'Personalizado' }] },
+      { key: 'ritmo', kind: 'select', label: 'Ritmo', bind: true, options: [{ v: 'cauteloso', l: 'Cauteloso (40 por dia)' }, { v: 'normal', l: 'Normal (60 por dia)' }, { v: 'acelerado', l: 'Acelerado (100 por dia)' }, { v: 'personalizado', l: 'Personalizado' }] },
       { key: 'horaInicio', kind: 'time', label: 'Começa às', bind: true },
       { key: 'horaFim', kind: 'time', label: 'Para às', bind: true },
       { key: 'postsPorDia', kind: 'number', label: 'Posts por dia', bind: true, when: PERSONALIZADO },
@@ -73,7 +73,7 @@ export const NODE_TYPES = {
     params: [
       { key: 'lojas', kind: 'multi', label: 'Lojas', options: LOJA_OPTS, default: TODAS_LOJAS },
       { key: 'barrar', kind: 'bool', label: 'Barrar se algum link não virar seu', default: true, hint: 'Link que sobra com o código de quem postou dá a comissão para ele.' },
-      { key: 'buscarFoto', kind: 'bool', label: 'Buscar a foto do produto quando a mensagem não tiver', default: true }
+      { key: 'buscarFoto', kind: 'bool', label: 'Buscar a foto do produto na loja', default: true, hint: 'Com "Foto do post: da loja", busca sempre (a foto que veio na mensagem pode ter marca d\'água de outro grupo); senão, só quando a mensagem não tem foto.' }
     ]
   },
   'oferta.legenda': {
@@ -138,7 +138,8 @@ export const NODE_TYPES = {
     desc: 'Posta a oferta no grupo de destino.',
     params: [
       { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
-      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'original', l: 'Foto com a legenda como veio' }] }
+      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
+      { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'loja', l: 'Da loja (sem marca d\'água de outros grupos)' }, { v: 'original', l: 'A que veio na mensagem capturada' }] }
     ]
   },
   'whatsapp.status': {
@@ -374,7 +375,7 @@ export class Run {
         if (!daMensagem.some(l => lojas.includes(l))) {
           return { stop: true, nota: configuradas.length ? `ignorada: ${daMensagem.map(l => NOME_LOJA[l] || l).join(', ')} não está configurada em Contas de afiliado` : 'ignorada: nenhuma loja configurada em Contas de afiliado' }
         }
-        const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && !item.mensagem?.temMidia })
+        const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && (!item.mensagem?.temMidia || (a.cfg.fotoOrigem || 'loja') === 'loja') })
         if (!r.loja) return { stop: true, nota: 'nenhum link de loja na mensagem' }
         Object.assign(item, { legenda: r.legenda, loja: r.loja, produtoId: r.produtoId, linkOriginal: r.linkOriginal, linkAfiliado: r.linkAfiliado, imagemUrl: r.imagemUrl, avisos: r.avisos })
         const falhas = r.naoConvertidos.map(f => `${f.link} (${f.erro})`)
@@ -575,7 +576,7 @@ export class FlowEngine {
   async tick(now = Date.now()) {
     for (const a of this.af.automations()) {
       // assinatura do cliente vencida: o fluxo dele para até pagar
-      if (a.engine !== 'interno' || !this.af.donoAtivo(a.name)) continue
+      if (!this.af.donoAtivo(a.name)) continue
       try {
         await this.tickOne(a, now)
       } catch (err) {
@@ -590,8 +591,11 @@ export class FlowEngine {
     if (!a.busy) {
       for (const t of this.triggers(a, 'gatilho.ritmo')) {
         if (af.sendBlocker(a)) break
+        // pulou a vez: espera os 2 min de verdade (sem isso, a sonda do minuto seguinte sorteia de novo e o pulo some)
+        if (now < (a.puloAte || 0)) break
         const d = decide({ agora: now, cfg: a.cfg, estado: await af.ritmoState(a), temFila: (await af.readyCount(a)) > 0, tz: af.tz })
         a.lastDecision = { postar: d.postar, motivo: d.motivo, em: new Date(now) }
+        if (d.motivo === 'pulou a vez') a.puloAte = d.proximoEm
         if (!d.postar) continue
         a.busy = true
         this.run(a, t, {}).finally(() => (a.busy = false))

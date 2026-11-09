@@ -56,7 +56,7 @@ function fxSummary(n) {
       const grupos = ls.reduce((a, name) => a + (instances.find(i => i.name === name)?.watchedGroups || 0), 0)
       return `${ls.length > 1 || ls[0] !== fx.name ? ls.join(', ') : 'Grupos deste número'} · ${plural(grupos, 'grupo', 'grupos')}`
     }
-    case 'gatilho.ritmo': return `${{ cauteloso: 'Cauteloso', normal: 'Normal', personalizado: `${p.postsPorDia}/dia` }[p.ritmo] || p.ritmo} · ${p.horaInicio}–${p.horaFim}`
+    case 'gatilho.ritmo': return `${{ cauteloso: 'Cauteloso', normal: 'Normal', acelerado: 'Acelerado', personalizado: `${p.postsPorDia}/dia` }[p.ritmo] || p.ritmo} · ${p.horaInicio}–${p.horaFim}`
     case 'gatilho.status': return p.statusAtivo ? `${p.statusPorDia} por dia` : 'Desligado'
     case 'gatilho.agenda': return `às ${p.hora}`
     case 'gatilho.intervalo': return `a cada ${p.minutos} min${p.soNoHorario ? ' · no horário' : ''}`
