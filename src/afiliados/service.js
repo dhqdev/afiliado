@@ -771,6 +771,14 @@ export class Afiliados {
     return { ok: true, apagadas: rowCount }
   }
 
+  /** Esvazia de uma vez a fila de todos os números do dono. */
+  async clearQueues(dono) {
+    const nomes = this.automationsDe(dono).map(a => a.name)
+    if (!nomes.length) return { ok: true, apagadas: 0, numeros: [] }
+    const { rowCount } = await query("DELETE FROM aff_offers WHERE automation = ANY($1) AND status = 'pronta'", [nomes])
+    return { ok: true, apagadas: rowCount, numeros: nomes }
+  }
+
   /** A fila do número na ordem em que vai sair; as que passaram da idade máxima vêm no fim, marcadas. */
   async queue(name) {
     const a = this.auto(name, { required: false })
@@ -809,6 +817,13 @@ export class Afiliados {
     await this.expireStale()
     // execuções do fluxo: 3 dias bastam para entender o que aconteceu
     await query("DELETE FROM aff_flow_runs WHERE created_at < now() - interval '3 days'")
+    // a fila zera todo dia, em todos os números: o que foi capturado ontem e não saiu é apagado à meia-noite
+    // (no fuso do painel); o prazo de cada número (limpezaDias) vale para o histórico (enviadas, erros...)
+    await query(
+      `DELETE FROM aff_offers WHERE status = 'pronta'
+         AND created_at < date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1`,
+      [this.tz]
+    )
     const list = this.automations()
     for (const a of list) {
       const d = a.cfg.limpezaDias

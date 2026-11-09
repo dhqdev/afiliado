@@ -52,6 +52,8 @@ const storeBadge = s => {
 }
 /** Quando a oferta some sozinha, pelo prazo de limpeza do número dela (1 = à meia-noite). */
 function apagaEm(o) {
+  // na fila: a fila zera todo dia, em todos os números
+  if (o.status === 'pronta') return 'à meia-noite de hoje, se não sair antes (a fila zera todo dia)'
   const d = o.limpezaDias || retencao()
   const dia = new Date(o.criadaEm)
   dia.setHours(0, 0, 0, 0)
@@ -1200,7 +1202,10 @@ async function loadQueues() {
   if (!$('#of-list') || st.status !== 'pronta') return
   const filtra = o => (!st.loja || o.loja === st.loja) && (!st.q || cleanText(o).toLowerCase().includes(st.q.toLowerCase()))
   box.classList.add('queues')
-  box.innerHTML = filas.map(f => queueCard(f, f.ofertas.filter(filtra))).join('')
+  const total = filas.reduce((n, f) => n + f.ofertas.length, 0)
+  const topo = `<div class="q-all"><p class="muted">${fmtNum(total)} oferta${total === 1 ? '' : 's'} na fila${nomes.length > 1 ? ` de ${fmtNum(nomes.length)} números` : ''}. A fila zera sozinha todo dia, à meia-noite.</p>
+    ${total ? `<button type="button" class="danger small" data-qact="apagar-tudo">${icon('trash')}Apagar tudo da fila</button>` : ''}</div>`
+  box.innerHTML = topo + filas.map(f => queueCard(f, f.ofertas.filter(filtra))).join('')
 }
 
 function queueCard(f, list) {
@@ -1212,7 +1217,7 @@ function queueCard(f, list) {
       <div class="q-title"><b>Fila do ${esc(f.numero)}</b><small>${f.erro ? esc(f.erro) : `${fmtNum(naFila)} na fila${f.ofertas.length > naFila ? ` · ${fmtNum(f.ofertas.length - naFila)} velhas` : ''}`}</small></div>
       ${ehAuto ? `<div class="q-tools">
         <label class="q-sel"><span>Ordem</span><select data-q="ordemFila">${opt('captura', 'Na ordem em que chegaram', f.ordemFila)}${opt('recentes', 'Mais recentes primeiro', f.ordemFila)}</select></label>
-        <label class="q-sel"><span>Zerar as ofertas</span><select data-q="limpezaDias">${LIMPEZA.map(([v, l]) => opt(v, l, f.limpezaDias)).join('')}</select></label>
+        <label class="q-sel"><span>Apagar o histórico</span><select data-q="limpezaDias">${LIMPEZA.map(([v, l]) => opt(v, l, f.limpezaDias)).join('')}</select></label>
         ${f.ofertas.length ? `<button type="button" class="ghost small danger" data-qact="esvaziar">${icon('trash')}Esvaziar fila</button>` : ''}
       </div>` : ''}
     </div>
@@ -1251,6 +1256,20 @@ async function onQueueClick(e) {
   }
   const b = e.target.closest('[data-qact]')
   if (!b) return
+  if (b.dataset.qact === 'apagar-tudo') {
+    const um = numFilter()
+    if (!confirm(um ? `Apagar tudo da fila do ${um}? As ofertas que ainda iam sair somem.` : 'Apagar tudo da fila de todos os números? As ofertas que ainda iam sair somem.')) return
+    b.disabled = true
+    try {
+      const r = await api(um ? `/afiliados/fila/${enc(um)}` : '/afiliados/fila', { method: 'DELETE' })
+      toast(`${fmtNum(r.apagadas)} oferta${r.apagadas === 1 ? '' : 's'} apagada${r.apagadas === 1 ? '' : 's'}`)
+      await loadQueues()
+    } catch (err) {
+      toast(err.message)
+      b.disabled = false
+    }
+    return
+  }
   const num = b.closest('[data-num]').dataset.num
   const id = b.closest('[data-id]')?.dataset.id
   const act = b.dataset.qact
@@ -1282,7 +1301,7 @@ async function onQueueChange(e) {
   const val = key === 'limpezaDias' ? Number(sel.value) : sel.value
   try {
     await api(`/afiliados/automacoes/${enc(num)}`, { method: 'PUT', body: { config: { [key]: val } } })
-    toast(key === 'limpezaDias' ? (val === 1 ? 'A fila zera todo dia, à meia-noite' : `As ofertas ficam ${val} dias`) : 'Ordem da fila salva')
+    toast(key === 'limpezaDias' ? (val === 1 ? 'O histórico de ofertas zera todo dia, à meia-noite' : `O histórico de ofertas fica ${val} dias`) : 'Ordem da fila salva')
     await loadQueues()
   } catch (err) {
     toast(err.message)

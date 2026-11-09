@@ -192,6 +192,8 @@ export function afiliadosRouter(manager, af) {
   // fila de cada número, na ordem em que vai sair
   r.get('/fila/:name', async (req, res) => res.json(await af.queue(req.params.name)))
   r.delete('/fila/:name', async (req, res) => res.json(await af.clearQueue(req.params.name)))
+  // apaga de uma vez a fila de todos os números de quem pede
+  r.delete('/fila', async (req, res) => res.json(await af.clearQueues(req.dono)))
   // "Postar agora" do painel: posta já, sem esperar o ritmo
   r.post('/ofertas/:id/postar', async (req, res) => {
     await minhaOferta(req)
