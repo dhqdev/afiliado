@@ -24,7 +24,7 @@
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
     "socks-proxy-agent": "^10.1.0",
-    "ws": "^8.22.0"
+    "ws": "^8.22.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
