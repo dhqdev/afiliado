@@ -3,6 +3,7 @@
 import { Router } from 'express'
 import { authMiddleware, donoDe, requireGlobal } from '../auth.js'
 import { config } from '../config.js'
+import { streamAvisos } from '../painel-eventos.js'
 import { LOJAS } from './cookies.js'
 import { CATEGORIAS, NODE_TYPES } from './fluxo.js'
 import { BUSCA_DEFAULT } from './busca.js'
@@ -55,6 +56,9 @@ export function afiliadosRouter(manager, af) {
       fuso: config.tz
     })
   })
+
+  // avisos em tempo real (SSE): o painel recarrega o que está na tela quando algo muda
+  r.get('/eventos', (req, res) => streamAvisos(req, res, numero => req.dono === null || af.dono(numero) === req.dono))
 
   r.get('/visao', async (req, res) => {
     const dias = req.query.dias

@@ -1,26 +1,51 @@
-# Para testar no seu computador: docker compose up --build  ->  painel em http://localhost:3000
-# Produção (com Traefik e HTTPS): deploy/install.sh, veja docs/plataforma.md
+# Jeito mais simples de subir o Afiliado em qualquer máquina com Docker: painel + Postgres, sem domínio.
+#
+#   git clone https://github.com/dhqdev/afiliado && cd afiliado
+#   API_KEY=$(openssl rand -hex 32) PANEL_PASSWORD=uma-senha docker compose up -d
+#   -> painel em http://IP-DA-MAQUINA:3000 (usuário admin e a senha que você escolheu)
+#
+# Guarde a API_KEY e a senha num arquivo .env nesta pasta (o compose lê sozinho) para não perder.
+# Puxa a imagem pronta do GHCR; sem acesso a ela, builda do código: docker compose up -d --build
+# Para produção com domínio e HTTPS: sudo ./install.sh (veja docs/plataforma.md)
+name: afiliado-local
+
 services:
-  baileys:
+  ballys:
+    image: ${IMAGE:-ghcr.io/dhqdev/afiliado}:${TAG:-latest}
     build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
     environment:
       - API_KEY=${API_KEY:-dev-local-key-0123456789}
+      - PANEL_USER=${PANEL_USER:-admin}
+      - PANEL_PASSWORD=${PANEL_PASSWORD:-}
+      - PUBLIC_URL=${PUBLIC_URL:-}
       - POSTGRES_HOST=postgres
       - POSTGRES_USER=baileys
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-baileys}
       - POSTGRES_DB=baileys
+      - STORE_MESSAGES=true
+      - HUMANIZE=true
+      - TZ=${TZ:-America/Sao_Paulo}
       - WEBHOOK_URL=${WEBHOOK_URL:-}
     ports:
-      - "3000:3000"
+      - "${PORTA:-3000}:3000"
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       - POSTGRES_USER=baileys
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-baileys}
       - POSTGRES_DB=baileys
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baileys -d baileys"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 volumes:
   pgdata:

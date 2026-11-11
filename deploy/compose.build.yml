@@ -1,0 +1,9 @@
+# Builda a imagem aqui, do código do repositório, em vez de puxar do GHCR (pacote privado, sem internet para o
+# GHCR ou testando uma mudança antes do push). Uso: docker compose -f compose.yml -f compose.build.yml up -d --build
+# (o ./install.sh --build faz isso e lembra a escolha para o "atualizar").
+services:
+  ballys:
+    image: afiliado-local:latest
+    pull_policy: build
+    build:
+      context: ..

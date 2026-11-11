@@ -2,14 +2,20 @@
 # Instala (ou atualiza) a plataforma Afiliado em qualquer VPS com Docker.
 #
 #   sudo ./install.sh                         instala: cria o .env, escolhe o Traefik e sobe tudo
-#   sudo ./install.sh atualizar               puxa as imagens novas e reinicia
+#   sudo ./install.sh atualizar               puxa as imagens novas (ou builda de novo, com --build) e reinicia
 #   sudo ./install.sh status                  mostra os serviços
+#   sudo ./install.sh logs                    últimas linhas do painel
+#   sudo ./install.sh auto-atualizar ligar    atualiza sozinho a cada 15 min (cron); "desligar" tira
 #   sudo ./install.sh importar-ballys ARQ.sql troca o banco do Ballys por um dump do servidor antigo
 #
 # Sem perguntas: DOMAIN=... ACME_EMAIL=... ./install.sh --sim
+# Sem domínio (abre em http://IP:3000): ./install.sh --sem-dominio   (porta: PORTA=8080)
+# Sem puxar do GHCR (builda a imagem aqui, do código desta pasta): ./install.sh --build
 # Imagens privadas no GHCR: GHCR_USER=... GHCR_TOKEN=... ./install.sh (token com read:packages)
+# Sem Docker na máquina: o instalador oferece instalar (get.docker.com).
 #
 # Como escolhe o Traefik:
+#   0. sem domínio                            -> compose.yml + compose.porta.yml (porta aberta, sem HTTPS)
 #   1. Swarm ativo com um Traefik em serviço  -> stack (afiliado-stack.yml) na rede desse Traefik
 #   2. container do Traefik rodando           -> compose.yml na rede desse Traefik
 #   3. nenhum Traefik                         -> compose.yml + compose.traefik.yml (Traefik próprio, portas 80/443)
@@ -20,10 +26,13 @@ STACK=afiliado
 ENV_FILE=.env
 YES=false
 CMD=instalar
+ARGS=()
 for a in "$@"; do
   case "$a" in
     -y | --sim | --yes) YES=true ;;
-    *) CMD="$a" ;;
+    --sem-dominio | --ip) SEM_DOMINIO=1 ;;
+    --build) BUILD=1 ;;
+    *) if [ "$CMD" = instalar ] && [ ${#ARGS[@]} -eq 0 ] && [[ "$a" != -* ]]; then CMD="$a"; else ARGS+=("$a"); fi ;;
   esac
 done
 
@@ -36,8 +45,23 @@ die() {
   exit 1
 }
 
-command -v docker > /dev/null || die "Docker não encontrado. Instale com: curl -fsSL https://get.docker.com | sh"
+instalar_docker() {
+  [ "$(id -u)" = 0 ] || die "Docker não encontrado. Rode com sudo para eu instalar, ou instale com: curl -fsSL https://get.docker.com | sh"
+  command -v curl > /dev/null || die "Preciso do curl para instalar o Docker (apt install curl / dnf install curl)."
+  info "Instalando o Docker (get.docker.com)..."
+  curl -fsSL https://get.docker.com | sh
+  systemctl enable --now docker > /dev/null 2>&1 || service docker start > /dev/null 2>&1 || true
+  ok "Docker instalado"
+}
+
+if ! command -v docker > /dev/null; then
+  r=s
+  if ! $YES && [ -t 0 ]; then read -r -p "Docker não encontrado. Instalar agora? (S/n) " r; fi
+  case "$r" in n | N) die "Instale o Docker e rode de novo: curl -fsSL https://get.docker.com | sh" ;; esac
+  instalar_docker
+fi
 docker info > /dev/null 2>&1 || die "Sem acesso ao Docker. Rode com sudo ou com um usuário do grupo docker."
+docker compose version > /dev/null 2>&1 || die "Falta o plugin docker compose (v2). Instale o Docker pelo get.docker.com ou o pacote docker-compose-plugin."
 
 gen() { openssl rand -hex 32 2> /dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
@@ -67,6 +91,12 @@ load_env() {
   # shellcheck disable=SC1090
   . "./$ENV_FILE"
   set +a
+}
+
+# IP com que se abre o painel sem domínio: PUBLIC_IP, o IP público (ipify) ou o primeiro da máquina
+ip_publico() {
+  if [ -n "${PUBLIC_IP:-}" ]; then echo "$PUBLIC_IP"; return; fi
+  curl -fsS4 --max-time 5 https://api.ipify.org 2> /dev/null || hostname -I 2> /dev/null | awk '{print $1}'
 }
 
 swarm_on() { [ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2> /dev/null)" = "active" ]; }
@@ -103,6 +133,11 @@ traefik_networks() {
 
 detect_mode() {
   local args nets net ep cr
+  if [ "${SEM_DOMINIO:-}" = 1 ]; then
+    MODE=porta
+    TRAEFIK_NETWORK=afiliado-web TRAEFIK_ENTRYPOINT=websecure TRAEFIK_CERTRESOLVER=letsencrypt
+    return
+  fi
   if swarm_on && docker service ls --format '{{.Image}}' | grep -qE '(^|/)traefik(:|@|$)'; then
     MODE=swarm
   elif docker ps --format '{{.Image}}' | grep -qE '(^|/)traefik(:|@|$)'; then
@@ -129,6 +164,8 @@ detect_mode() {
 compose() {
   local files=(-f compose.yml)
   [ "${MODE:-}" = proprio ] && files+=(-f compose.traefik.yml)
+  [ "${MODE:-}" = porta ] && files+=(-f compose.porta.yml)
+  [ "${BUILD:-}" = 1 ] && files+=(-f compose.build.yml)
   docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
@@ -142,7 +179,12 @@ registry_login() {
 subir() {
   load_env
   registry_login
-  if [ "$MODE" = swarm ]; then
+  if [ "$MODE" = swarm ] && [ "${BUILD:-}" = 1 ]; then
+    # a stack do Swarm não builda: a imagem é feita aqui e a stack usa a local
+    info "Buildando a imagem a partir do código (..)..."
+    docker build -t afiliado-local:latest ..
+    IMAGE=afiliado-local TAG=latest docker stack deploy -c afiliado-stack.yml --prune "$STACK"
+  elif [ "$MODE" = swarm ]; then
     info "Subindo a stack '$STACK' no Swarm (Traefik na rede $TRAEFIK_NETWORK)..."
     docker stack deploy -c afiliado-stack.yml --with-registry-auth --prune "$STACK"
   else
@@ -150,8 +192,18 @@ subir() {
       docker network create "$TRAEFIK_NETWORK" > /dev/null
       ok "rede $TRAEFIK_NETWORK criada"
     fi
-    if [ "$MODE" = proprio ]; then info "Subindo com Traefik próprio (portas 80 e 443)..."; else info "Subindo no Traefik existente (rede $TRAEFIK_NETWORK)..."; fi
-    [ "${SKIP_PULL:-}" = 1 ] || compose pull -q
+    case "$MODE" in
+      proprio) info "Subindo com Traefik próprio (portas 80 e 443)..." ;;
+      porta) info "Subindo sem domínio, na porta ${PORTA:-3000}..." ;;
+      *) info "Subindo no Traefik existente (rede $TRAEFIK_NETWORK)..." ;;
+    esac
+    if [ "${BUILD:-}" = 1 ]; then
+      info "Buildando a imagem a partir do código (a primeira vez demora uns minutos)..."
+      compose pull -q postgres
+      compose build --pull ballys
+    elif [ "${SKIP_PULL:-}" != 1 ]; then
+      compose pull -q
+    fi
     compose up -d --remove-orphans
   fi
 }
@@ -181,10 +233,15 @@ resumo() {
   load_env
   echo
   ok "${c_b}Plataforma no ar${c_0}"
-  echo "  Painel:  https://$DOMAIN   (usuário e senha: PANEL_USER e PANEL_PASSWORD em $(pwd)/$ENV_FILE)"
+  echo "  Painel:  ${PUBLIC_URL:-https://$DOMAIN}   (usuário e senha: PANEL_USER e PANEL_PASSWORD em $(pwd)/$ENV_FILE)"
   echo
   echo "  Próximos passos:"
-  echo "   1. DNS: $DOMAIN apontando para o IP deste servidor (o certificado sai sozinho)"
+  if [ "${MODE:-}" = porta ]; then
+    echo "   1. Libere a porta ${PORTA:-3000} no firewall da VM (na nuvem: regra de entrada TCP ${PORTA:-3000})"
+    echo "      Sem HTTPS o app do celular não instala; com um domínio, rode de novo: DOMAIN=painel.seu.com ./install.sh"
+  else
+    echo "   1. DNS: $DOMAIN apontando para o IP deste servidor (o certificado sai sozinho)"
+  fi
   echo "   2. No painel: Números > conecte o número postador e os leitores e marque os grupos para acompanhar"
   echo "   3. Automação: grupo de destino, tags, chaves da Shopee e cookies das contas"
   echo "   4. Para vender acesso: Clientes › Marca e venda (chave do Asaas, plano e webhook). Guia: docs/white-label.md"
@@ -194,7 +251,14 @@ resumo() {
 instalar() {
   if [ ! -f "$ENV_FILE" ]; then
     info "Criando $ENV_FILE"
-    ask DOMAIN "Domínio do painel" "painel.seudominio.com.br"
+    if [ "${SEM_DOMINIO:-}" != 1 ]; then ask DOMAIN "Domínio do painel (vazio = abrir pelo IP da máquina, sem HTTPS)" ""; fi
+    if [ -z "${DOMAIN:-}" ]; then
+      SEM_DOMINIO=1
+      PORTA=${PORTA:-3000}
+      DOMAIN=$(ip_publico)
+      [ -n "$DOMAIN" ] || die "Não descobri o IP desta máquina. Rode com PUBLIC_IP=1.2.3.4 ./install.sh --sem-dominio"
+      PUBLIC_URL="http://$DOMAIN:$PORTA"
+    fi
     ask MARCA_NOME "Nome da sua marca (aparece no painel e na página de venda)" "Afiliado"
     detect_mode
     if [ "$MODE" = proprio ]; then ask ACME_EMAIL "E-mail para o Let's Encrypt" "admin@${DOMAIN#*.}"; fi
@@ -202,6 +266,9 @@ instalar() {
     cat > "$ENV_FILE" << EOF
 # Gerado pelo install.sh em $(date -Iseconds). Guarde uma cópia: sem ele o banco não abre.
 DOMAIN=$DOMAIN
+# sem domínio: porta aberta na máquina e o endereço do painel
+PORTA=${PORTA:-3000}
+PUBLIC_URL=${PUBLIC_URL:-https://$DOMAIN}
 PANEL_USER=admin
 PANEL_PASSWORD=$(gen | cut -c1-20)
 API_KEY=$(gen)
@@ -228,7 +295,31 @@ EOF
     ok "$ENV_FILE criado com chaves novas"
   else
     ok "usando o $ENV_FILE que já existe"
+    local novo=${DOMAIN:-}
+    load_env
+    if [ "${INSTALL_MODE:-}" = porta ] && [ -n "$novo" ] && [ "$novo" != "$DOMAIN" ]; then
+      # estava sem domínio e agora ganhou um: passa para o Traefik com HTTPS
+      DOMAIN=$novo
+      PUBLIC_URL="https://$novo"
+      set_env DOMAIN "$DOMAIN"
+      set_env PUBLIC_URL "$PUBLIC_URL"
+      unset SEM_DOMINIO
+      ok "domínio novo: $DOMAIN"
+    elif [ "${INSTALL_MODE:-}" = porta ]; then
+      SEM_DOMINIO=1
+    fi
     detect_mode
+    if [ "$MODE" = proprio ] && [ -z "${ACME_EMAIL:-}" ]; then
+      ask ACME_EMAIL "E-mail para o Let's Encrypt" "admin@${DOMAIN#*.}"
+      set_env ACME_EMAIL "$ACME_EMAIL"
+    fi
+  fi
+  if [ "$MODE" = porta ]; then
+    load_env
+    p=${PORTA:-3000}
+    if [ -z "$(container_of ballys)" ] && (ss -ltn 2> /dev/null || netstat -ltn 2> /dev/null) | awk '{print $4}' | grep -qE "[:.]$p\$"; then
+      die "A porta $p já está em uso por outro programa. Escolha outra: PORTA=8080 ./install.sh --sem-dominio"
+    fi
   fi
   if [ "$MODE" = proprio ]; then
     load_env
@@ -244,7 +335,9 @@ EOF
   set_env TRAEFIK_ENTRYPOINT "$TRAEFIK_ENTRYPOINT"
   set_env TRAEFIK_CERTRESOLVER "$TRAEFIK_CERTRESOLVER"
   set_env INSTALL_MODE "$MODE"
+  set_env INSTALL_BUILD "${BUILD:-}"
   case "$MODE" in
+    porta) ok "Sem domínio: o painel abre em ${PUBLIC_URL:-http://$DOMAIN:${PORTA:-3000}}" ;;
     swarm) ok "Traefik do Swarm encontrado (rede $TRAEFIK_NETWORK, certresolver $TRAEFIK_CERTRESOLVER)" ;;
     compose) ok "Traefik encontrado (rede $TRAEFIK_NETWORK, certresolver $TRAEFIK_CERTRESOLVER)" ;;
     proprio) ok "Nenhum Traefik no servidor: a plataforma vai subir o dela" ;;
@@ -260,6 +353,26 @@ modo_salvo() {
   [ -f "$ENV_FILE" ] || die "Não achei o $ENV_FILE. Rode primeiro: $0"
   load_env
   MODE=${INSTALL_MODE:-compose}
+  BUILD=${BUILD:-${INSTALL_BUILD:-}}
+}
+
+# cron que roda "atualizar" a cada 15 min (só reinicia o que mudou de versão)
+auto_atualizar() {
+  local f=/etc/cron.d/afiliado
+  [ "$(id -u)" = 0 ] || die "rode com sudo"
+  case "${1:-ligar}" in
+    ligar | on)
+      echo "*/15 * * * * root cd '$(pwd)' && ./install.sh atualizar >> /var/log/afiliado-atualizar.log 2>&1" > "$f"
+      chmod 644 "$f"
+      ok "atualização automática ligada (a cada 15 min; log em /var/log/afiliado-atualizar.log)"
+      command -v cron > /dev/null || command -v crond > /dev/null || warn "não achei o cron nesta máquina: instale (apt install cron) para valer"
+      ;;
+    desligar | off)
+      rm -f "$f"
+      ok "atualização automática desligada"
+      ;;
+    *) die "use: $0 auto-atualizar ligar|desligar" ;;
+  esac
 }
 
 case "$CMD" in
@@ -274,9 +387,14 @@ case "$CMD" in
     modo_salvo
     if [ "$MODE" = swarm ]; then docker stack services "$STACK"; else compose ps; fi
     ;;
+  logs)
+    modo_salvo
+    if [ "$MODE" = swarm ]; then docker service logs --tail 200 "${STACK}_ballys"; else compose logs --tail 200 ballys; fi
+    ;;
+  auto-atualizar) auto_atualizar "${ARGS[0]:-ligar}" ;;
   importar-ballys)
     modo_salvo
-    dump=${2:-${DUMP:-}}
+    dump=${ARGS[0]:-${DUMP:-}}
     if [ -z "$dump" ]; then
       for f in ./*.sql; do [ -f "$f" ] && dump=$f; done
     fi
@@ -296,5 +414,5 @@ case "$CMD" in
     if [ "$MODE" = swarm ]; then docker service scale -d "${STACK}_ballys=1" > /dev/null; else compose start ballys; fi
     if esperar ballys 180; then ok "Ballys de volta, com as conexões do servidor antigo"; else warn "o Ballys ainda não respondeu; veja: $0 status"; fi
     ;;
-  *) die "comando desconhecido: $CMD (use: instalar, atualizar, status, importar-ballys)" ;;
+  *) die "comando desconhecido: $CMD (use: instalar, atualizar, status, logs, auto-atualizar, importar-ballys)" ;;
 esac

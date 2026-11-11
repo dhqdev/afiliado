@@ -4,7 +4,7 @@
    STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, updateCard, paintUpdate, workspace,
    paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
    instances, numFilter, refreshAutos, autos */
-/* exported renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon */
+/* exported renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon */
 
 const AF_ICONS = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',

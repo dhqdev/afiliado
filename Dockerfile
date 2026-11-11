@@ -6,7 +6,7 @@ ARG TARGETARCH
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN CPU=$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH") \
- && npm ci --omit=dev --ignore-scripts --os=linux --cpu=$CPU --libc=musl \
+ && npm ci --omit=dev --ignore-scripts --os=linux --cpu=$CPU --libc=musl --fetch-retries=5 --no-audit --no-fund \
  && npm cache clean --force
 
 FROM node:22-alpine

@@ -167,8 +167,16 @@ export function mlProductFromHtml(html) {
     imagem = desescapa(img[1]).replace(/\.webp(\?|$)/i, '.jpg$1')
     if (!/_2X_/i.test(imagem)) imagem = imagem.replace(/(D_NQ(?:_NP)?_)/i, '$12X_')
   }
-  return { produtoUrl, itemId, relUrl, imagem }
+  // nome do produto (só na página do produto: a de perfil social tem o nome de quem divulgou)
+  let titulo = ''
+  if (produtoUrl && !show) {
+    const t = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
+    titulo = t ? desescapaHtml(desescapa(t[1])).replace(/\s*[|-]\s*Mercado Livre.*$/i, '').trim().slice(0, 200) : ''
+  }
+  return { produtoUrl, itemId, relUrl, imagem, titulo }
 }
+
+const desescapaHtml = s => String(s || '').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
 
 /** "https://www.mercadolivre.com.br/cupons?x=1" -> "mercadolivre.com.br/cupons?x=1" (só páginas do ML). */
 export function paginaMl(url) {
@@ -227,7 +235,7 @@ export async function convertMercadoLivre(link, { cookie = '', tag = '', pagina 
   const out = await res.json().catch(() => ({}))
   const afiliado = out?.urls?.[0]?.short_url
   if (!afiliado) throw new Error(`o Mercado Livre não gerou o link (${res.status}${out?.message ? `: ${out.message}` : ''}). Cookie vencido?`)
-  return { afiliado, produtoId: prod.itemId, imagem: prod.imagem }
+  return { afiliado, produtoId: prod.itemId, imagem: prod.imagem, titulo: prod.titulo }
 }
 
 // ---------- Shopee ----------
@@ -362,7 +370,7 @@ export function lojasConfiguradas(cfg = {}) {
  * Troca todos os links de loja da mensagem pelos seus.
  * cfg: { tagMercadoLivre, tagAmazon, marketplaceIdAmazon, shopeeAppId, shopeeAppSecret, cookieMercadoLivre, cookieAmazon }
  * opts: { lojas (as que convertem), buscarFoto, fetchImpl, check }
- * Devolve { legenda, trocas, naoConvertidos, avisos, loja, produtoId, linkOriginal, linkAfiliado, imagemUrl }.
+ * Devolve { legenda, trocas, naoConvertidos, avisos, loja, produtoId, linkOriginal, linkAfiliado, imagemUrl, titulo }.
  * Mercado Livre: só o primeiro link vira seu (cada um exige abrir a página); os outros saem da legenda.
  */
 export async function convertMessage(text, cfg = {}, opts = {}) {
@@ -376,7 +384,7 @@ export async function convertMessage(text, cfg = {}, opts = {}) {
   const anota = (loja, de, r) => {
     trocas.push({ loja, de, para: r.afiliado })
     if (r.aviso) avisos.push(r.aviso)
-    if (r.produtoId && !produto) produto = { loja, de, para: r.afiliado, id: r.produtoId, imagem: r.imagem || '' }
+    if (r.produtoId && !produto) produto = { loja, de, para: r.afiliado, id: r.produtoId, imagem: r.imagem || '', titulo: r.titulo || '' }
   }
   let mlFeito = false
   for (const { url, loja } of links) {
@@ -421,6 +429,8 @@ export async function convertMessage(text, cfg = {}, opts = {}) {
     produtoId: produto?.id || '',
     linkOriginal: principal?.de || links[0]?.url || '',
     linkAfiliado: principal?.para || '',
-    imagemUrl
+    imagemUrl,
+    // nome do produto na loja (quando a página dá): completa a legenda que veio sem o nome
+    titulo: produto?.titulo || ''
   }
 }

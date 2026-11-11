@@ -1,7 +1,7 @@
 // Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, renderAutomation, tabMetricas, bolinho, renderFlow,
+/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow,
    applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons */
 /* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
@@ -214,6 +214,7 @@ function showLogin() {
   $('#view').innerHTML = ''
   clearInterval(pollTimer)
   clearInterval(paneTimer)
+  stopLive()
 }
 
 async function showPanel() {
@@ -231,6 +232,7 @@ async function showPanel() {
   if (params.get('acao') === 'nova' && isGlobal()) openCreate()
   if (location.search) history.replaceState(null, '', `/${location.hash}`)
   startPolling()
+  startLive()
   loadSystem()
 }
 
@@ -356,6 +358,180 @@ async function tick() {
     }
   }
   paintSwitcher()
+}
+
+// --- tempo real: o servidor avisa quando algo muda (SSE) e o painel busca de novo o que está na tela ---
+
+let liveCtl = null
+let liveTimer = null
+let liveRetry = 0
+let liveStale = false
+let liveDebounce = null
+const livePend = new Set()
+
+function stopLive() {
+  clearTimeout(liveTimer)
+  clearTimeout(liveDebounce)
+  liveCtl?.abort()
+  liveCtl = null
+  document.documentElement.dataset.live = 'off'
+}
+
+function startLive() {
+  stopLive()
+  // os avisos são da plataforma de afiliados: quem entra com o token de um número fica só na atualização periódica
+  if (!apiKey || !isGlobal()) return
+  const ctl = new AbortController()
+  liveCtl = ctl
+  ;(async () => {
+    try {
+      const res = await fetch('/api/afiliados/eventos', { headers: { apikey: apiKey, accept: 'text/event-stream' }, signal: ctl.signal, cache: 'no-store' })
+      if (!res.ok || !res.body) throw new Error(`eventos: ${res.status}`)
+      liveRetry = 0
+      document.documentElement.dataset.live = 'on'
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+      let buf = ''
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buf += dec.decode(value, { stream: true }).replace(/\r/g, '')
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          onLiveBlock(buf.slice(0, i))
+          buf = buf.slice(i + 2)
+        }
+      }
+    } catch {
+      if (ctl.signal.aborted) return
+    }
+    if (liveCtl !== ctl) return
+    document.documentElement.dataset.live = 'off'
+    // caiu (rede do celular, servidor reiniciando): tenta de novo, cada vez esperando mais (até 30 s)
+    liveTimer = setTimeout(startLive, Math.min(30_000, 2000 * 2 ** liveRetry++))
+  })()
+}
+
+function onLiveBlock(block) {
+  let ev = 'message'
+  let data = ''
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) ev = line.slice(6).trim()
+    else if (line.startsWith('data:')) data += line.slice(5).trim()
+  }
+  // reconectou depois de cair: o que mudou nesse meio tempo também aparece
+  if (ev === 'pronto' && liveRetry === 0 && livePend.size === 0 && liveCtl) return queueLive(['numero', 'ofertas'])
+  if (ev !== 'mudou') return
+  try {
+    queueLive(JSON.parse(data).map(a => a.tipo))
+  } catch {}
+}
+
+function queueLive(tipos) {
+  for (const t of tipos) livePend.add(t)
+  clearTimeout(liveDebounce)
+  liveDebounce = setTimeout(() => {
+    const t = new Set(livePend)
+    livePend.clear()
+    liveRefresh(t).catch(() => {})
+  }, 700)
+}
+
+/** Busca de novo só o que está na tela, sem mexer em formulário aberto nem em janela de oferta aberta. */
+async function liveRefresh(tipos) {
+  if (document.hidden) {
+    liveStale = true
+    return
+  }
+  if (tipos.has('numero')) await tick()
+  if (!tipos.has('ofertas') && !tipos.has('fluxo')) return
+  if ($('#modal')?.open) return
+  if (route.view === 'overview') {
+    afState.loadedAt = 0
+    updateOverview()
+  } else if (route.view === 'offers') {
+    paintOfferKpis()
+    const st = afState.offers
+    const list = $('#of-list')
+    // com "Carregar mais" aberto ou mexendo na lista, não puxa a lista de baixo da pessoa
+    if (list && !list.contains(document.activeElement) && st.list.length <= 40) loadOffers(true).catch(() => {})
+  } else if (route.view === 'metrics' && tipos.has('ofertas')) {
+    await tick()
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !apiKey) return
+  // voltou para o app: conexão caída é refeita e o que mudou enquanto estava escondido aparece
+  if (!liveCtl) startLive()
+  if (liveStale) {
+    liveStale = false
+    queueLive(['numero', 'ofertas'])
+  }
+})
+
+// --- puxar a tela para baixo para atualizar (celular e app instalado, onde não existe o do navegador) ---
+
+function setupPullToRefresh() {
+  const ind = document.createElement('div')
+  ind.className = 'ptr'
+  ind.setAttribute('aria-hidden', 'true')
+  ind.innerHTML = '<span class="ptr-spin"></span><b>Puxe para atualizar</b>'
+  document.body.append(ind)
+  const LIMITE = 64
+  let y0 = null
+  let d = 0
+  let busy = false
+  const noTopo = () => ($('#main')?.scrollTop || 0) <= 0 && (document.scrollingElement?.scrollTop || 0) <= 0
+  const esconde = () => {
+    ind.classList.remove('on', 'pronto', 'girando')
+    ind.style.transform = ''
+  }
+  document.addEventListener('touchstart', e => {
+    if (busy || !apiKey || e.touches.length !== 1 || !noTopo()) return
+    // dentro de janelas, listas, campos e do canvas do fluxo o arrastar é deles
+    if (e.target.closest?.('dialog, .sel-lista, textarea, input, select, #fx-canvas, .no-ptr')) return
+    y0 = e.touches[0].clientY
+    d = 0
+  }, { passive: true })
+  document.addEventListener('touchmove', e => {
+    if (y0 == null) return
+    const dy = e.touches[0].clientY - y0
+    if (dy <= 0 || !noTopo()) {
+      y0 = null
+      return esconde()
+    }
+    d = Math.min(dy * 0.5, 96)
+    ind.classList.add('on')
+    ind.classList.toggle('pronto', d >= LIMITE)
+    ind.querySelector('b').textContent = d >= LIMITE ? 'Solte para atualizar' : 'Puxe para atualizar'
+    ind.style.transform = `translate(-50%, ${d}px)`
+  }, { passive: true })
+  const solta = async () => {
+    if (y0 == null) return
+    y0 = null
+    if (d < LIMITE) return esconde()
+    busy = true
+    ind.classList.add('girando')
+    ind.querySelector('b').textContent = 'Atualizando…'
+    try {
+      await atualizarTudo()
+    } finally {
+      busy = false
+      esconde()
+    }
+  }
+  document.addEventListener('touchend', solta, { passive: true })
+  document.addEventListener('touchcancel', () => { y0 = null; esconde() }, { passive: true })
+}
+
+/** O mesmo que fechar e abrir o app: números, tela atual, avisos em tempo real e versão nova do painel. */
+async function atualizarTudo() {
+  navigator.serviceWorker?.getRegistration?.().then(r => r?.update()).catch(() => {})
+  if (!liveCtl) startLive()
+  afState.loadedAt = 0
+  await refreshInstances().catch(() => {})
+  await render()
 }
 
 // abas que antes ficavam dentro de cada número e agora moram na Automação ou em Bots
@@ -2065,7 +2241,7 @@ $('#btn-install').addEventListener('click', async () => {
 window.addEventListener('appinstalled', () => ($('#btn-install').hidden = true))
 
 const updateOnline = () => ($('#offline').hidden = navigator.onLine)
-window.addEventListener('online', () => { updateOnline(); apiKey && tick().catch(() => {}) })
+window.addEventListener('online', () => { updateOnline(); apiKey && tick().catch(() => {}); if (apiKey && info && !liveCtl) startLive() })
 window.addEventListener('offline', updateOnline)
 updateOnline()
 
@@ -2080,5 +2256,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ap
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
 
 applyPrefs()
+setupPullToRefresh()
 if (apiKey) showPanel().catch(() => showLogin())
 else showLogin()

@@ -2,6 +2,7 @@
 // Na configuração os eventos são escritos em MAIÚSCULAS (MESSAGES_UPSERT); no corpo entregue,
 // o campo "event" vai em minúsculas com ponto (messages.upsert), como na Evolution.
 import { config } from './config.js'
+import { avisaEvento } from './painel-eventos.js'
 import { broadcastWs } from './transports/websocket.js'
 import { deliverWebhook } from './webhook.js'
 
@@ -69,6 +70,8 @@ export function emitEvent(instance, key, data) {
     server_url: config.publicUrl || null
   }
   const ev = instance?.events || {}
+  // painel aberto: status da conexão, QR e mensagens aparecem na hora
+  avisaEvento(instance, key)
 
   // webhook global (variáveis de ambiente) e o da conexão
   const sent = new Set()

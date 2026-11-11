@@ -3,9 +3,11 @@
 //
 //   grupos acompanhados ──► fluxo do número (fluxo.js) ──► fila ──► ritmo ──► posta
 import { config } from '../config.js'
-import { query } from '../db.js'
+import { query as dbQuery } from '../db.js'
 import { logger } from '../logger.js'
 import { mediaContent } from '../messages.js'
+import { fotoDoCartao } from '../instance-manager.js'
+import { comAvisos } from '../painel-eventos.js'
 import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
@@ -14,6 +16,9 @@ import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { MODOS_RITMO, decide, decideStatus, localClock } from './ritmo.js'
 import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, layoutOferta, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
+
+// toda escrita nas ofertas e no histórico do fluxo avisa o painel na hora (Ofertas e Início se atualizam sozinhos)
+const query = comAvisos(dbQuery)
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
 
@@ -232,6 +237,15 @@ export function filaOrderSql(ordem = 'captura') {
 const NA_FILA = "status = 'pronta' AND automation = $2 AND (queue_next IS NOT NULL OR created_at >= now() - make_interval(hours => $1::int))"
 
 /** O número usa a foto do produto na loja antes da foto que veio na mensagem capturada? */
+/** Toda foto de post no mesmo formato do cartão (quadrada, fundo branco, 1080 px); sem o sharp, vai como veio. */
+async function fotoPadrao(buf) {
+  try {
+    return (await fotoDoCartao(buf)).buffer
+  } catch {
+    return buf
+  }
+}
+
 const fotoDaLoja = a => (a?.cfg?.fotoOrigem || 'loja') === 'loja'
 
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
@@ -983,11 +997,12 @@ export class Afiliados {
         if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
         const stored = await source.downloadMedia(row.media_message_id)
         if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
+        if (stored.mediaType === 'image') return mediaContent({ mediatype: 'image', media: await fotoPadrao(stored.buffer), caption })
         return mediaContent({ mediatype: stored.mediaType, media: stored.buffer, mimetype: stored.mimetype, caption })
       }])
     }
     if (row.image_url) {
-      const daLoja = ['foto do produto', async () => mediaContent({ mediatype: 'image', url: row.image_url, caption })]
+      const daLoja = ['foto do produto', async () => mediaContent({ mediatype: 'image', media: await fotoPadrao(await baixaImagem(row.image_url)), caption })]
       // foto da loja primeiro: a da mensagem capturada costuma vir com a marca d'água de quem divulgou antes
       const i = fotoDaLoja(a) ? attempts.findIndex(([via]) => via === 'mídia original') : -1
       if (i >= 0) attempts.splice(i, 0, daLoja)

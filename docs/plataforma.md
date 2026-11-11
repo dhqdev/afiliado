@@ -39,6 +39,8 @@ O `install.sh`:
 
 Guarde uma cópia do `deploy/.env`: sem ele o banco não abre.
 
+**VM sem nada instalado:** o `install.sh` da raiz do repositório instala o git e o Docker antes (veja o README). **Sem domínio:** deixe o domínio vazio (ou use `--sem-dominio`) e o painel abre em `http://IP:3000`, sem Traefik e sem HTTPS; libere a porta no firewall da nuvem. **Sem acesso ao GHCR:** `--build` faz a imagem na própria VM, do código da pasta, e o `atualizar` continua buildando.
+
 **Imagem privada:** o GitHub Actions publica `ghcr.io/dhqdev/afiliado`. O GHCR cria o pacote como privado. Deixe-o público (github.com › seu perfil › Packages › pacote › Package settings › Change visibility) ou rode o instalador com um token `read:packages`:
 
 ```bash

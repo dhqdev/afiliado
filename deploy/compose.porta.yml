@@ -1,0 +1,9 @@
+# Sem domínio: o painel abre direto em http://IP:PORTA, sem Traefik e sem HTTPS.
+# Bom para testar numa VM qualquer. Com um domínio, prefira o Traefik (HTTPS e app instalável no celular).
+# Uso: docker compose -f compose.yml -f compose.porta.yml up -d   (o ./install.sh --sem-dominio faz isso)
+services:
+  ballys:
+    ports:
+      - "${PORTA:-3000}:3000"
+    environment:
+      - PUBLIC_URL=${PUBLIC_URL:-}

@@ -67,41 +67,57 @@ Detalhes e cuidados: [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md).
 
 ## Instalar
 
-Precisa de uma VPS com Docker e um registro DNS **A** do domínio do painel apontando para ela. Na Cloudflare, deixe "DNS only" (nuvem cinza) até o certificado sair.
+### Em qualquer VM, com um comando
+
+Numa VM Linux zerada (Ubuntu, Debian, Oracle Linux, Rocky, Amazon Linux; amd64 ou arm64), o [`install.sh`](install.sh) da raiz instala o git e o Docker se faltarem, baixa o código em `/opt/afiliado` e sobe tudo:
+
+```bash
+# o repositório é privado: um token do GitHub com leitura (Settings › Developer settings › Tokens)
+export GH_TOKEN=ghp_...
+curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/dhqdev/afiliado/main/install.sh | sudo -E bash
+```
+
+Ele pergunta o domínio. **Deixe vazio** para abrir pelo IP da máquina, sem HTTPS (`http://IP:3000`), bom para testar; com domínio, ele cuida do Traefik e do certificado. Opções (depois do `bash -s --`, ou direto no `./install.sh`):
+
+| Opção | O que faz |
+| --- | --- |
+| `--sem-dominio` | não pergunta o domínio: painel em `http://IP:3000` (outra porta: `PORTA=8080`) |
+| `--build` | builda a imagem na própria VM, do código, em vez de puxar do GHCR |
+| `--sim` | sem perguntas (use com `DOMAIN=...` e `ACME_EMAIL=...`) |
+
+Com o código já clonado, é o mesmo: `sudo ./install.sh` na raiz (ou `deploy/install.sh`).
+
+### Só com Docker
+
+```bash
+git clone https://github.com/dhqdev/afiliado && cd afiliado
+API_KEY=$(openssl rand -hex 32) PANEL_PASSWORD=uma-senha docker compose up -d
+```
+
+Painel em `http://IP:3000` (usuário `admin` e a senha escolhida). Guarde `API_KEY` e `PANEL_PASSWORD` num `.env` nessa pasta. Sem acesso à imagem do GHCR: `docker compose up -d --build`.
 
 ### No Portainer
 
 Se você já tem um Traefik no Swarm (padrão Portainer), em **Stacks › Add stack** cole [`deploy/afiliado-stack.yml`](deploy/afiliado-stack.yml) e preencha `DOMAIN`, `API_KEY` e `POSTGRES_PASSWORD` (gere cada chave com `openssl rand -hex 32`). Ela sobe o painel e um Postgres próprio.
 
-### Stack completa, em qualquer VPS
+### Comandos do instalador
 
-Sobe o painel e o Postgres, e usa o Traefik do servidor ou sobe um:
-
-```bash
-git clone https://github.com/dhqdev/afiliado /opt/afiliado
-cd /opt/afiliado/deploy && sudo ./install.sh
-```
-
-O instalador pergunta o domínio, gera as chaves no `deploy/.env`, detecta o Traefik (Swarm, container ou nenhum) e mostra os endereços. Guarde uma cópia do `.env`.
+O instalador gera as chaves no `deploy/.env`, detecta o Traefik (Swarm, container ou nenhum) e mostra os endereços. Guarde uma cópia do `.env`.
 
 ```bash
-sudo ./install.sh atualizar              # puxa as imagens novas e reinicia o que mudou
+cd /opt/afiliado/deploy
+sudo ./install.sh atualizar              # puxa as imagens novas (ou builda de novo) e reinicia o que mudou
 sudo ./install.sh status                 # serviços e saúde
+sudo ./install.sh logs                   # últimas linhas do painel
+sudo ./install.sh auto-atualizar ligar   # atualiza sozinho a cada 15 min (desligar: auto-atualizar desligar)
 sudo ./install.sh importar-ballys a.sql  # traz o banco de um Ballys antigo, com os números já conectados
 ```
+
+Instalou sem domínio e agora tem um? `sudo DOMAIN=painel.seudominio.com ./install.sh` passa para HTTPS.
 
 DNS, migração do servidor antigo, atualização automática e backup: [docs/plataforma.md](docs/plataforma.md).
 
 Para vender com a sua marca (clientes com login próprio, cobrança pelo Asaas liberando 30 dias, stack só com painel e Postgres em `deploy/white-label-stack.yml`): [docs/white-label.md](docs/white-label.md).
-
-### No seu computador
-
-```bash
-git clone https://github.com/dhqdev/afiliado && cd afiliado
-docker compose up --build
-```
-
-Painel em http://localhost:3000 (chave `dev-local-key-0123456789`).
 
 ## Configurar
 

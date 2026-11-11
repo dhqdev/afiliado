@@ -4,7 +4,7 @@
 import { logger } from '../logger.js'
 import { convertMessage, chaveDoTexto, findLinks, lojasConfiguradas, tiraConvite } from './links.js'
 import { decide, decideStatus, localClock, hm } from './ritmo.js'
-import { STATUS_CORES } from './status-link.js'
+import { STATUS_CORES, tituloDaLegenda } from './status-link.js'
 
 export const CATEGORIAS = [
   { id: 'gatilho', nome: 'Gatilhos', desc: 'O que faz o fluxo começar' },
@@ -377,6 +377,8 @@ export class Run {
         }
         const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && (!item.mensagem?.temMidia || (a.cfg.fotoOrigem || 'loja') === 'loja') })
         if (!r.loja) return { stop: true, nota: 'nenhum link de loja na mensagem' }
+        // legenda sem o nome do produto ("olha isso 😱 link"): o nome da página da loja entra na primeira linha
+        if (r.titulo && !tituloDaLegenda(r.legenda)) r.legenda = `*${r.titulo}*\n\n${r.legenda}`
         Object.assign(item, { legenda: r.legenda, loja: r.loja, produtoId: r.produtoId, linkOriginal: r.linkOriginal, linkAfiliado: r.linkAfiliado, imagemUrl: r.imagemUrl, avisos: r.avisos })
         const falhas = r.naoConvertidos.map(f => `${f.link} (${f.erro})`)
         if (!r.trocas.some(t => t.para)) {

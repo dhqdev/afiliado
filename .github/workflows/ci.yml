@@ -39,7 +39,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # o registro do npm às vezes derruba a conexão (ECONNRESET) no runner: tenta de novo antes de reprovar
+      - name: npm ci (com novas tentativas)
+        run: |
+          for i in 1 2 3; do
+            npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000 && exit 0
+            echo "::warning::npm ci falhou (tentativa $i); tentando de novo em $((i * 15))s"
+            sleep $((i * 15))
+          done
+          exit 1
       - run: npm run lint
       - run: npm run check
       - name: Auditoria das dependências de produção
@@ -59,7 +67,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci
+      # o registro do npm às vezes derruba a conexão (ECONNRESET) no runner: tenta de novo antes de reprovar
+      - name: npm ci (com novas tentativas)
+        run: |
+          for i in 1 2 3; do
+            npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000 && exit 0
+            echo "::warning::npm ci falhou (tentativa $i); tentando de novo em $((i * 15))s"
+            sleep $((i * 15))
+          done
+          exit 1
       - run: npm test
 
   config:
@@ -79,12 +95,14 @@ jobs:
           dockerfile: Dockerfile
           # avisos e erros reprovam; sugestões "info" (ex.: DL3066) só aparecem no log
           failure-threshold: warning
-      - name: ShellCheck (install.sh e smoke test)
-        run: shellcheck deploy/install.sh scripts/smoke-test.sh
+      - name: ShellCheck (instaladores e smoke test)
+        run: shellcheck install.sh deploy/install.sh scripts/smoke-test.sh
       - name: docker-compose.yml é válido
         run: docker compose -f docker-compose.yml config -q
       - name: deploy/compose.yml (+ Traefik próprio) é válido
         run: docker compose -f deploy/compose.yml -f deploy/compose.traefik.yml config -q
+      - name: deploy/compose.yml sem domínio e com build local é válido
+        run: docker compose -f deploy/compose.yml -f deploy/compose.porta.yml -f deploy/compose.build.yml config -q
       - name: deploy/afiliado-stack.yml é válido
         run: docker compose -f deploy/afiliado-stack.yml config -q
       - name: deploy/white-label-stack.yml é válido
