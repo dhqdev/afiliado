@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 const FONTE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'fonts', 'DejaVuSans-Bold.ttf')
 const LARGURA_ANALISE = 360
+// cor da sua tarja (o roxo da Tekvo)
+const COR_TARJA = '#6510e0'
 
 async function carregaSharp() {
   try {
@@ -26,18 +28,35 @@ export async function achaMarca(image) {
   const W0 = meta.width
   const H0 = meta.height
   if (!W0 || !H0) return null
-  const esc = Math.min(1, LARGURA_ANALISE / W0)
+  // sempre na mesma escala (foto pequena é ampliada): a tarja fica com a mesma espessura em pixels
+  const esc = LARGURA_ANALISE / W0
   const W = Math.max(1, Math.round(W0 * esc))
   const H = Math.max(1, Math.round(H0 * esc))
-  const { data } = await sharp(image, { failOn: 'none' }).rotate().resize(W, H, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true })
+  const { data: rgb } = await sharp(image, { failOn: 'none' }).rotate().resize(W, H, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const data = new Uint8Array(W * H)
   const escuro = new Uint8Array(W * H)
-  for (let i = 0; i < W * H; i++) escuro[i] = data[i] < 50 ? 1 : 0
+  for (let i = 0; i < W * H; i++) {
+    const r = rgb[i * 3]
+    const g = rgb[i * 3 + 1]
+    const b = rgb[i * 3 + 2]
+    data[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b)
+    // a tarja é preta "neutra": um tecido azul-marinho ou marrom escuro ao lado não se mistura com ela
+    escuro[i] = data[i] < 55 && Math.max(r, g, b) - Math.min(r, g, b) < 24 ? 1 : 0
+  }
+  // tira 1 px da borda do escuro: sombra fina ou costura encostada na tarja não gruda nela
+  const nucleo = new Uint8Array(W * H)
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x
+      nucleo[i] = escuro[i] && escuro[i - 1] && escuro[i + 1] && escuro[i - W] && escuro[i + W] ? 1 : 0
+    }
+  }
   // componentes ligados de pixels escuros
   const visto = new Uint8Array(W * H)
   const pilha = new Int32Array(W * H)
   let melhor = null
   for (let start = 0; start < W * H; start++) {
-    if (!escuro[start] || visto[start]) continue
+    if (!nucleo[start] || visto[start]) continue
     let topo = 0
     pilha[topo++] = start
     visto[start] = 1
@@ -56,7 +75,7 @@ export async function achaMarca(image) {
       if (y < y0) y0 = y
       if (y > y1) y1 = y
       for (const q of [p - 1, p + 1, p - W, p + W]) {
-        if (q < 0 || q >= W * H || visto[q] || !escuro[q]) continue
+        if (q < 0 || q >= W * H || visto[q] || !nucleo[q]) continue
         if ((q === p - 1 && x === 0) || (q === p + 1 && x === W - 1)) continue
         visto[q] = 1
         pilha[topo++] = q
@@ -73,7 +92,7 @@ export async function achaMarca(image) {
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const v = data[y * W + x]
-        if (v >= 50) {
+        if (!escuro[y * W + x]) {
           furos++
           soma += v
         }
@@ -82,13 +101,13 @@ export async function achaMarca(image) {
     const area = w * h
     const cheio = n / area
     const letras = furos / area
-    if (cheio < 0.5 || letras < 0.04 || letras > 0.45 || soma / Math.max(furos, 1) < 110) continue
+    if (cheio < 0.5 || letras < 0.04 || letras > 0.45 || soma / Math.max(furos, 1) < 90) continue
     if (!melhor || area > melhor.area) melhor = { x0, y0, w, h, area }
   }
   if (!melhor) return null
   const k = 1 / esc
   // uma folguinha para cobrir a borda arredondada e o antisserrilhado
-  const pad = 2
+  const pad = 3
   const x = Math.max(0, Math.floor((melhor.x0 - pad) * k))
   const y = Math.max(0, Math.floor((melhor.y0 - pad) * k))
   return { x, y, w: Math.min(W0 - x, Math.ceil((melhor.w + pad * 2) * k)), h: Math.min(H0 - y, Math.ceil((melhor.h + pad * 2) * k)) }
@@ -96,9 +115,9 @@ export async function achaMarca(image) {
 
 const escXml = s => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c])
 
-/** A sua pílula: fundo preto arredondado e o texto branco centralizado, do tamanho da que estava lá. */
+/** A sua pílula: fundo roxo arredondado e o texto branco centralizado, do tamanho da que estava lá. */
 async function pilula(sharp, texto, w, h) {
-  const fundo = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect x="0" y="0" width="${w}" height="${h}" rx="${Math.round(h / 3)}" ry="${Math.round(h / 3)}" fill="#000"/></svg>`)
+  const fundo = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect x="0" y="0" width="${w}" height="${h}" rx="${Math.round(h / 3)}" ry="${Math.round(h / 3)}" fill="${COR_TARJA}"/></svg>`)
   const letra = await sharp({
     text: { text: `<span foreground="white">${escXml(texto)}</span>`, fontfile: FONTE, font: 'DejaVu Sans Bold', rgba: true, width: Math.max(1, Math.round(w * 0.86)), height: Math.max(1, Math.round(h * 0.62)), align: 'centre' }
   }).png().toBuffer()

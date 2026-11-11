@@ -90,4 +90,7 @@ test('foto do grupo: a tarja com o @ do outro grupo vira a sua marca; foto sem t
   assert.equal(igual.trocou, false)
   assert.equal(igual.buffer, sem)
   assert.equal((await trocaMarca(com, '')).trocou, false)
+  // tarja encostada numa camiseta azul-marinho (o escuro do tecido não pode grudar nela)
+  const escura = await achaMarca(fs.readFileSync(new URL('./fixtures/marca-sobre-tecido-escuro.png', import.meta.url)))
+  assert.ok(escura && escura.x < 60 && escura.y > 840 && escura.y < 890 && escura.w > 330 && escura.w < 420 && escura.h < 110, JSON.stringify(escura))
 })
