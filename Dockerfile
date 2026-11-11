@@ -18,6 +18,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+# fonte da marca escrita nas fotos (src/afiliados/marca.js)
+COPY assets ./assets
 # versão gravada pelo CI (o painel compara com a tag latest do GHCR para mostrar "versão nova")
 ARG APP_REVISION=""
 ARG APP_CREATED=""

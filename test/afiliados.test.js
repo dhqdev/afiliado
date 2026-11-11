@@ -326,9 +326,10 @@ test('ritmo acelerado: 100 posts por dia cabem na janela padrão', () => {
   assert.equal(enviadosHoje, 100)
 })
 
-test('foto do post: da loja por padrão (sem a marca d\'água de outros grupos) e limpeza diária', () => {
-  assert.equal(AUTO_DEFAULT.fotoOrigem, 'loja')
-  assert.equal(normalizeConfig({ fotoOrigem: 'original' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'original')
-  assert.equal(normalizeConfig({ fotoOrigem: 'outra' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'loja')
+test('foto do post: a do grupo por padrão (igual a reencaminhar), marca própria e limpeza diária', () => {
+  assert.equal(AUTO_DEFAULT.fotoOrigem, 'original')
+  assert.equal(normalizeConfig({ fotoOrigem: 'loja' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'loja')
+  assert.equal(normalizeConfig({ fotoOrigem: 'outra' }, AUTO_DEFAULT, AUTO_DEFAULT).fotoOrigem, 'original')
+  assert.equal(normalizeConfig({ marcaTexto: '  @achadostekvo ' }, AUTO_DEFAULT, AUTO_DEFAULT).marcaTexto, '@achadostekvo')
   assert.equal(AUTO_DEFAULT.limpezaDias, 1)
 })

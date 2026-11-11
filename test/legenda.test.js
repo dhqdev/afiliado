@@ -75,3 +75,19 @@ test('painel ao vivo: escrita nas ofertas e no fluxo vira aviso, leitura não', 
   solta()
   assert.deepEqual(avisos, ['ofertas', 'fluxo'])
 })
+
+test('foto do grupo: a tarja com o @ do outro grupo vira a sua marca; foto sem tarja fica igual', async () => {
+  const fs = await import('node:fs')
+  const { achaMarca, trocaMarca } = await import('../src/afiliados/marca.js')
+  const com = fs.readFileSync(new URL('./fixtures/marca-achadosmasculinos.png', import.meta.url))
+  const onde = await achaMarca(com)
+  // a tarja "@achadosmasculinos" fica embaixo, à esquerda do meio
+  assert.ok(onde && onde.x > 20 && onde.x < 60 && onde.y > 230 && onde.y < 260 && onde.w > 110 && onde.h < 45, JSON.stringify(onde))
+  const r = await trocaMarca(com, '@achadostekvo')
+  assert.equal(r.trocou, true)
+  const sem = fs.readFileSync(new URL('./fixtures/sem-marca.png', import.meta.url))
+  const igual = await trocaMarca(sem, '@achadostekvo')
+  assert.equal(igual.trocou, false)
+  assert.equal(igual.buffer, sem)
+  assert.equal((await trocaMarca(com, '')).trocou, false)
+})

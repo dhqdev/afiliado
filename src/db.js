@@ -313,6 +313,13 @@ const migrations = [
   `
   ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS queue_next TIMESTAMPTZ;
   CREATE INDEX IF NOT EXISTS aff_offers_fila_idx ON aff_offers (automation, queue_next DESC NULLS LAST, created_at) WHERE status = 'pronta';
+  `,
+  // 14: foto do post = a que veio no grupo (igual a reencaminhar no WhatsApp), com a marca d'água de lá trocada pela
+  // do dono da plataforma (@achadostekvo); números de clientes do white label ficam sem marca (cada um põe a sua)
+  `
+  UPDATE aff_automations a SET config = config || '{"fotoOrigem": "original"}'::jsonb
+    || CASE WHEN config ? 'marcaTexto' OR EXISTS (SELECT 1 FROM instances i WHERE i.name = a.instance_name AND i.cliente_id IS NOT NULL)
+       THEN '{}'::jsonb ELSE '{"marcaTexto": "@achadostekvo"}'::jsonb END;
   `
 ]
 

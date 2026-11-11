@@ -8,6 +8,7 @@ import { logger } from '../logger.js'
 import { mediaContent } from '../messages.js'
 import { fotoDoCartao } from '../instance-manager.js'
 import { comAvisos } from '../painel-eventos.js'
+import { trocaMarca } from './marca.js'
 import { toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
@@ -98,8 +99,11 @@ export const AUTO_DEFAULT = {
   statusOnde: 'grupo',
   // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
   postFormato: 'cartao',
-  // foto do post: loja = a foto do produto na loja (sem a marca d'água de quem divulgou antes); original = a da mensagem capturada
-  fotoOrigem: 'loja',
+  // foto do post: original = a da mensagem capturada (igual a reencaminhar no WhatsApp), com a marca d'água do outro
+  // grupo trocada pela marcaTexto quando der; loja = a foto do produto na loja
+  fotoOrigem: 'original',
+  // a sua marca, escrita por cima da "pílula" com o @ do grupo de onde a oferta veio (vazio = não mexe na foto)
+  marcaTexto: '',
   // ordem da fila: captura = na ordem em que chegaram dos grupos (a mais antiga sai primeiro); recentes = a mais nova primeiro
   ordemFila: 'captura',
   // de quantos em quantos dias as ofertas do número são apagadas; 1 = todo dia à meia-noite (a fila começa do zero a cada dia)
@@ -135,7 +139,8 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
   if ('postFormato' in out && !['cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
-  if ('fotoOrigem' in out && !['loja', 'original'].includes(out.fotoOrigem)) out.fotoOrigem = 'loja'
+  if ('fotoOrigem' in out && !['loja', 'original'].includes(out.fotoOrigem)) out.fotoOrigem = 'original'
+  if ('marcaTexto' in out) out.marcaTexto = out.marcaTexto.slice(0, 40)
   if ('ordemFila' in out && !['captura', 'recentes'].includes(out.ordemFila)) out.ordemFila = 'captura'
   if ('limpezaDias' in out) out.limpezaDias = Math.min(out.limpezaDias, 90)
   if ('statusCor' in out && out.statusCor !== 'auto' && !/^#[0-9a-f]{6}$/i.test(out.statusCor)) out.statusCor = STATUS_CORES[0].v
@@ -246,7 +251,21 @@ async function fotoPadrao(buf) {
   }
 }
 
-const fotoDaLoja = a => (a?.cfg?.fotoOrigem || 'loja') === 'loja'
+const fotoDaLoja = a => (a?.cfg?.fotoOrigem || 'original') === 'loja'
+
+/** Foto que veio do grupo: a marca d'água de lá vira a sua (Automação › Envio › Sua marca na foto). */
+async function comSuaMarca(buf, a) {
+  const texto = a?.cfg?.marcaTexto
+  if (!texto) return buf
+  try {
+    const r = await trocaMarca(buf, texto)
+    if (r.trocou) logger.debug({ numero: a.name, onde: r.onde }, 'marca d\'água do outro grupo trocada')
+    return r.buffer
+  } catch (err) {
+    logger.debug({ err: err.message }, 'não deu para trocar a marca d\'água; vai a foto como veio')
+    return buf
+  }
+}
 
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
@@ -997,7 +1016,7 @@ export class Afiliados {
         if (!source) throw new Error('a conexão que capturou a oferta não existe mais')
         const stored = await source.downloadMedia(row.media_message_id)
         if (!['image', 'video'].includes(stored.mediaType)) throw new Error(`a mídia original é ${stored.mediaType}`)
-        if (stored.mediaType === 'image') return mediaContent({ mediatype: 'image', media: await fotoPadrao(stored.buffer), caption })
+        if (stored.mediaType === 'image') return mediaContent({ mediatype: 'image', media: await fotoPadrao(await comSuaMarca(stored.buffer, a)), caption })
         return mediaContent({ mediatype: stored.mediaType, media: stored.buffer, mimetype: stored.mimetype, caption })
       }])
     }
@@ -1029,8 +1048,8 @@ export class Afiliados {
   }
 
   /**
-   * Foto da oferta como Buffer. Com fotoOrigem = loja (padrão), a foto do produto na loja vem primeiro: a da
-   * mensagem capturada (mídia ou cartão do link) costuma ter a marca d'água do grupo de onde a oferta veio.
+   * Foto da oferta como Buffer. Com fotoOrigem = original (padrão), vem a da mensagem capturada (mídia ou cartão
+   * do link), com a marca d'água do outro grupo trocada pela sua; com loja, a foto do produto na loja vem primeiro.
    */
   async fotoDaOferta(row, a) {
     if (row.image_url && fotoDaLoja(a)) {
@@ -1044,14 +1063,14 @@ export class Afiliados {
       try {
         const source = this.manager.get(row.media_instance || row.source_instance || a.name)
         const stored = source && await source.downloadMedia(row.media_message_id)
-        if (stored?.mediaType === 'image') return stored.buffer
+        if (stored?.mediaType === 'image') return comSuaMarca(stored.buffer, a)
       } catch (err) {
         if (!row.image_url) throw err
       }
     }
     // a mensagem de origem veio com cartão do link (grupos de ofertas): a mesma foto grande dele
     const doCartao = await this.fotoDoCartaoDeOrigem(row, a)
-    if (doCartao) return doCartao
+    if (doCartao) return comSuaMarca(doCartao, a)
     if (row.image_url) return baixaImagem(row.image_url)
     return null
   }

@@ -139,7 +139,8 @@ export const NODE_TYPES = {
     params: [
       { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
       { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
-      { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'loja', l: 'Da loja (sem marca d\'água de outros grupos)' }, { v: 'original', l: 'A que veio na mensagem capturada' }] }
+      { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'original', l: 'A que veio no grupo (igual a reencaminhar)' }, { v: 'loja', l: 'Da loja (Mercado Livre, Shopee, Amazon)' }] },
+      { key: 'marcaTexto', kind: 'text', label: 'Sua marca na foto', bind: true, hint: 'Escrita por cima do @ do grupo de onde a oferta veio (ex.: @achadostekvo). Vazio = a foto vai como veio.', when: { fotoOrigem: 'original' } }
     ]
   },
   'whatsapp.status': {
@@ -375,7 +376,7 @@ export class Run {
         if (!daMensagem.some(l => lojas.includes(l))) {
           return { stop: true, nota: configuradas.length ? `ignorada: ${daMensagem.map(l => NOME_LOJA[l] || l).join(', ')} não está configurada em Contas de afiliado` : 'ignorada: nenhuma loja configurada em Contas de afiliado' }
         }
-        const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && (!item.mensagem?.temMidia || (a.cfg.fotoOrigem || 'loja') === 'loja') })
+        const r = await convertMessage(item.legenda, cfg, { lojas, buscarFoto: p('buscarFoto') && (!item.mensagem?.temMidia || (a.cfg.fotoOrigem || 'original') === 'loja') })
         if (!r.loja) return { stop: true, nota: 'nenhum link de loja na mensagem' }
         // legenda sem o nome do produto ("olha isso 😱 link"): o nome da página da loja entra na primeira linha
         if (r.titulo && !tituloDaLegenda(r.legenda)) r.legenda = `*${r.titulo}*\n\n${r.legenda}`

@@ -747,8 +747,10 @@ function secEnvio(inst, pane) {
             ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
             ${hint('Cartão: foto grande do produto com nome e preço, e embaixo 🛒 nome, ❌ ~De~, 💸 *Por* e 👉🔗 link.')}</label>
           <label class="field"><span>Foto do post</span><select name="fotoOrigem">
-            ${[['loja', 'Da loja (sem marca d\'água de outros grupos)'], ['original', 'A que veio na mensagem capturada']].map(([v, l]) => `<option value="${v}" ${(c.fotoOrigem || 'loja') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-            ${hint('Da loja: usa a foto do produto no Mercado Livre, na Shopee ou na Amazon, que não tem o @ do grupo de onde a oferta foi capturada. Se a loja não tiver foto, vai a da mensagem.')}</label>
+            ${[['original', 'A que veio no grupo (igual a reencaminhar)'], ['loja', 'Da loja (Mercado Livre, Shopee, Amazon)']].map(([v, l]) => `<option value="${v}" ${(c.fotoOrigem || 'original') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            ${hint('A que veio no grupo: a mesma foto da oferta capturada, e o @ do outro grupo na foto vira a sua marca (abaixo). Da loja: a foto do produto na loja, sem marca nenhuma.')}</label>
+          <label class="field"><span>Sua marca na foto</span><input name="marcaTexto" maxlength="40" placeholder="@achadostekvo" value="${esc(c.marcaTexto || '')}">
+            ${hint('Escrita por cima da tarja com o @ do grupo de onde a oferta veio, do mesmo tamanho e no mesmo lugar. Se a foto não tiver tarja, vai como veio. Vazio = não mexe na foto.')}</label>
           ${toggleRow('envioPausado', 'Pausar o envio deste número', 'A captura continua; nada é postado até você retomar.', c.envioPausado)}
           ${toggleRow('ativo', 'Capturar ofertas para este número', 'Desligado, nada novo entra na fila dele.', c.ativo)}
         </div>
