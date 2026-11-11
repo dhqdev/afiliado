@@ -86,6 +86,18 @@ As ofertas antigas não são migradas: a fila nova começa vazia e enche com as 
 
 Em **Fluxo** fica o caminho das ofertas de cada número, já pronto: captura nos grupos acompanhados, troca dos links, fila, postagem no ritmo e a checagem das 23:30, que manda o alerta no WhatsApp se algo precisa de atenção. Dá para ajustar cada passo e testar com uma mensagem de exemplo sem postar nada.
 
+## Captação (convidar quem está nos grupos)
+
+Em **Automação › Grupos**, o botão **Participantes** mostra quem está num grupo (com o nome que o número conhece e se a pessoa já está no seu grupo) e salva os escolhidos na fila de convites. Em **Automação › Captação**:
+
+- **Resumo:** captados, convites e entradas no dia, pedidos de SAIR, funil e os últimos 14 dias. "Entrou no grupo" é marcado quando a pessoa convidada entra no grupo do link (algum número conectado precisa estar nesse grupo).
+- **Contatos:** **Convidar** manda pelo número (com "digitando…", pela fila de envio); **Pelo celular** abre o `wa.me` com o texto pronto. Os dois contam no limite do dia.
+- **Mensagem:** link do grupo e texto com `{nome}`, `{grupo}`, `{link}` e opções sorteadas `{a|b}`, para ninguém receber o texto idêntico.
+- **Automação:** um convite por vez, no horário, com intervalo sorteado; limite por dia (máximo 40 e nunca acima de `NEW_CONTACTS_PER_DAY`). Para sozinha depois de 3 falhas seguidas.
+- **Não enviar:** quem respondeu SAIR (vale para todos os números, para sempre) e os números que você colar.
+
+Ninguém recebe o convite duas vezes, por nenhum número. Código em `src/afiliados/captacao.js` (tabela `cap_contatos`, configuração em `aff_settings` com a chave `captacao:<número>`) e `public/captacao.js`.
+
 ## Atualização automática pelo GitHub Actions
 
 Cada push na `main` que passa nos testes publica a imagem. Para o servidor atualizar sozinho, crie em *Settings › Secrets and variables › Actions*:

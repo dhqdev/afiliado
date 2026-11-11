@@ -3,8 +3,8 @@
 /* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
    STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, updateCard, paintUpdate, workspace,
    paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
-   instances, numFilter, refreshAutos, autos */
-/* exported renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon */
+   instances, numFilter, refreshAutos, autos, secCaptacao */
+/* exported renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon, barChart, pct, formValues, waFormat */
 
 const AF_ICONS = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -105,7 +105,7 @@ function barChart(labels, series, { height = 168 } = {}) {
       return `<rect x="${x0 + j * barW + barW * 0.08}" y="${100 - h}" width="${barW * 0.84}" height="${h}" class="${s.cls}"><title>${esc(s.name)} · ${esc(dayLabel(lab))}: ${fmtNum(v)}</title></rect>`
     }).join('')
   }).join('')
-  const every = n > 14 ? Math.ceil(n / 8) : 1
+  const every = n > 10 ? Math.ceil(n / 7) : 1
   const xs = labels.map((lab, i) => `<span>${i % every === 0 || i === n - 1 ? esc(n <= 7 ? weekday(lab) : dayLabel(lab)) : ''}</span>`).join('')
   const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i class="${s.cls}"></i>${esc(s.name)}</span>`).join('')}</div>` : ''
   return `${legend}<div class="chart-wrap" style="--h:${height}px">
@@ -628,6 +628,7 @@ const AUTO_SECTIONS = [
       ['fluxo', 'Fluxo', 'nodes', 'O caminho das ofertas, nó por nó'],
       ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
       ['grupos', 'Grupos', 'users', 'De quais grupos ele copia ofertas'],
+      ['captacao', 'Captação', 'send', 'Convidar quem está nos grupos para o seu'],
       ['status', 'Status do WhatsApp', 'story', 'Status automático e postar na mão'],
       ['busca', 'Busca própria', 'search', 'Opcional: o painel acha ofertas nas lojas sozinho'],
       ['comportamento', 'Comportamento', 'sliders', 'Ritmo humano, ligações e leitura']
@@ -652,7 +653,7 @@ const AUTO_SECTIONS = [
 // cliente do white label: sem webhook e WebSocket (são da plataforma)
 const SO_DONO = ['webhook', 'websocket']
 const autoSections = () => (isAdmin() ? AUTO_SECTIONS : AUTO_SECTIONS.map(g => ({ ...g, items: g.items.filter(i => !SO_DONO.includes(i[0])) })).filter(g => g.items.length))
-const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
+const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'captacao', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
 const SAVED_MSG = 'Salvo'
 
 async function renderAutomation(prev) {
@@ -1140,6 +1141,8 @@ const AUTO_RENDER = {
   envio: secEnvio,
   geral: secGeral,
   grupos: (inst, pane) => tabGroups(inst, pane),
+  // em captacao.js, carregado depois deste arquivo
+  captacao: (inst, pane) => secCaptacao(inst, pane),
   status: secStatus,
   comportamento: (inst, pane) => tabComportamento(inst, pane),
   ritmo: secRitmo,

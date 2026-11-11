@@ -320,6 +320,32 @@ const migrations = [
   UPDATE aff_automations a SET config = config || '{"fotoOrigem": "original"}'::jsonb
     || CASE WHEN config ? 'marcaTexto' OR EXISTS (SELECT 1 FROM instances i WHERE i.name = a.instance_name AND i.cliente_id IS NOT NULL)
        THEN '{}'::jsonb ELSE '{"marcaTexto": "@achadostekvo"}'::jsonb END;
+  `,
+  // 15: captação: participantes dos grupos guardados para receber o convite do grupo de ofertas (um por vez, com limite)
+  `
+  CREATE TABLE IF NOT EXISTS cap_contatos (
+    instance_name TEXT NOT NULL REFERENCES instances(name) ON DELETE CASCADE,
+    jid           TEXT NOT NULL,
+    phone         TEXT,
+    lid           TEXT,
+    nome          TEXT,
+    grupo_jid     TEXT,
+    grupo_nome    TEXT,
+    admin         BOOLEAN NOT NULL DEFAULT false,
+    status        TEXT NOT NULL DEFAULT 'novo',
+    via           TEXT,
+    motivo        TEXT,
+    erro          TEXT,
+    captado_em    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    enviado_em    TIMESTAMPTZ,
+    respondido_em TIMESTAMPTZ,
+    entrou_em     TIMESTAMPTZ,
+    bloqueado_em  TIMESTAMPTZ,
+    PRIMARY KEY (instance_name, jid)
+  );
+  CREATE INDEX IF NOT EXISTS cap_contatos_fila_idx ON cap_contatos (instance_name, status, captado_em);
+  CREATE INDEX IF NOT EXISTS cap_contatos_phone_idx ON cap_contatos (phone) WHERE phone IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS cap_contatos_lid_idx ON cap_contatos (lid) WHERE lid IS NOT NULL;
   `
 ]
 

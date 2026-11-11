@@ -2,7 +2,7 @@
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
 /* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow,
-   applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons */
+   applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons, openParticipantes */
 /* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
@@ -1642,7 +1642,7 @@ function botForm(inst, pane, type, bot, creds) {
 async function tabGroups(inst, pane) {
   const name = inst.name
   pane.innerHTML = `
-    ${paneHead('Grupos', 'Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.',
+    ${paneHead('Grupos', `Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.${isGlobal() ? ' Em <b>Participantes</b> você vê quem está no grupo e salva na <a href="#/automacao/captacao">Captação</a>.' : ''}`,
       '<button type="button" class="ghost small" id="gr-refresh">Atualizar lista</button>')}
     <div class="card">
       ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o webhook.', inst.onlyWatchedGroups)}
@@ -1662,6 +1662,7 @@ async function tabGroups(inst, pane) {
             <button type="button" class="group-id" data-copy="${esc(g.id)}" title="Copiar ID">${icon('copy')}<code>${esc(g.id)}</code></button>
             ${g.size ? `<div class="hint">${g.size} participantes</div>` : ''}
           </div>
+          ${isGlobal() && !g.gone ? `<button type="button" class="ghost small" data-people="${esc(g.id)}" title="Ver quem está no grupo e salvar na captação">${icon('users')}<span class="hide-sm">Participantes</span></button>` : ''}
           <label class="group-watch" title="Acompanhar"><input type="checkbox" class="switch" data-watch="${esc(g.id)}" ${g.watched ? 'checked' : ''}><small>Acompanhar</small></label>
         </div>`).join('')
       : `<p class="muted">${groups.length ? 'Nenhum grupo com esse nome.' : 'Nenhum grupo encontrado.'}</p>`
@@ -1696,6 +1697,8 @@ async function tabGroups(inst, pane) {
     }
   })
   $('#gr-list').addEventListener('click', async e => {
+    const pp = e.target.closest('[data-people]')
+    if (pp) return openParticipantes(name, pp.dataset.people, groups.find(g => g.id === pp.dataset.people)?.subject)
     const b = e.target.closest('[data-copy]')
     if (!b) return
     try {
@@ -2095,6 +2098,7 @@ function renderGuide() {
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
         <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies), textos por IA e alertas. Tudo salva sozinho.</td></tr>
         <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
+        <tr><td><b>Captação</b></td><td>Em <b>Automação › Grupos</b>, toque em <b>Participantes</b> para ver quem está num grupo e salvar na captação. Em <b>Automação › Captação</b> fica a lista, a mensagem padrão (que muda a cada envio), o convite com um clique (pelo número ou pelo celular) e a automação com limite por dia. Quem responde SAIR nunca mais recebe. Mandar para quem não te conhece tem risco de banimento: comece com 5 a 10 por dia.</td></tr>
         <tr><td><b>Bots</b></td><td>Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
     ['Bots: como funcionam', `
