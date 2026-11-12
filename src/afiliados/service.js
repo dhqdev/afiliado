@@ -98,8 +98,9 @@ export const AUTO_DEFAULT = {
   statusCor: 'auto',
   // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
   statusOnde: 'grupo',
+  // botoes = foto, texto no layout dos grupos grandes e os botões "Abrir <loja>" e "Clique para Copiar";
   // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
-  postFormato: 'cartao',
+  postFormato: 'botoes',
   // foto do post: original = a da mensagem capturada (igual a reencaminhar no WhatsApp), com a marca d'água do outro
   // grupo trocada pela marcaTexto quando der; loja = a foto do produto na loja
   fotoOrigem: 'original',
@@ -139,7 +140,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
-  if ('postFormato' in out && !['cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
+  if ('postFormato' in out && !['botoes', 'cartao', 'original'].includes(out.postFormato)) out.postFormato = 'botoes'
   if ('fotoOrigem' in out && !['loja', 'original'].includes(out.fotoOrigem)) out.fotoOrigem = 'original'
   if ('marcaTexto' in out) out.marcaTexto = out.marcaTexto.slice(0, 40)
   if ('ordemFila' in out && !['captura', 'recentes'].includes(out.ordemFila)) out.ordemFila = 'captura'
@@ -250,6 +251,17 @@ async function fotoPadrao(buf) {
   } catch {
     return buf
   }
+}
+
+const NOME_LOJA = { mercadolivre: 'Mercado Livre', shopee: 'Shopee', amazon: 'Amazon' }
+
+/** Os botões do post: abre o link (com o nome da loja) e copia o link. */
+export function botoesDaOferta(link, loja = '') {
+  const nome = NOME_LOJA[loja]
+  return [
+    { text: nome ? `🛍️ Abrir ${nome}` : '🛍️ Abrir oferta', url: link },
+    { text: 'Clique para Copiar', copy: link }
+  ]
 }
 
 const fotoDaLoja = a => (a?.cfg?.fotoOrigem || 'original') === 'loja'
@@ -998,11 +1010,32 @@ export class Afiliados {
     if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3, queue_next = NULL WHERE id = $1", [row.id, a.name, grupo])
 
     const link = linkDoStatus(row.caption || '', row.link_affiliate)
-    const cartao = (a.cfg.postFormato || 'cartao') === 'cartao' && !!link
+    const formato = a.cfg.postFormato || 'botoes'
+    const botoes = formato === 'botoes' && !!link
+    const cartao = (formato === 'cartao' || botoes) && !!link
     // no layout dos grupos grandes: 🛒 nome, ❌ ~De~, 💸 *Por* 🚨🔥, 👉🔗 link
     const caption = cartao ? layoutOferta(row.caption || '', { link }) : row.caption || ''
     const attempts = []
     let notaCartao = ''
+    if (botoes) {
+      // foto em cima, o texto e os botões "Abrir <loja>" e "Clique para Copiar" (o link) embaixo
+      attempts.push(['botões', async () => {
+        let image = null
+        try {
+          image = await this.fotoDaOferta(row, a)
+        } catch (err) {
+          logger.debug({ err: err.message, oferta: row.id }, 'botões sem foto')
+        }
+        if (image) {
+          try {
+            image = await fotoPadrao(image)
+          } catch {
+            // vai como veio
+          }
+        }
+        return { botoes: { text: caption, image, buttons: botoesDaOferta(link, row.store) } }
+      }])
+    }
     if (cartao) {
       attempts.push(['cartão do link', async () => {
         let image = null

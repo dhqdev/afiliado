@@ -978,7 +978,10 @@ export class Instance {
       const live = this.requireOpen()
       const messageId = generateMessageIDV2(live.user?.id)
       this.rememberSent(messageId)
-      const sent = await live.sendMessage(jid, content, { messageId, ...(opts.quoted ? { quoted: opts.quoted } : {}) }).catch(err => {
+      const sending = content.botoes
+        ? this.relayBotoes(live, jid, content.botoes, messageId)
+        : live.sendMessage(jid, content, { messageId, ...(opts.quoted ? { quoted: opts.quoted } : {}) })
+      const sent = await sending.catch(err => {
         if (isConnectionError(err)) this.reportBroken(live, err)
         throw err
       })
@@ -990,6 +993,43 @@ export class Instance {
       if (humanize) this.scheduleOffline(sock)
       return sent
     })
+  }
+
+  /**
+   * Mensagem com botões (a de "Abrir Mercado Livre" / "Clique para Copiar"): foto em cima, o texto e os botões embaixo.
+   * botoes = { text, footer?, image?: Buffer, buttons: [{ text, url } | { text, copy }] }.
+   * O Baileys não manda botões pelo sendMessage: monta o interactiveMessage (native flow) e manda com o nó "biz",
+   * que é o que faz o WhatsApp mostrar os botões em conta comum e em grupo.
+   */
+  async relayBotoes(live, jid, { text, footer, image, buttons = [] }, messageId) {
+    const header = { title: '', subtitle: '', hasMediaAttachment: false }
+    if (Buffer.isBuffer(image) && image.length) {
+      const { imageMessage } = await prepareWAMessageMedia({ image }, { upload: live.waUploadToServer })
+      header.hasMediaAttachment = true
+      header.imageMessage = imageMessage
+    }
+    const nativeButtons = buttons.map(b => b.copy
+      ? { name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: b.text, id: 'copiar', copy_code: b.copy }) }
+      : { name: 'cta_url', buttonParamsJson: JSON.stringify({ display_text: b.text, url: b.url, merchant_url: b.url }) })
+    const message = proto.Message.fromObject({
+      interactiveMessage: {
+        header,
+        body: { text: String(text || '') },
+        ...(footer ? { footer: { text: String(footer) } } : {}),
+        nativeFlowMessage: { buttons: nativeButtons, messageParamsJson: '' }
+      },
+      messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }
+    })
+    const full = generateWAMessageFromContent(jid, message, { userJid: live.user?.id, messageId })
+    const additionalNodes = [{
+      tag: 'biz',
+      attrs: {},
+      content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }]
+    }]
+    // conversa privada: sem este nó o WhatsApp do celular esconde os botões
+    if (!jid.endsWith('@g.us')) additionalNodes.push({ tag: 'bot', attrs: { biz_bot: '1' } })
+    await live.relayMessage(jid, full.message, { messageId: full.key.id, additionalNodes })
+    return full
   }
 
   rememberSent(id) {
@@ -1154,7 +1194,7 @@ export class Instance {
       state = 'recording'
       ms = content.seconds ? content.seconds * 1000 * (0.9 + Math.random() * 0.2) : rand(h.recordingMinMs, h.recordingMaxMs)
     } else {
-      const text = content.text ?? content.caption ?? ''
+      const text = content.text ?? content.caption ?? content.botoes?.text ?? ''
       // mídia sem legenda: só o tempo de escolher o arquivo
       ms = text ? typingDuration(text, h) : rand(1000, 2500)
     }

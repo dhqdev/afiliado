@@ -258,7 +258,7 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
     send: async (grupo, content) => { enviados.push({ grupo, content }); return { key: { id: 'M1' } } }
   }
   const row = { id: 3, status: 'postando', store: 'mercadolivre', caption: 'Meia Soquete Mash\nDe R$ 149 Por R$ 54\nhttps://meli.la/x', link_affiliate: 'https://meli.la/x', image_url: 'https://http2.mlstatic.com/x.jpg' }
-  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us' } }
+  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us', postFormato: 'cartao' } }
   const fake = {
     getOffer: async () => row,
     auto: () => a,
@@ -274,6 +274,38 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
   assert.match(content.text, /^🛒 Meia Soquete Mash/)
   assert.equal(content.linkPreview.image, foto)
   assert.equal(content.linkPreview.description, 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
+})
+
+test('oferta no grupo: por padrão sai com a foto e os botões Abrir e Copiar', async () => {
+  const { Afiliados } = await import('../src/afiliados/service.js')
+  const enviados = []
+  const foto = Buffer.from('foto')
+  const inst = { name: 'tekvo', send: async (grupo, content) => { enviados.push({ grupo, content }); return { key: { id: 'M1' } } } }
+  const row = { id: 4, status: 'postando', store: 'mercadolivre', caption: 'Meia Soquete Mash\nDe R$ 149 Por R$ 54\nhttps://meli.la/x', link_affiliate: 'https://meli.la/x' }
+  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us' } }
+  const fake = { getOffer: async () => row, auto: () => a, sendBlocker: () => null, manager: { get: () => inst }, fotoDaOferta: async () => foto, markOffer: async () => {}, count: () => {} }
+  const out = await Afiliados.prototype.postOffer.call(fake, 4)
+  assert.equal(out.via, 'botões')
+  const { botoes } = enviados[0].content
+  assert.match(botoes.text, /^🛒 Meia Soquete Mash[\s\S]*👉🔗 https:\/\/meli\.la\/x$/)
+  assert.equal(botoes.image, foto)
+  assert.deepEqual(botoes.buttons, [{ text: '🛍️ Abrir Mercado Livre', url: 'https://meli.la/x' }, { text: 'Clique para Copiar', copy: 'https://meli.la/x' }])
+})
+
+test('botões: interactiveMessage com cta_url e cta_copy e o nó biz', async () => {
+  const { Instance } = await import('../src/instance-manager.js')
+  const relayBotoes = Instance.prototype.relayBotoes
+  const enviados = []
+  const live = { user: { id: '5511999999999:1@s.whatsapp.net' }, relayMessage: async (jid, message, opts) => enviados.push({ jid, message, opts }) }
+  const full = await relayBotoes.call({}, live, '1@g.us', { text: 'oi', buttons: [{ text: 'Abrir', url: 'https://meli.la/x' }, { text: 'Copiar', copy: 'https://meli.la/x' }] }, 'ID1')
+  assert.equal(full.key.id, 'ID1')
+  const { message, opts } = enviados[0]
+  const flow = message.interactiveMessage.nativeFlowMessage.buttons
+  assert.deepEqual(flow.map(b => b.name), ['cta_url', 'cta_copy'])
+  assert.equal(JSON.parse(flow[1].buttonParamsJson).copy_code, 'https://meli.la/x')
+  assert.equal(message.interactiveMessage.body.text, 'oi')
+  assert.equal(opts.additionalNodes[0].tag, 'biz')
+  assert.equal(opts.additionalNodes.length, 1)
 })
 
 test('cartão do link: foto da mensagem de origem e foto quadrada grande', async () => {

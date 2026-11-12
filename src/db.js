@@ -346,6 +346,12 @@ const migrations = [
   CREATE INDEX IF NOT EXISTS cap_contatos_fila_idx ON cap_contatos (instance_name, status, captado_em);
   CREATE INDEX IF NOT EXISTS cap_contatos_phone_idx ON cap_contatos (phone) WHERE phone IS NOT NULL;
   CREATE INDEX IF NOT EXISTS cap_contatos_lid_idx ON cap_contatos (lid) WHERE lid IS NOT NULL;
+  `,
+  // 16: post com botões ("Abrir Mercado Livre" e "Clique para Copiar") nos números do dono da plataforma;
+  // números de clientes do white label ficam como estavam
+  `
+  UPDATE aff_automations a SET config = config || '{"postFormato": "botoes"}'::jsonb
+  WHERE NOT EXISTS (SELECT 1 FROM instances i WHERE i.name = a.instance_name AND i.cliente_id IS NOT NULL);
   `
 ]
 

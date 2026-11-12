@@ -745,8 +745,8 @@ function secEnvio(inst, pane) {
             <select name="grupoDestino" id="au-group"><option value="${esc(c.grupoDestino)}">${esc(c.grupoDestino || 'Escolha…')}</option></select>
             ${hint('Onde as ofertas deste número são postadas. Ele precisa estar no grupo (e ser admin, se só admins postam). Cada número tem o seu grupo.')}</label>
           <label class="field"><span>Como posta</span><select name="postFormato">
-            ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-            ${hint('Cartão: foto grande do produto com nome e preço, e embaixo 🛒 nome, ❌ ~De~, 💸 *Por* e 👉🔗 link.')}</label>
+            ${[['botoes', 'Foto com botões Abrir e Copiar'], ['cartao', 'Cartão do link, igual aos grupos grandes'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'botoes') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            ${hint('Botões: a foto em cima, 🛒 nome, ❌ ~De~, 💸 *Por* e o link, e embaixo os botões "Abrir Mercado Livre" (ou Shopee, Amazon) e "Clique para Copiar". Cartão: o texto com a prévia do link (foto, nome e preço). Foto com a legenda: o link vai sem prévia, porque o WhatsApp não mostra prévia em legenda de foto.')}</label>
           <label class="field"><span>Foto do post</span><select name="fotoOrigem">
             ${[['original', 'A que veio no grupo (igual a reencaminhar)'], ['loja', 'Da loja (Mercado Livre, Shopee, Amazon)']].map(([v, l]) => `<option value="${v}" ${(c.fotoOrigem || 'original') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
             ${hint('A que veio no grupo: a mesma foto da oferta capturada, e o @ do outro grupo na foto vira a sua marca (abaixo). Da loja: a foto do produto na loja, sem marca nenhuma.')}</label>
