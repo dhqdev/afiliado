@@ -273,7 +273,7 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
     send: async (grupo, content) => { enviados.push({ grupo, content }); return { key: { id: 'M1' } } }
   }
   const row = { id: 3, status: 'postando', store: 'mercadolivre', caption: 'Meia Soquete Mash\nDe R$ 149 Por R$ 54\nhttps://meli.la/x', link_affiliate: 'https://meli.la/x', image_url: 'https://http2.mlstatic.com/x.jpg' }
-  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us', postFormato: 'cartao' } }
+  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us' } }
   const fake = {
     getOffer: async () => row,
     auto: () => a,
@@ -291,13 +291,13 @@ test('oferta no grupo: sai como texto com o cartão do link e a foto', async () 
   assert.equal(content.linkPreview.description, 'De R$ 149,00 por R$ 54,00 | Mercado Livre')
 })
 
-test('oferta no grupo: por padrão sai com a foto e os botões Abrir e Copiar', async () => {
+test('oferta no grupo: com botões sai com a foto e os botões Abrir e Copiar', async () => {
   const { Afiliados } = await import('../src/afiliados/service.js')
   const enviados = []
   const foto = Buffer.from('foto')
   const inst = { name: 'tekvo', send: async (grupo, content) => { enviados.push({ grupo, content }); return { key: { id: 'M1' } } } }
   const row = { id: 4, status: 'postando', store: 'mercadolivre', caption: 'Meia Soquete Mash\nDe R$ 149 Por R$ 54\nhttps://meli.la/x', link_affiliate: 'https://meli.la/x' }
-  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us' } }
+  const a = { name: 'tekvo', cfg: { grupoDestino: '1@g.us', postFormato: 'botoes' } }
   const fake = { getOffer: async () => row, auto: () => a, sendBlocker: () => null, manager: { get: () => inst }, fotoDaOferta: async () => foto, markOffer: async () => {}, count: () => {} }
   const out = await Afiliados.prototype.postOffer.call(fake, 4)
   assert.equal(out.via, 'botões')

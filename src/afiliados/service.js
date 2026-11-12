@@ -98,9 +98,10 @@ export const AUTO_DEFAULT = {
   statusCor: 'auto',
   // grupo = status do grupo de destino ("Adicionado por" no grupo); numero = status pessoal do número
   statusOnde: 'grupo',
-  // botoes = foto, texto no layout dos grupos grandes e os botões "Abrir <loja>" e "Clique para Copiar";
+  // botoes = foto, texto e os botões "Abrir <loja>" e "Clique para Copiar" (experimental: o WhatsApp do celular
+  // não mostra mensagem com botões mandada por conta comum, só o WhatsApp Web);
   // cartao = texto no layout dos grupos grandes + cartão do link com a foto; original = foto com a legenda como veio
-  postFormato: 'botoes',
+  postFormato: 'cartao',
   // foto do post: original = a da mensagem capturada (igual a reencaminhar no WhatsApp), com a marca d'água do outro
   // grupo trocada pela marcaTexto quando der; loja = a foto do produto na loja
   fotoOrigem: 'original',
@@ -140,7 +141,7 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
   if ('openrouterModelo' in out && !out.openrouterModelo) out.openrouterModelo = MODELO_PADRAO
   if ('statusFormato' in out && !STATUS_FORMATOS.includes(out.statusFormato)) out.statusFormato = 'link'
   if ('statusOnde' in out && !['grupo', 'numero'].includes(out.statusOnde)) out.statusOnde = 'grupo'
-  if ('postFormato' in out && !['botoes', 'cartao', 'original'].includes(out.postFormato)) out.postFormato = 'botoes'
+  if ('postFormato' in out && !['botoes', 'cartao', 'original'].includes(out.postFormato)) out.postFormato = 'cartao'
   if ('fotoOrigem' in out && !['loja', 'original'].includes(out.fotoOrigem)) out.fotoOrigem = 'original'
   if ('marcaTexto' in out) out.marcaTexto = out.marcaTexto.slice(0, 40)
   if ('ordemFila' in out && !['captura', 'recentes'].includes(out.ordemFila)) out.ordemFila = 'captura'
@@ -1010,7 +1011,7 @@ export class Afiliados {
     if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3, queue_next = NULL WHERE id = $1", [row.id, a.name, grupo])
 
     const link = linkDoStatus(row.caption || '', row.link_affiliate)
-    const formato = a.cfg.postFormato || 'botoes'
+    const formato = a.cfg.postFormato || 'cartao'
     const botoes = formato === 'botoes' && !!link
     const cartao = (formato === 'cartao' || botoes) && !!link
     // no layout dos grupos grandes: 🛒 nome, ❌ ~De~, 💸 *Por* 🚨🔥, 👉🔗 link

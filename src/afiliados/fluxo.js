@@ -138,7 +138,7 @@ export const NODE_TYPES = {
     desc: 'Posta a oferta no grupo de destino.',
     params: [
       { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
-      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'botoes', l: 'Foto com botões Abrir e Copiar' }, { v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
+      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'botoes', l: 'Foto com botões Abrir e Copiar (só aparece no WhatsApp Web)' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
       { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'original', l: 'A que veio no grupo (igual a reencaminhar)' }, { v: 'loja', l: 'Da loja (Mercado Livre, Shopee, Amazon)' }] },
       { key: 'marcaTexto', kind: 'text', label: 'Sua marca na foto', bind: true, hint: 'Escrita por cima do @ do grupo de onde a oferta veio (ex.: @achadostekvo). Vazio = a foto vai como veio.', when: { fotoOrigem: 'original' } }
     ]

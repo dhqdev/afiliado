@@ -352,6 +352,11 @@ const migrations = [
   `
   UPDATE aff_automations a SET config = config || '{"postFormato": "botoes"}'::jsonb
   WHERE NOT EXISTS (SELECT 1 FROM instances i WHERE i.name = a.instance_name AND i.cliente_id IS NOT NULL);
+  `,
+  // 17: os botões só aparecem no WhatsApp Web (o celular esconde mensagem com botões de número comum):
+  // quem estava nos botões volta para o cartão do link
+  `
+  UPDATE aff_automations SET config = config || '{"postFormato": "cartao"}'::jsonb WHERE config->>'postFormato' = 'botoes';
   `
 ]
 
