@@ -16,6 +16,9 @@ export const PICOS = [
   { nome: 'noite', de: '20:00', ate: '21:30' }
 ]
 
+// menor intervalo entre dois posts quando o número está atrás da meta do dia (minutos)
+export const INTERVALO_MINIMO = 2
+
 // chance de pular a vez mesmo estando na hora: abre buracos irregulares na agenda
 export const CHANCE_DE_PULAR = 0.1
 
@@ -130,10 +133,20 @@ export function decide({ agora = Date.now(), cfg = {}, estado = {}, temFila = tr
   if (enviadosHoje >= R.postsPorDia) return { ...base, postar: false, motivo: 'limite do dia', proximoEm: at(agora, tz, R.horaInicio, 1) }
 
   const faixa = faixaDoMomento(R, minutos)
-  const intervalo = sorteioEstavel(ultimoMs + faixa.semente, faixa.min, faixa.max)
+  let intervalo = sorteioEstavel(ultimoMs + faixa.semente, faixa.min, faixa.max)
+  // posts por dia é a meta (personalizado): se no intervalo escolhido não der para chegar nela até o fim da janela, encurta o
+  // intervalo para o ritmo que falta (conta a partir do último post, para todas as sondas darem o mesmo número)
+  const desde = ultimoMs && localClock(ultimoMs, tz).dia === localClock(agora, tz).dia ? localClock(ultimoMs, tz).minutos : minutos
+  const restantes = R.postsPorDia - enviadosHoje
+  const minutosRestantes = hm(R.horaFim) - Math.max(desde, hm(R.horaInicio))
+  const necessario = restantes > 0 && minutosRestantes > 0 ? minutosRestantes / restantes : Infinity
+  // só no personalizado: nos prontos o número do dia já cabe na janela, e o cauteloso tem que continuar cauteloso
+  const atrasado = R.modo === 'personalizado' && intervalo > necessario
+  if (atrasado) intervalo = Math.max(INTERVALO_MINIMO, sorteioEstavel(ultimoMs + 31_337, necessario * 0.7, necessario))
   const libera = ultimoMs ? ultimoMs + intervalo * 60_000 : 0
-  if (agora < libera) return { ...base, postar: false, motivo: 'intervalo', proximoEm: libera, faixa: faixa.nome, intervalo }
+  if (agora < libera) return { ...base, postar: false, motivo: 'intervalo', proximoEm: libera, faixa: faixa.nome, intervalo, atrasado }
   if (!temFila) return { ...base, postar: false, motivo: 'fila vazia', proximoEm: null, faixa: faixa.nome, intervalo }
-  if (random() < CHANCE_DE_PULAR) return { ...base, postar: false, motivo: 'pulou a vez', proximoEm: agora + 2 * 60_000, faixa: faixa.nome, intervalo }
+  // atrás da meta não pula a vez: cada buraco a mais é post que não sai no dia
+  if (!atrasado && random() < CHANCE_DE_PULAR) return { ...base, postar: false, motivo: 'pulou a vez', proximoEm: agora + 2 * 60_000, faixa: faixa.nome, intervalo }
   return { ...base, postar: true, motivo: 'na hora', proximoEm: agora, faixa: faixa.nome, intervalo }
 }

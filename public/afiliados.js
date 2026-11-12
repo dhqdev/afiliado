@@ -35,7 +35,7 @@ const RITMO_TXT = {
   cauteloso: ['Cauteloso', 'Até 40 posts por dia, 25 a 45 min entre eles (9 a 15 nos picos). Para começar e para números novos.'],
   normal: ['Normal', 'Até 60 posts por dia, 13 a 27 min (6 a 11 nos picos). Para números aquecidos, depois de 1 a 2 semanas sem aviso.'],
   acelerado: ['Acelerado', 'Até 100 posts por dia, 7 a 12 min (4 a 7 nos picos). Só para números bem aquecidos, que já rodam no normal sem aviso.'],
-  personalizado: ['Personalizado', 'Você define o teto do dia e os intervalos.']
+  personalizado: ['Personalizado', 'Você define a meta do dia e os intervalos.']
 }
 const afState = { dias: 7, data: null, loadedAt: 0, cfg: null, retencaoDias: null, offers: { status: '', loja: '', q: '', list: [], end: false } }
 // as ofertas ficam 7 dias no banco (AFILIADOS_RETENTION_DAYS); o Início mostra hoje ou a semana
@@ -850,7 +850,7 @@ function secRitmo(inst, pane) {
         <div class="card-title">${icon('clock')}<b>Ritmo da postagem</b></div>
         <div class="pace-pick" id="au-ritmo">${Object.entries(RITMO_TXT).map(([k, [l, d]]) => `<label class="pace ${c.ritmo === k ? 'on' : ''}"><input type="radio" name="ritmo" value="${k}" ${c.ritmo === k ? 'checked' : ''}><b>${l}</b><small>${d}</small></label>`).join('')}</div>
         <div class="grid-2" id="au-custom" ${c.ritmo === 'personalizado' ? '' : 'hidden'}>
-          ${num('postsPorDia', 'Máximo de posts por dia')}
+          ${num('postsPorDia', 'Posts por dia (meta)', 'Se nos intervalos abaixo não der para chegar na meta até o fim do horário, o intervalo encurta sozinho (até 2 min) e o número não pula a vez.')}
           ${num('intervaloMin', 'Intervalo mínimo (min)')}
           ${num('intervaloMax', 'Intervalo máximo (min)')}
           ${num('picoMin', 'Mínimo nos picos (min)', 'Picos: 11:30 às 14:00 e 20:00 às 21:30.')}

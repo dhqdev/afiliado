@@ -55,6 +55,21 @@ test('ritmo: fila vazia e "pulou a vez"', () => {
   assert.equal(decide({ agora: QUINZE_HORAS, cfg: {}, tz: TZ, random: () => 0 }).motivo, 'pulou a vez')
 })
 
+test('ritmo personalizado: encurta o intervalo para chegar na meta do dia, sem pular a vez', () => {
+  const cfg = { ritmo: 'personalizado', postsPorDia: 170, intervaloMin: 5, intervaloMax: 9, picoMin: 3, picoMax: 6, horaInicio: '08:00', horaFim: '21:30' }
+  // 15:00 local com 60 postados: faltam 110 em 390 min, ~3,5 min por post (o intervalo pedido é 5 a 9)
+  const ultimoMs = QUINZE_HORAS
+  const d = decide({ agora: QUINZE_HORAS + 60_000, cfg, estado: { ultimoMs, enviadosHoje: 60 }, tz: TZ, random: () => 0 })
+  assert.equal(d.atrasado, true)
+  assert.ok(d.intervalo >= 2 && d.intervalo <= 4, `intervalo ${d.intervalo}`)
+  const depois = decide({ agora: ultimoMs + d.intervalo * 60_000, cfg, estado: { ultimoMs, enviadosHoje: 60 }, tz: TZ, random: () => 0 })
+  assert.equal(depois.postar, true)
+  // em dia com a meta, segue o intervalo configurado
+  const emDia = decide({ agora: QUINZE_HORAS + 60_000, cfg, estado: { ultimoMs, enviadosHoje: 120 }, tz: TZ, random: nunca })
+  assert.equal(emDia.atrasado, false)
+  assert.ok(emDia.intervalo >= 5 && emDia.intervalo <= 9)
+})
+
 test('ritmo: horário de pico usa a faixa curta', () => {
   const meioDia = Date.UTC(2026, 10, 5, 15, 0)
   const d = decide({ agora: meioDia, cfg: {}, estado: { ultimoMs: meioDia - 60_000 }, tz: TZ, random: nunca })
