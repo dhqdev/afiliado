@@ -93,4 +93,8 @@ test('foto do grupo: a tarja com o @ do outro grupo vira a sua marca; foto sem t
   // tarja encostada numa camiseta azul-marinho (o escuro do tecido não pode grudar nela)
   const escura = await achaMarca(fs.readFileSync(new URL('./fixtures/marca-sobre-tecido-escuro.png', import.meta.url)))
   assert.ok(escura && escura.x < 60 && escura.y > 840 && escura.y < 890 && escura.w > 330 && escura.w < 420 && escura.h < 110, JSON.stringify(escura))
+  // tarja grudada numa cueca preta (vira uma mancha só com o tecido): acha pela faixa do texto, embaixo,
+  // e não confunde com nada encostado na borda da foto
+  const colada = await achaMarca(fs.readFileSync(new URL('./fixtures/marca-colada-em-tecido-preto.png', import.meta.url)))
+  assert.ok(colada && colada.x < 40 && colada.y > 250 && colada.y < 300 && colada.w > 100 && colada.h < 50, JSON.stringify(colada))
 })

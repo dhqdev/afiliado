@@ -83,6 +83,8 @@ export async function achaMarca(image) {
     }
     const w = x1 - x0 + 1
     const h = y1 - y0 + 1
+    // tarja de grupo nunca encosta na borda da foto (o que encosta é parte da foto: faixa, sombra, fundo)
+    if (x0 <= 1 || y0 <= 1 || x1 >= W - 2 || y1 >= H - 2) continue
     if (w < W * 0.12 || w > W * 0.75 || h < 6 || h > H * 0.16) continue
     const prop = w / h
     if (prop < 3 || prop > 16) continue
@@ -104,6 +106,8 @@ export async function achaMarca(image) {
     if (cheio < 0.5 || letras < 0.04 || letras > 0.45 || soma / Math.max(furos, 1) < 90) continue
     if (!melhor || area > melhor.area) melhor = { x0, y0, w, h, area }
   }
+  // a tarja encostada em algo escuro da foto (cueca preta, camiseta) vira uma mancha só: procura pela faixa de texto
+  if (!melhor) melhor = porFaixa(escuro, W, H)
   if (!melhor) return null
   const k = 1 / esc
   // uma folguinha para cobrir a borda arredondada e o antisserrilhado
@@ -111,6 +115,82 @@ export async function achaMarca(image) {
   const x = Math.max(0, Math.floor((melhor.x0 - pad) * k))
   const y = Math.max(0, Math.floor((melhor.y0 - pad) * k))
   return { x, y, w: Math.min(W0 - x, Math.ceil((melhor.w + pad * 2) * k)), h: Math.min(H0 - y, Math.ceil((melhor.h + pad * 2) * k)) }
+}
+
+/** Trechos escuros de uma linha com pelo menos min pixels: [[a, b], ...]. */
+function faixasEscuras(escuro, W, y, min) {
+  const out = []
+  let a = -1
+  for (let x = 0; x <= W; x++) {
+    const d = x < W && escuro[y * W + x]
+    if (d && a < 0) a = x
+    if (!d && a >= 0) {
+      if (x - a >= min) out.push([a, x - 1])
+      a = -1
+    }
+  }
+  return out
+}
+
+const pontaEscura = (escuro, W, y, a, b) => {
+  for (let x = a; x <= b; x++) if (escuro[y * W + x]) return true
+  return false
+}
+
+const fracEscura = (escuro, W, y, a, b) => {
+  let n = 0
+  for (let x = a; x <= b; x++) n += escuro[y * W + x]
+  return n / (b - a + 1)
+}
+
+/**
+ * Segunda tentativa, para a tarja que gruda em algo escuro: uma linha de texto claro com uma faixa escura reta
+ * em cima e embaixo, das mesmas pontas (um retângulo), perto da borda de cima ou de baixo da foto, sem encostar
+ * nas laterais. Devolve { x0, y0, w, h } na escala da análise, ou null.
+ */
+function porFaixa(escuro, W, H) {
+  const minW = Math.round(W * 0.15)
+  const maxTexto = Math.max(4, Math.round(H * 0.07))
+  const runs = []
+  for (let y = 0; y < H; y++) runs.push(faixasEscuras(escuro, W, y, minW))
+  let melhor = null
+  for (let yt = 1; yt < H - 4; yt++) {
+    for (const [at, bt] of runs[yt]) {
+      for (let yb = yt + 3; yb <= Math.min(H - 2, yt + maxTexto + 1); yb++) {
+        // embaixo, uma faixa com as mesmas pontas (retângulo)
+        const fundo = runs[yb].find(([ab, bb]) => Math.abs(ab - at) <= 4 && Math.abs(bb - bt) <= 4)
+        if (!fundo) continue
+        const a = Math.max(at, fundo[0])
+        const b = Math.min(bt, fundo[1])
+        if (a <= 1 || b >= W - 2 || b - a < minW) break
+        // no meio: letras claras, com as duas pontas ainda escuras
+        let claro = 0
+        let pontas = 0
+        for (let y = yt + 1; y < yb; y++) {
+          const f = fracEscura(escuro, W, y, a, b)
+          if (pontaEscura(escuro, W, y, a, a + 4) && pontaEscura(escuro, W, y, b - 4, b)) pontas++
+          claro += 1 - f
+        }
+        const linhas = yb - yt - 1
+        if (claro / linhas < 0.12 || pontas < linhas * 0.6) continue
+        // cresce para cima e para baixo enquanto for a tarja (tudo escuro entre as pontas)
+        let y0 = yt
+        let y1 = yb
+        while (y0 > 1 && yt - y0 < linhas * 1.6 && fracEscura(escuro, W, y0 - 1, a, b) > 0.85) y0--
+        while (y1 < H - 2 && y1 - yb < linhas * 1.6 && fracEscura(escuro, W, y1 + 1, a, b) > 0.85) y1++
+        const h = y1 - y0 + 1
+        const w = b - a + 1
+        const meio = (y0 + y1) / 2
+        if (w / h < 3 || h > H * 0.16 || (meio > H * 0.3 && meio < H * 0.7)) break
+        // as pontas arredondadas ficam um pouco para fora do trecho reto
+        const pad = Math.round(h * 0.25)
+        const cand = { x0: Math.max(0, a - pad), y0, w: Math.min(W - 1, b + pad) - Math.max(0, a - pad) + 1, h, area: w * h }
+        if (!melhor || cand.area > melhor.area) melhor = cand
+        break
+      }
+    }
+  }
+  return melhor
 }
 
 const escXml = s => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c])
