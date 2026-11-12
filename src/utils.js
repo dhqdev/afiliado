@@ -29,6 +29,35 @@ export function messageType(msg) {
   return content ? getContentType(content) || null : null
 }
 
+/** Links dos botões de uma mensagem com botões (cta_url, cta_copy e os modelos antigos). */
+function buttonLinks(m) {
+  const out = []
+  const native = m.interactiveMessage?.nativeFlowMessage?.buttons || []
+  for (const b of native) {
+    try {
+      const p = JSON.parse(b.buttonParamsJson || '{}')
+      for (const v of [p.url, p.copy_code]) if (typeof v === 'string' && /^https?:\/\//i.test(v.trim())) out.push(v.trim())
+    } catch {
+      // botão sem JSON válido
+    }
+  }
+  for (const b of m.templateMessage?.hydratedTemplate?.hydratedButtons || []) if (b.urlButton?.url) out.push(b.urlButton.url)
+  return out
+}
+
+/** Texto de mensagens com botões (os grupos de ofertas que postam com "Abrir"/"Copiar"): corpo + links dos botões. */
+function buttonsText(m) {
+  const body =
+    m.interactiveMessage?.body?.text ||
+    m.templateMessage?.hydratedTemplate?.hydratedContentText ||
+    m.buttonsMessage?.contentText ||
+    null
+  if (body === null && !m.interactiveMessage && !m.templateMessage) return null
+  const links = buttonLinks(m).filter(l => !String(body || '').includes(l))
+  const txt = [body, ...new Set(links)].filter(Boolean).join('\n')
+  return txt || null
+}
+
 /** Texto legível de uma mensagem (conversa, legenda de mídia, etc.) */
 export function messageText(msg) {
   const m = normalizeMessageContent(msg?.message)
@@ -44,8 +73,15 @@ export function messageText(msg) {
     m.listResponseMessage?.title ||
     m.templateButtonReplyMessage?.selectedDisplayText ||
     m.reactionMessage?.text ||
+    buttonsText(m) ||
     null
   )
+}
+
+/** A mensagem tem cartão do link com foto que dá para baixar (extendedTextMessage com thumbnail)? */
+export function linkCardThumb(message) {
+  const ext = normalizeMessageContent(message)?.extendedTextMessage
+  return !!(ext?.thumbnailDirectPath && ext?.mediaKey)
 }
 
 export function toDate(ts) {

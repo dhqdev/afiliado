@@ -430,7 +430,7 @@ export class Run {
         const erro = item.erroAfiliado
         const body = {
           loja: item.loja,
-          status: erro ? 'erro_afiliado' : m.temMidia || item.imagemUrl ? 'pronta' : 'sem_imagem',
+          status: erro ? 'erro_afiliado' : m.temMidia || m.temCartao || item.imagemUrl ? 'pronta' : 'sem_imagem',
           chaveDedupe: `${a.name}|${erro ? `erro:${m.id}:${item.loja}` : item.chave || `msg:${m.id}`}`,
           legenda: item.legenda,
           linkOriginal: item.linkOriginal,
@@ -477,7 +477,7 @@ export class Run {
         const campo = p('campo')
         const valor = String(p('valor') || '').toLowerCase()
         let atual
-        if (campo === 'temFoto') atual = item.mensagem?.temMidia || item.imagemUrl ? 'sim' : 'não'
+        if (campo === 'temFoto') atual = item.mensagem?.temMidia || item.mensagem?.temCartao || item.imagemUrl ? 'sim' : 'não'
         else if (campo === 'loja') atual = item.loja || findLinks(item.legenda).find(l => l.loja)?.loja || ''
         else if (campo === 'grupo') atual = item.mensagem?.grupoNome || ''
         else atual = item.legenda || ''
@@ -548,12 +548,17 @@ export class Run {
   }
 }
 
+const CAPTURAS_JUNTAS = 3
+const FILA_CAPTURA_MAX = 300
+
 /** Roda os fluxos dos números que usam o motor do painel: capturas na hora e gatilhos de tempo a cada minuto. */
 export class FlowEngine {
   constructor(af) {
     this.af = af
     this.fired = new Map()
     this.lastInterval = new Map()
+    this.vistas = new Map()
+    this.filas = new Map()
     this.started = Date.now()
   }
 
@@ -569,10 +574,45 @@ export class FlowEngine {
 
   /** Mensagem de grupo acompanhado (já filtrada pelo serviço). */
   onMessage(a, msg) {
+    // dois números lendo o mesmo grupo recebem a mesma mensagem: ela roda uma vez só
+    const k = `${a.name}|${msg.chat}|${msg.id}`
+    if (msg.id && this.vistas.has(k)) return
+    if (msg.id) {
+      this.vistas.set(k, Date.now())
+      if (this.vistas.size > 5000) for (const key of [...this.vistas.keys()].slice(0, 1000)) this.vistas.delete(key)
+    }
     for (const t of this.triggers(a, 'gatilho.mensagem')) {
       if (t.params.soComLink !== false && !/https?:\/\//i.test(msg.texto || '')) continue
-      this.run(a, t, { mensagem: msg, legenda: msg.texto }).catch(err => logger.warn({ err: err.message, numero: a.name }, 'falha no fluxo de captura'))
+      this.capture(a, () => this.run(a, t, { mensagem: msg, legenda: msg.texto }))
     }
+  }
+
+  /**
+   * Capturas do número em fila: no máximo CAPTURAS_JUNTAS de uma vez. Uma rajada de ofertas não abre dezenas de
+   * conversões ao mesmo tempo na conta de afiliado (o Mercado Livre e a Amazon barram quem pede rápido demais).
+   */
+  capture(a, job) {
+    const q = this.filas.get(a.name) || { ativos: 0, espera: [] }
+    this.filas.set(a.name, q)
+    if (q.espera.length >= FILA_CAPTURA_MAX) {
+      logger.warn({ numero: a.name }, 'captura: fila cheia, mensagem ignorada')
+      return
+    }
+    q.espera.push(job)
+    const next = () => {
+      while (q.ativos < CAPTURAS_JUNTAS && q.espera.length) {
+        const j = q.espera.shift()
+        q.ativos++
+        Promise.resolve()
+          .then(j)
+          .catch(err => logger.warn({ err: err.message, numero: a.name }, 'falha no fluxo de captura'))
+          .finally(() => {
+            q.ativos--
+            next()
+          })
+      }
+    }
+    next()
   }
 
   /** A cada minuto: ritmo, status, agenda e intervalos de cada número. */
@@ -601,7 +641,9 @@ export class FlowEngine {
         if (d.motivo === 'pulou a vez') a.puloAte = d.proximoEm
         if (!d.postar) continue
         a.busy = true
-        this.run(a, t, {}).finally(() => (a.busy = false))
+        this.run(a, t, {})
+          .catch(err => logger.warn({ err: err.message, numero: a.name }, 'falha no fluxo do ritmo'))
+          .finally(() => (a.busy = false))
         break
       }
     }

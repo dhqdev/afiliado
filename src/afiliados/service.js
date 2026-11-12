@@ -9,7 +9,7 @@ import { mediaContent } from '../messages.js'
 import { fotoDoCartao } from '../instance-manager.js'
 import { comAvisos } from '../painel-eventos.js'
 import { trocaMarca } from './marca.js'
-import { toJid } from '../utils.js'
+import { linkCardThumb, toJid } from '../utils.js'
 import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
 import { Cupons } from './cupons.js'
@@ -692,7 +692,9 @@ export class Afiliados {
       instancia: inst.name,
       texto: data.text || '',
       temMidia: data.mediaType === 'image' || data.mediaType === 'video',
-      mediaType: data.mediaType || null
+      mediaType: data.mediaType || null,
+      // cartão do link com foto (o jeito dos grupos grandes): a foto dele serve para o post, mesmo sem a da loja
+      temCartao: !!config.storeMessages && linkCardThumb(data.message)
     }
     if (hasLink) {
       this.count(inst.name, 'capturas')

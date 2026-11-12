@@ -21,7 +21,8 @@ export function hostOf(url) {
   return m[1].toLowerCase().replace(/^[^@]*@/, '').replace(/:\d+$/, '').replace(/^www\./, '')
 }
 
-const isMl = h => /(^|\.)mercadolivre\.com\.br$/.test(h) || h === 'meli.la' || /(^|\.)mercadolibre\.com$/.test(h)
+// mercadolivre.com (sem .br) é o do link curto antigo de afiliado: mercadolivre.com/sec/XXXX
+const isMl = h => /(^|\.)mercadolivre\.com(\.br)?$/.test(h) || h === 'meli.la' || /(^|\.)mercadolibre\.com$/.test(h)
 const isShopee = h => /(^|\.)shopee\.com\.br$/.test(h) || h === 'shope.ee'
 const isAmazonHost = h => /(^|\.)amazon\.[a-z.]+$/.test(h)
 // Amazon, os encurtadores dela e os de terceiros que aparecem nos grupos (amzn.divulgador.link, amzlink.to...)
