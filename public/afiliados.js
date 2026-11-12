@@ -628,7 +628,7 @@ const AUTO_SECTIONS = [
       ['fluxo', 'Fluxo', 'nodes', 'O caminho das ofertas, nó por nó'],
       ['ritmo', 'Ritmo e horário', 'clock', 'Quantos posts por dia e em que horário'],
       ['grupos', 'Grupos', 'users', 'De quais grupos ele copia ofertas'],
-      ['captacao', 'Captação', 'send', 'Convidar quem está nos grupos para o seu'],
+      ['captacao', 'Captação', 'users', 'Os números de quem está nos grupos'],
       ['status', 'Status do WhatsApp', 'story', 'Status automático e postar na mão'],
       ['busca', 'Busca própria', 'search', 'Opcional: o painel acha ofertas nas lojas sozinho'],
       ['comportamento', 'Comportamento', 'sliders', 'Ritmo humano, ligações e leitura']

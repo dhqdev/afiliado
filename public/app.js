@@ -1642,7 +1642,7 @@ function botForm(inst, pane, type, bot, creds) {
 async function tabGroups(inst, pane) {
   const name = inst.name
   pane.innerHTML = `
-    ${paneHead('Grupos', `Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.${isGlobal() ? ' Em <b>Participantes</b> você vê quem está no grupo e salva na <a href="#/automacao/captacao">Captação</a>.' : ''}`,
+    ${paneHead('Grupos', `Ligue <b>Acompanhar</b> nos grupos de onde este número copia ofertas: cada link que chegar neles entra no fluxo deste número. Salva na hora. Toque no ID para copiar.${isGlobal() ? ' Em <b>Participantes</b> você vê quem está no grupo e guarda os números na <a href="#/automacao/captacao">Captação</a>.' : ''}`,
       '<button type="button" class="ghost small" id="gr-refresh">Atualizar lista</button>')}
     <div class="card">
       ${toggleRow('onlyWatchedGroups', 'Mandar aos eventos só os grupos acompanhados', 'Ideal para o número que só lê ofertas: as outras conversas ficam no banco e não disparam o webhook.', inst.onlyWatchedGroups)}
@@ -2098,7 +2098,7 @@ function renderGuide() {
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
         <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies), textos por IA e alertas. Tudo salva sozinho.</td></tr>
         <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
-        <tr><td><b>Captação</b></td><td>Em <b>Automação › Grupos</b>, toque em <b>Participantes</b> para ver quem está num grupo e salvar na captação. Em <b>Automação › Captação</b> fica a lista, a mensagem padrão (que muda a cada envio), o convite com um clique (pelo número ou pelo celular) e a automação com limite por dia. Quem responde SAIR nunca mais recebe. Mandar para quem não te conhece tem risco de banimento: comece com 5 a 10 por dia.</td></tr>
+        <tr><td><b>Captação</b></td><td>Em <b>Automação › Grupos</b>, toque em <b>Participantes</b> para ver quem está num grupo e guardar os números. Em <b>Automação › Captação</b> ficam os contatos separados por grupo, com busca, copiar os números e baixar em planilha (CSV). O painel não manda mensagem para esses contatos.</td></tr>
         <tr><td><b>Bots</b></td><td>Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
     ['Bots: como funcionam', `

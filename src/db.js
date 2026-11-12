@@ -357,6 +357,11 @@ const migrations = [
   // quem estava nos botões volta para o cartão do link
   `
   UPDATE aff_automations SET config = config || '{"postFormato": "cartao"}'::jsonb WHERE config->>'postFormato' = 'botoes';
+  `,
+  // 18: a captação só guarda os números; o envio de convites saiu (apaga a configuração dele)
+  `
+  DELETE FROM aff_settings WHERE key LIKE 'captacao:%';
+  DELETE FROM cap_contatos WHERE grupo_jid IS NULL;
   `
 ]
 

@@ -313,7 +313,6 @@ export class Afiliados {
     for (const r of deles) this.configs.set(Number(r.key.slice(1, r.key.indexOf(':'))), normalizeConfig(r.value || {}, CONFIG_DEFAULT))
     await this.loadAutomations()
     await this.busca.load()
-    await this.captacao.load()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
@@ -323,8 +322,6 @@ export class Afiliados {
     this.timers.push(setInterval(() => this.engine.tick().catch(err => logger.warn({ err: err.message }, 'falha no motor de fluxo')), 60_000))
     // busca própria (opcional, à parte da captura): cada número na hora dele
     this.timers.push(setInterval(() => this.busca.tick().catch(err => logger.warn({ err: err.message }, 'falha na busca própria')), 60_000))
-    // captação: convites para o grupo de ofertas, um por vez e espaçados
-    this.timers.push(setInterval(() => this.captacao.tick().catch(err => logger.warn({ err: err.message }, 'falha na captação')), 60_000))
     for (const t of this.timers) t.unref()
   }
 
@@ -647,13 +644,10 @@ export class Afiliados {
       this.maybeCapture(inst, data)
       // alerta de cupons visto num grupo acompanhado (aba Cupons)
       this.cupons.onMessage(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao ler alerta de cupons'))
-      // resposta de quem recebeu o convite da captação (SAIR bloqueia)
-      this.captacao.onMensagem(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao ler resposta da captação'))
     } else if (key === 'SEND_MESSAGE') {
       this.count(inst.name, 'enviadas')
     } else if (key === 'GROUP_PARTICIPANTS_UPDATE') {
       this.onParticipants(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao gravar evento de grupo'))
-      this.captacao.onParticipantes(data).catch(err => logger.debug({ err: err.message }, 'falha ao marcar entrada da captação'))
     } else if (key === 'CONNECTION_UPDATE') {
       const prev = this.lastStatus.get(inst.name)
       if (prev === 'open' && data?.state === 'close') this.count(inst.name, 'quedas')

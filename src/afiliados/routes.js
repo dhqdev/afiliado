@@ -9,7 +9,6 @@ import { CATEGORIAS, NODE_TYPES } from './fluxo.js'
 import { BUSCA_DEFAULT } from './busca.js'
 import { lerAlertaCupons } from './cupons.js'
 import { MODELOS_SUGERIDOS, legendaModelo } from './ia.js'
-import { montaMensagem } from './captacao.js'
 import { PICOS, PRESETS } from './ritmo.js'
 import { AUTO_DEFAULT, CONFIG_DEFAULT, GLOBAL_KEYS, METRICS, STATUS, offerView, publicConfig } from './service.js'
 
@@ -107,45 +106,24 @@ export function afiliadosRouter(manager, af) {
   // --- automação de cada número (config e fluxo; o fluxo roda sempre no painel) ---
 
   r.get('/automacoes', (req, res) => res.json(af.automationsDe(req.dono).map(a => ({ numero: a.name, motor: a.engine, grupoDestino: a.cfg.grupoDestino, pausado: a.cfg.envioPausado, leitores: af.readersOf(a) }))))
-  // --- captação: participantes dos grupos -> convite para o grupo de ofertas ---
+  // --- captação: participantes dos grupos guardados no painel (só captura; nada é enviado) ---
   const cap = af.captacao
-  const CAP_CAMPOS = ['link', 'mensagem', 'respostaSair', 'automatico', 'limiteDia', 'intervaloMin', 'intervaloMax', 'horaInicio', 'horaFim', 'pularAdmins']
-  const jidDoCorpo = req => {
-    const jid = String(req.body?.jid || '')
-    if (!jid) throw Object.assign(new Error('informe o contato em "jid"'), { status: 400 })
-    return jid
-  }
-  r.get('/captacao/:name', async (req, res) => res.json(cap.view(req.params.name)))
-  r.put('/captacao/:name', async (req, res) => {
-    const patch = Object.fromEntries(CAP_CAMPOS.filter(k => req.body?.[k] !== undefined).map(k => [k, req.body[k]]))
-    res.json(await cap.saveCfg(req.params.name, patch))
-  })
-  r.get('/captacao/:name/resumo', async (req, res) => res.json(await cap.resumo(req.params.name)))
-  r.post('/captacao/:name/previa', (req, res) => {
-    const c = cap.cfg(req.params.name)
-    const modelo = req.body?.mensagem ?? c.mensagem
-    const exemplos = [['Ana Paula', 'Promoções do Dia'], ['', 'Achadinhos SP'], ['Carlos 🔥', 'Ofertas Relâmpago']]
-    res.json(exemplos.map(([nome, grupo]) => montaMensagem(modelo, { nome, grupo, link: req.body?.link ?? c.link })))
-  })
   r.get('/captacao/:name/grupos/:jid', async (req, res) => res.json(await cap.participantes(req.params.name, req.params.jid)))
   r.post('/captacao/:name/grupos/:jid/salvar', async (req, res) => res.json(await cap.salvarDoGrupo(req.params.name, req.params.jid, { jids: req.body?.jids })))
   r.get('/captacao/:name/contatos', async (req, res) => res.json(await cap.contatos(req.params.name, req.query)))
-  r.post('/captacao/:name/enviar', async (req, res) => res.json(await cap.enviar(req.params.name, jidDoCorpo(req))))
-  r.post('/captacao/:name/celular', async (req, res) => res.json(await cap.linkCelular(req.params.name, jidDoCorpo(req))))
-  r.post('/captacao/:name/bloquear', async (req, res) => {
-    await cap.bloquear(req.params.name, jidDoCorpo(req))
-    res.json({ ok: true })
-  })
-  r.post('/captacao/:name/desbloquear', async (req, res) => {
-    await cap.desbloquear(req.params.name, jidDoCorpo(req))
-    res.json({ ok: true })
+  r.get('/captacao/:name/contatos.csv', async (req, res) => {
+    res.set('content-type', 'text/csv; charset=utf-8')
+    res.set('content-disposition', `attachment; filename="contatos-${req.params.name}.csv"`)
+    // BOM: o Excel abre os acentos certos
+    res.send(`\uFEFF${await cap.exportar(req.params.name, req.query)}`)
   })
   r.post('/captacao/:name/remover', async (req, res) => {
-    await cap.remover(req.params.name, jidDoCorpo(req))
+    const jid = String(req.body?.jid || '')
+    if (!jid) throw Object.assign(new Error('informe o contato em "jid"'), { status: 400 })
+    await cap.remover(req.params.name, jid)
     res.json({ ok: true })
   })
-  r.post('/captacao/:name/exclusao', async (req, res) => res.json(await cap.excluirNumeros(req.params.name, req.body?.numeros)))
-  r.post('/captacao/:name/limpar-fila', async (req, res) => res.json(await cap.limparFila(req.params.name)))
+  r.post('/captacao/:name/limpar', async (req, res) => res.json(await cap.limpar(req.params.name, req.body?.grupo || null)))
 
   r.get('/automacoes/:name', async (req, res) => res.json(await af.automationView(req.params.name)))
   // corpo: { config: {...parcial}, fluxo: { nodes, links } }
