@@ -10,6 +10,7 @@ import { BUSCA_DEFAULT } from './busca.js'
 import { lerAlertaCupons } from './cupons.js'
 import { MODELOS_SUGERIDOS, legendaModelo } from './ia.js'
 import { PICOS, PRESETS } from './ritmo.js'
+import { EVENTOS, TOLERANCIAS } from './rodizio.js'
 import { AUTO_DEFAULT, CONFIG_DEFAULT, GLOBAL_KEYS, METRICS, STATUS, offerView, publicConfig } from './service.js'
 
 export function afiliadosRouter(manager, af) {
@@ -136,6 +137,22 @@ export function afiliadosRouter(manager, af) {
   // roda o fluxo sem gravar nem postar: { gatilho, texto, fluxo? }
   r.post('/automacoes/:name/fluxo/testar', async (req, res) => res.json(await af.testFlow(req.params.name, req.body || {})))
   r.get('/automacoes/:name/execucoes', async (req, res) => res.json(await af.listRuns(req.params.name, req.query)))
+
+  // --- rodízio: vários números no mesmo grupo, um posta de cada vez ---
+  r.get('/rodizios', async (req, res) => res.json({ tolerancias: TOLERANCIAS, eventos: EVENTOS, grupos: await af.rodizio.list(req.dono) }))
+  r.get('/rodizios/:name', async (req, res) => res.json(await af.rodizio.view(req.params.name)))
+  // corpo: { numeros: ['a', 'b', ...] (ordem da fila), ativo, toleranciaMin }
+  r.put('/rodizios/:name', async (req, res) => res.json(await af.rodizio.save(req.params.name, req.body || {})))
+  r.delete('/rodizios/:name', async (req, res) => {
+    await af.rodizio.remove(req.params.name)
+    res.json({ ok: true })
+  })
+  // troca na mão: { numero } passa a postar agora
+  r.post('/rodizios/:name/usar', async (req, res) => {
+    const numero = String(req.body?.numero || '')
+    af.checkDono(numero, req.dono)
+    res.json(await af.rodizio.usar(req.params.name, numero))
+  })
 
   // --- busca própria (opcional): o painel procura ofertas nas lojas para o número ---
 

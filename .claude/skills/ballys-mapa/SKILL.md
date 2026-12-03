@@ -26,6 +26,7 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
 | `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`), `.github/workflows/ci.yml` | imagem multi-arch, stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
 | `src/afiliados/`, `public/afiliados.js` | plataforma de afiliados: ofertas, métricas por número, ritmo de postagem, telas Início/Ofertas/Automação/Métricas (guia em `docs/plataforma.md`) | — |
+| `src/afiliados/rodizio.js`, `public/rodizio.js` | rodízio de números por grupo: fila de números no mesmo grupo de destino, troca automática quando o da vez cai ou para de responder, histórico (tela Rodízio) | — |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |
 

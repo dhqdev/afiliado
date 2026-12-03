@@ -314,9 +314,11 @@ export class Cupons {
   async postar(name, { auto = false } = {}) {
     const a = this.af.auto(name, { required: false })
     if (!this.af.donoAtivo(name)) throw httpError(409, 'a assinatura venceu: pague em Assinatura para voltar a postar')
-    const inst = this.af.manager.get(name)
-    if (!inst) throw httpError(404, `a conexão "${name}" não existe`)
-    if (inst.status !== 'open') throw httpError(409, `a conexão "${name}" está desconectada`)
+    // no rodízio do grupo, quem posta é o número da vez
+    const quem = this.af.rodizio.postador(name)
+    const inst = this.af.manager.get(quem)
+    if (!inst) throw httpError(404, `a conexão "${quem}" não existe`)
+    if (inst.status !== 'open') throw httpError(409, `a conexão "${quem}" está desconectada`)
     const { st, link, texto } = await this.montar(name)
     const grupo = st.cfg.grupo || a?.cfg.grupoDestino
     if (!grupo) throw httpError(400, 'escolha o grupo aqui ou defina o grupo de destino do número em Automação › Envio')
@@ -337,8 +339,8 @@ export class Cupons {
     const sent = await inst.send(grupo, content)
     st.ultimoPost = { em: new Date().toISOString(), grupo, codigos: assinatura(st.cfg.itens), auto, via, id: sent?.key?.id || null }
     await this.persist(name, st)
-    this.af.count(name, 'postadas')
-    return { ok: true, via, grupo, avisos, texto }
+    this.af.count(inst.name, 'postadas')
+    return { ok: true, via, grupo, avisos, texto, numero: inst.name }
   }
 
   /**

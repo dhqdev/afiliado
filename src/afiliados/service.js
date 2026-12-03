@@ -14,6 +14,7 @@ import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.j
 import { BuscaPropria } from './busca.js'
 import { Cupons } from './cupons.js'
 import { Captacao } from './captacao.js'
+import { Rodizio } from './rodizio.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { MODOS_RITMO, decide, decideStatus, localClock } from './ritmo.js'
@@ -281,6 +282,9 @@ async function comSuaMarca(buf, a) {
   }
 }
 
+/** Quem manda as mensagens da automação: o número da vez no rodízio do grupo, ou o próprio número dono. */
+const quemPosta = (af, a) => (a ? af.rodizio?.postador(a.name) ?? a.name : null)
+
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
 export class Afiliados {
@@ -296,6 +300,8 @@ export class Afiliados {
     this.busca = new BuscaPropria(this)
     this.cupons = new Cupons(this)
     this.captacao = new Captacao(this)
+    // rodízio: vários números no mesmo grupo, um posta de cada vez (rodizio.js)
+    this.rodizio = new Rodizio(this)
     this.counters = new Map()
     this.lastStatus = new Map()
     this.lastCaptureAt = null
@@ -313,6 +319,7 @@ export class Afiliados {
     for (const r of deles) this.configs.set(Number(r.key.slice(1, r.key.indexOf(':'))), normalizeConfig(r.value || {}, CONFIG_DEFAULT))
     await this.loadAutomations()
     await this.busca.load()
+    await this.rodizio.init()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
@@ -327,6 +334,7 @@ export class Afiliados {
 
   async stop() {
     for (const t of this.timers) clearInterval(t)
+    this.rodizio.stop()
     this.cupons.stop()
     await this.flush().catch(() => {})
   }
@@ -421,6 +429,11 @@ export class Afiliados {
     return a || null
   }
 
+  /** Número que manda as mensagens da automação agora: o da vez no rodízio do grupo, ou o próprio número. */
+  posterOf(a) {
+    return quemPosta(this, a)
+  }
+
   /** Números cujos grupos alimentam a automação (vazio = o próprio número). */
   readersOf(a) {
     return a.cfg.leitores?.length ? a.cfg.leitores : [a.name]
@@ -470,6 +483,7 @@ export class Afiliados {
   async deleteAutomation(name) {
     await query('DELETE FROM aff_automations WHERE instance_name = $1', [name])
     this.autos.delete(name)
+    await this.rodizio.remove(name)
   }
 
   async resetFlow(name) {
@@ -936,9 +950,13 @@ export class Afiliados {
     if (!a) return 'escolha um número em Automação e defina o grupo de destino'
     if (!this.donoAtivo(a.name)) return 'a assinatura venceu: pague em Assinatura para voltar a postar'
     if (!a.cfg.grupoDestino) return `informe o grupo de destino de "${a.name}" em Automação`
-    const inst = this.manager.get(a.name)
-    if (!inst) return `a conexão "${a.name}" não existe`
-    if (inst.status !== 'open') return `a conexão "${a.name}" está desconectada`
+    const quem = this.posterOf(a)
+    const inst = this.manager.get(quem)
+    if (!inst) return `a conexão "${quem}" não existe`
+    if (inst.status !== 'open') {
+      const rod = this.rodizio.ligado(a.name)
+      return `a conexão "${quem}" está desconectada${rod && rod.numeros.length > 1 ? ` (o rodízio passa para o próximo da fila depois de ${rod.toleranciaMin} min)` : ''}`
+    }
     return null
   }
 
@@ -1002,7 +1020,8 @@ export class Afiliados {
       if (!manual) await this.markOffer(row.id, 'erro_envio', { error: bloqueio })
       throw httpError(409, bloqueio)
     }
-    const inst = this.manager.get(a.name)
+    // no rodízio, quem posta é o número da vez (a oferta continua sendo da automação do grupo)
+    const inst = this.manager.get(quemPosta(this, a))
     const grupo = a.cfg.grupoDestino
     if (manual) await query("UPDATE aff_offers SET status = 'postando', claimed_at = now(), sent_instance = $2, target_group = $3, queue_next = NULL WHERE id = $1", [row.id, a.name, grupo])
 
@@ -1071,8 +1090,16 @@ export class Afiliados {
     for (const [via, build] of attempts) {
       try {
         const content = await build()
-        const sent = await inst.send(grupo, content)
-        await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null })
+        let sent
+        try {
+          sent = await inst.send(grupo, content)
+        } catch (err) {
+          // erro do WhatsApp ao mandar (não da foto): conta para o rodízio saber que o número não está respondendo
+          this.rodizio?.envioFalhou(inst.name, err.message)
+          throw err
+        }
+        this.rodizio?.envioOk(inst.name)
+        await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null, posted_by: inst.name })
         this.count(inst.name, 'postadas')
         return { ok: true, via: notaCartao && via === 'cartão do link' ? `${via}, ${notaCartao}` : via, oferta: offerView(await this.getOffer(row.id)) }
       } catch (err) {
@@ -1174,7 +1201,7 @@ export class Afiliados {
   /** Posta a oferta no status do número (foto original, ou a do produto, com a legenda). */
   async postStatus(row, a = null) {
     a = a || this.auto(row.sent_instance || row.automation || '', { required: false })
-    const inst = a && this.manager.get(a.name)
+    const inst = a && this.manager.get(quemPosta(this, a))
     if (!inst) return { ok: false, oferta: Number(row.id), erro: 'a oferta não tem número que posta' }
     const caption = row.caption || ''
     // no status do grupo de destino (padrão) ou no status pessoal do número
@@ -1255,12 +1282,12 @@ export class Afiliados {
     return { ok: false, oferta: Number(row.id), erro: erros.join(' | ') || 'a oferta não tem foto' }
   }
 
-  async markOffer(id, status, { error = null, sent_message_id = null } = {}) {
+  async markOffer(id, status, { error = null, sent_message_id = null, posted_by = null } = {}) {
     await query(
       `UPDATE aff_offers SET status = $2, error = $3, sent_message_id = COALESCE($4, sent_message_id),
-         sent_at = CASE WHEN $2 = 'enviada' THEN now() ELSE sent_at END
+         sent_at = CASE WHEN $2 = 'enviada' THEN now() ELSE sent_at END, posted_by = COALESCE($5, posted_by)
        WHERE id = $1`,
-      [id, status, error, sent_message_id]
+      [id, status, error, sent_message_id, posted_by]
     )
   }
 
@@ -1350,6 +1377,8 @@ export class Afiliados {
       const a = this.autos.get(inst.name)
       const papeis = []
       if (a) papeis.push('postador')
+      const rod = this.rodizio.grupoDoNumero(inst.name)
+      if (rod && rod !== inst.name) papeis.push('rodizio')
       if (inst.watchedGroups.size) papeis.push('leitor')
       return {
         name: inst.name,
@@ -1397,8 +1426,9 @@ export class Afiliados {
   async targetGroup(dias = 7, a = null) {
     if (!a?.cfg.grupoDestino) return null
     const grupo = a.cfg.grupoDestino
-    const out = { id: grupo, numero: a.name, nome: null, membros: null, admin: null, entradas: [], saidas: [] }
-    const inst = this.manager.get(a.name)
+    const quem = this.posterOf(a)
+    const out = { id: grupo, numero: quem, nome: null, membros: null, admin: null, entradas: [], saidas: [] }
+    const inst = this.manager.get(quem)
     if (inst?.status === 'open') {
       try {
         const meta = await inst.groupMetadata(grupo)
@@ -1449,9 +1479,16 @@ export class Afiliados {
     }
     for (const a of list) {
       const pre = list.length > 1 ? `${a.name} · ` : ''
-      const inst = this.manager.get(a.name)
-      if (!inst) add(`postador:${a.name}`, false, `${pre}Conexão`, `A conexão "${a.name}" não existe mais.`)
-      else add(`postador:${a.name}`, inst.status === 'open', `${pre}Conexão`, inst.status === 'open' ? `${a.name} conectada` : `${a.name} está desconectada`)
+      const quem = this.posterOf(a)
+      const inst = this.manager.get(quem)
+      if (!inst) add(`postador:${a.name}`, false, `${pre}Conexão`, `A conexão "${quem}" não existe mais.`)
+      else add(`postador:${a.name}`, inst.status === 'open', `${pre}Conexão`, inst.status === 'open' ? `${quem} conectada` : `${quem} está desconectada`)
+      const rod = this.rodizio.ligado(a.name)
+      if (rod) {
+        const prontos = rod.numeros.filter(n => this.manager.get(n)?.status === 'open')
+        const reservas = prontos.filter(n => n !== quem).length
+        add(`rodizio:${a.name}`, reservas > 0, `${pre}Rodízio`, `Postando: ${quem} · ${prontos.length} de ${rod.numeros.length} conectados${reservas ? ` · ${reservas} de reserva` : ' · nenhum de reserva'}`, reservas ? 'ok' : 'aviso')
+      }
 
       if (!a.cfg.grupoDestino) add(`destino:${a.name}`, false, `${pre}Grupo de destino`, 'Escolha o grupo onde as ofertas são postadas.')
       else {
@@ -1532,7 +1569,7 @@ export class Afiliados {
     const texto = problemas.length
       ? `🚨 *Alerta · plataforma de afiliados${numero ? ` · ${numero}` : ''}*\n\n${problemas.join('\n\n')}\n\n_Últimas 24h: ${s.total} capturas · ${s.enviadas} enviadas · ${s.erro_afiliado} erro de afiliado · ${s.erro_envio} erro de envio · ${s.sem_imagem} sem imagem._`
       : null
-    const instancia = numero || this.automationsDe(dono).find(a => this.manager.get(a.name)?.status === 'open')?.name || null
+    const instancia = (numero && this.rodizio.postador(numero)) || this.automationsDe(dono).map(a => this.posterOf(a)).find(n => this.manager.get(n)?.status === 'open') || null
     return { ok: !problemas.length, problemas, texto, numeroAlerta: c.numeroAlerta || null, instancia, ultimas24h: s }
   }
 }

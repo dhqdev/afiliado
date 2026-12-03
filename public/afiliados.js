@@ -30,7 +30,7 @@ const OFFER_STATUS = {
   descartada: ['Descartada', 'muted']
 }
 const STORES = { mercadolivre: ['Mercado Livre', 'ml'], shopee: ['Shopee', 'shp'], amazon: ['Amazon', 'amz'] }
-const ROLES = { postador: 'Postador', leitor: 'Leitor' }
+const ROLES = { postador: 'Postador', rodizio: 'Rodízio', leitor: 'Leitor' }
 const RITMO_TXT = {
   cauteloso: ['Cauteloso', 'Até 40 posts por dia, 25 a 45 min entre eles (9 a 15 nos picos). Para começar e para números novos.'],
   normal: ['Normal', 'Até 60 posts por dia, 13 a 27 min (6 a 11 nos picos). Para números aquecidos, depois de 1 a 2 semanas sem aviso.'],
@@ -304,7 +304,8 @@ function healthLink(chave) {
     tags: '#/automacao/contas',
     leitores: '#/automacao/grupos',
     fluxo: '#/fluxo',
-    status: '#/automacao/status'
+    status: '#/automacao/status',
+    rodizio: '#/rodizio'
   })[k]
   return to ? `${to}${num ? `?n=${enc(num)}` : ''}` : ''
 }

@@ -1,7 +1,7 @@
 // Painel Afiliado: JS puro, sem build, no visual do Planejai (menu lateral ligado à barra de cima, Bolinho no canto,
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
-/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow,
+/* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow, renderRodizio, updateRodizio,
    applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons, openParticipantes */
 /* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
@@ -111,6 +111,7 @@ const ICON = {
   phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 18.5h2',
   ext: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  rotate: 'M4 12a8 8 0 0 1 13.7-5.7L20 8.6M20 3.6v5h-5M20 12a8 8 0 0 1-13.7 5.7L4 15.4M4 20.4v-5h5',
   ticket: 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4zM14 5v2M14 11v2M14 17v2'
 }
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.chevron}"/></svg>`
@@ -349,6 +350,7 @@ async function tick() {
   await refreshInstances()
   if (route.view === 'instances') updateList()
   if (route.view === 'overview') updateOverview()
+  if (route.view === 'rodizio') updateRodizio().catch(() => {})
   paintFrameLinks()
   if (route.view === 'instance') {
     const inst = instances.find(i => i.name === route.name)
@@ -444,6 +446,7 @@ async function liveRefresh(tipos) {
     return
   }
   if (tipos.has('numero')) await tick()
+  else if (tipos.has('rodizio') && route.view === 'rodizio') await updateRodizio()
   if (!tipos.has('ofertas') && !tipos.has('fluxo')) return
   if ($('#modal')?.open) return
   if (route.view === 'overview') {
@@ -566,6 +569,7 @@ function parseRoute() {
   if (first === 'numeros' || !isGlobal()) return { view: 'instances' }
   if (first === 'ofertas') return { view: 'offers' }
   if (first === 'cupons') return { view: 'cupons' }
+  if (first === 'rodizio') return { view: 'rodizio' }
   if (first === 'metricas' && parts[1]) return { view: 'metrics', name: parts[1] }
   if (first === 'automacao') {
     if (query.get('n')) pickNum(query.get('n'))
@@ -589,13 +593,14 @@ const MAIN_NAV = [
   { view: 'offers', to: '#/ofertas', label: 'Ofertas', icon: 'tag', af: true },
   { view: 'instances', to: '#/numeros', label: 'Números', icon: 'phone' },
   { view: 'automation', to: '#/automacao', label: 'Automação', icon: 'flow', af: true },
+  { view: 'rodizio', to: '#/rodizio', label: 'Rodízio', icon: 'rotate', af: true, rail: true },
   { view: 'flow', to: '#/fluxo', label: 'Fluxo', icon: 'nodes', af: true, rail: true },
   { view: 'cupons', to: '#/cupons', label: 'Cupons', icon: 'ticket', af: true, rail: true },
   { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true, admin: true },
   { view: 'clientes', to: '#/clientes', label: 'Clientes', icon: 'users', rail: true, admin: true },
   { view: 'assinatura', to: '#/assinatura', label: 'Assinatura', icon: 'key', rail: true, cliente: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', cupons: 'Cupons', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', cupons: 'Cupons', rodizio: 'Rodízio', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
 const navItems = () => MAIN_NAV.filter(n => (!n.af || isGlobal()) && (!n.admin || isAdmin()) && (!n.cliente || isCliente()))
 
 function paintNav() {
@@ -632,7 +637,7 @@ function paintFrameLinks() {
 function markNav() {
   const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view === 'venda' ? 'clientes' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'cupons', 'clientes', 'assinatura'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -656,7 +661,7 @@ function markNav() {
     title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
     back = route.sub ? `#/bots/${route.sec}` : '#/bots'
   } else if (route.view === 'venda') back = '#/clientes'
-  else if (['guide', 'settings', 'bots', 'flow', 'cupons', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
+  else if (['guide', 'settings', 'bots', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -685,6 +690,7 @@ function renderMore() {
     ${isGlobal() ? `<div><h4>Números</h4><div class="more-grid">
       ${tile('href="#/numeros"', 'phone', 'Meus números')}
       ${tile('data-more="new"', 'plus', 'Novo número')}
+      ${tile('href="#/rodizio"', 'rotate', 'Rodízio')}
       ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
       ${tile('href="#/cupons"', 'ticket', 'Cupons')}
       ${isAdmin() ? tile('href="#/bots"', 'bot', 'Bots') : ''}
@@ -740,6 +746,7 @@ async function render() {
     else if (route.view === 'bots') await renderBots(prev)
     else if (route.view === 'flow') await renderFlow(prev)
     else if (route.view === 'cupons') await renderCupons()
+    else if (route.view === 'rodizio') await renderRodizio()
     else if (route.view === 'metrics') await renderMetrics()
     else if (route.view === 'clientes') await renderClientes()
     else if (route.view === 'venda') await renderVenda()

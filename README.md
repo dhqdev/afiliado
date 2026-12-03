@@ -52,6 +52,7 @@ Quem cuida de tudo é o **Bolinho**, o mascote de boné roxo: ele avisa quando u
 | **Início** | enviadas, na fila, capturadas e recebidas no período, o quadro **Saúde** da automação e um resumo por número |
 | **Ofertas** | a fila inteira com a prévia no formato do WhatsApp; postar agora, postar no status, descartar e reenfileirar |
 | **Números** | as conexões (QR ou código de pareamento), os grupos de cada número com a chave **Acompanhar** e as **Métricas**: envios, mensagens recebidas, entradas e saídas nos grupos e ofertas |
+| **Rodízio** | vários números no mesmo grupo, um posta de cada vez: quando o da vez cai ou para de responder, o próximo da fila assume sozinho; mostra quem posta agora, a última queda e o histórico, para cada grupo |
 | **Automação** | número que posta, grupo de destino, ritmo e horário, tags e chaves de afiliado, cookies das contas, status do WhatsApp e alerta diário |
 
 ## Como funciona

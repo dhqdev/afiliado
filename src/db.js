@@ -362,6 +362,30 @@ const migrations = [
   `
   DELETE FROM aff_settings WHERE key LIKE 'captacao:%';
   DELETE FROM cap_contatos WHERE grupo_jid IS NULL;
+  `,
+  // 19: rodízio de números por grupo: uma fila de números que se revezam no mesmo grupo de destino
+  // (quando o da vez cai ou para de responder, o próximo assume), o histórico do rodízio e quem postou cada oferta
+  `
+  CREATE TABLE IF NOT EXISTS aff_rodizios (
+    automation     TEXT PRIMARY KEY,
+    ativo          BOOLEAN NOT NULL DEFAULT true,
+    numeros        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    atual          TEXT,
+    atual_desde    TIMESTAMPTZ,
+    tolerancia_min INTEGER NOT NULL DEFAULT 60,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS aff_rodizio_eventos (
+    id         BIGSERIAL PRIMARY KEY,
+    automation TEXT NOT NULL,
+    numero     TEXT,
+    tipo       TEXT NOT NULL,
+    detalhe    TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS aff_rodizio_eventos_idx ON aff_rodizio_eventos (automation, id DESC);
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS posted_by TEXT;
   `
 ]
 

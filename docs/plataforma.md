@@ -86,6 +86,28 @@ As ofertas antigas não são migradas: a fila nova começa vazia e enche com as 
 
 Em **Fluxo** fica o caminho das ofertas de cada número, já pronto: captura nos grupos acompanhados, troca dos links, fila, postagem no ritmo e a checagem das 23:30, que manda o alerta no WhatsApp se algo precisa de atenção. Dá para ajustar cada passo e testar com uma mensagem de exemplo sem postar nada.
 
+## Rodízio de números (vários números no mesmo grupo)
+
+Na tela **Rodízio** cada grupo de destino tem a sua **fila de números**. Todos ficam no mesmo grupo, mas só um posta de cada vez (o "da vez"): as ofertas, o status, os cupons e os alertas saem por ele.
+
+```
+grupo Achados  ·  fila:  [ principal ]  reserva1  reserva2  reserva3      principal = posta agora
+                              │ caiu e não voltou em 60 min
+                              ▼
+                         principal  [ reserva1 ]  reserva2  reserva3      reserva1 assume sozinho
+```
+
+- **Quando troca:** deslogado, bloqueado pelo WhatsApp ou desligado no painel troca **na hora**. Caiu e está reconectando, ou os envios estão falhando, espera o tempo escolhido no grupo (padrão **60 min**; dá para escolher de 5 min a 4 h) para dar chance de ele voltar. Assume o próximo **conectado** logo abaixo na fila (e depois volta para o começo).
+- **Reconexão:** quem cai continua na fila. A reconexão de sempre tenta religar sozinha e, se o número ficar desconectado com a sessão salva, o rodízio tenta conectar de novo depois de 2 min e a cada 20 min. Deslogado precisa ler o QR de novo (botão **Conectar** na fila).
+- **O que a tela mostra:** quem posta agora e desde quando, o aviso "o próximo assume em X min" quando o da vez está com problema, a última troca, a última queda, o tempo de troca, cada número da fila (conectado ou não, se está no grupo e se é admin, posts de hoje, última queda) e o **histórico** (começou, caiu, voltou, troca automática ou manual, envio falhando, sem reserva).
+- **Ações:** adicionar número, subir/descer na fila, tirar da fila, **Usar agora** (troca na mão) e ligar/desligar o rodízio do grupo.
+- **Alerta:** a cada troca (e quando não sobra nenhum número de reserva), o painel manda uma mensagem para o número de alerta (Automação › Captura e alertas).
+- **Vários grupos ao mesmo tempo:** **Novo grupo** escolhe o número principal, o grupo de destino e de quais números vêm as ofertas. Cada grupo tem a sua fila de números, a sua fila de ofertas e o seu ritmo. Um número fica em um grupo só.
+
+O ritmo, o fluxo e a fila de ofertas do grupo continuam sendo os do número principal (em **Automação**, com ele escolhido no topo); o rodízio só decide qual número manda. Os números da fila precisam estar no grupo (e ser admin, se só admins postam): a fila avisa "Fora do grupo" ou "Não é admin". Se o número principal também é o único que lê os grupos de ofertas, as capturas param quando ele cai: use um número leitor separado (em **Envio › De onde vêm as ofertas**).
+
+Código em `src/afiliados/rodizio.js` (tabelas `aff_rodizios` e `aff_rodizio_eventos`; `aff_offers.posted_by` guarda qual número postou) e `public/rodizio.js`.
+
 ## Captação (números de quem está nos grupos)
 
 Em **Automação › Grupos**, o botão **Participantes** mostra quem está num grupo (com o nome que o número conhece) e guarda os escolhidos. Em **Automação › Captação** ficam os contatos separados por grupo, com busca, **Copiar números** e **Baixar planilha** (CSV com número, nome, grupo e admin). Grupos que escondem o número guardam só o nome.

@@ -518,7 +518,7 @@ export class Run {
         if (!para) return { stop: true, nota: 'sem destino (defina o número de alerta em Ajustes)' }
         if (!texto) return { stop: true, nota: 'texto vazio' }
         if (this.teste) return { item, nota: `teste: mandaria para ${para}` }
-        await af.sendText(a.name, para, texto)
+        await af.sendText(af.posterOf(a), para, texto)
         return { item, nota: `enviada para ${para}` }
       }
 
