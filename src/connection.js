@@ -25,6 +25,17 @@ export function backoffDelay(attempt, t = WA_TIMINGS) {
   return Math.round(base * (0.8 + Math.random() * 0.4))
 }
 
+/**
+ * Espera antes de tentar de novo um número bloqueado (403). O primeiro bloqueio espera `horas`; cada bloqueio
+ * seguido (o anterior foi há menos de 48 h) dobra a espera, até 24 h. Insistir logo num número bloqueado só
+ * prolonga o bloqueio.
+ */
+export const BLOQUEIO_SEGUIDO_MS = 48 * 3600_000
+export function esperaBloqueio(vezes, horas = 3) {
+  const h = Math.min(24, Math.max(1, horas) * 2 ** Math.max(0, vezes - 1))
+  return h * 3600_000
+}
+
 /** Ping do WhatsApp (w:p): true se o servidor respondeu dentro do prazo. */
 export async function pingSocket(sock, timeoutMs) {
   try {

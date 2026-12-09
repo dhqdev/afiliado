@@ -3,7 +3,7 @@
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
 /* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow, renderRodizio, updateRodizio,
    applyMarca, renderClientes, renderVenda, renderAssinatura, renderCupons, openParticipantes */
-/* exported currentNum, noNumber, saveBadge, updateCard, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
+/* exported statusDe, workspace, currentNum, noNumber, saveBadge, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker, setSession */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const KEY = 'ballys.apikey'
@@ -16,6 +16,14 @@ const STATUS = {
   connecting: { label: 'Conectando', desc: 'Abrindo a conexão com o WhatsApp. Leva alguns segundos.' },
   close: { label: 'Desconectado', desc: 'Pausado ou caiu. As credenciais continuam salvas: é só conectar de novo, sem QR.' },
   logged_out: { label: 'Deslogado', desc: 'O aparelho foi removido do WhatsApp. Para voltar, é preciso ler um QR novo.' }
+}
+/** Status para mostrar: o bloqueado pelo WhatsApp aparece como tal, com a hora em que tenta de novo sozinho. */
+function statusDe(i) {
+  if (i?.bloqueadoAte) {
+    const hora = new Date(i.bloqueadoAte).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    return { label: `Bloqueado · volta às ${hora}`, desc: `O WhatsApp bloqueou este número. A sessão continua salva e ele tenta conectar de novo sozinho às ${hora}; no rodízio, o próximo da fila posta enquanto isso.` }
+  }
+  return STATUS[i?.status] || { label: i?.status, desc: '' }
 }
 
 // aparência fixa (roxo do Bolinho, nome "Afiliado"); no aparelho ficam só o tema, as explicações, o boné e a atualização
@@ -192,12 +200,65 @@ function paintMascots() {
   $('#top-mascote').innerHTML = bolinho('idle', 44, { crop: true })
 }
 
-/** Troca claro/escuro na hora (o automático passa a ser o contrário do que está na tela). */
-function toggleTheme() {
-  savePrefs({ theme: darkNow() ? 'light' : 'dark' })
-  if (route.view === 'settings') renderSettings()
+/** Troca claro/escuro (o automático passa a ser o contrário do que está na tela), pintando a tela a partir do botão. */
+function toggleTheme(e) {
+  paintTheme(e?.currentTarget || e?.target, () => {
+    savePrefs({ theme: darkNow() ? 'light' : 'dark' })
+    if (route.view === 'settings') renderSettings()
+  })
 }
 $$('[data-theme-toggle]').forEach(b => b.addEventListener('click', toggleTheme))
+
+/** Mancha de tinta: um círculo de borda ondulada (raio r em volta de x,y), para o clip-path. */
+function paintBlob(x, y, r, phase) {
+  const pts = []
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2
+    const k = 1 + 0.07 * Math.sin(a * 5 + phase) + 0.04 * Math.sin(a * 9 - phase * 1.7)
+    pts.push(`${(x + Math.cos(a) * r * k).toFixed(1)}px ${(y + Math.sin(a) * r * k).toFixed(1)}px`)
+  }
+  return `polygon(${pts.join(',')})`
+}
+
+/**
+ * Troca de tema com a tinta nova se espalhando a partir de onde você tocou, como uma mancha que cobre a tela.
+ * Usa a View Transition do navegador; sem ela, pinta uma camada por cima com a cor de fundo nova. Quem pediu
+ * menos animação no sistema troca na hora.
+ */
+function paintTheme(from, change) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return change()
+  const r = from?.getBoundingClientRect?.()
+  const x = r && r.width ? r.left + r.width / 2 : innerWidth - 40
+  const y = r && r.height ? r.top + r.height / 2 : 30
+  // a borda ondula até 11% para dentro: o raio final cobre o canto mais longe mesmo assim
+  const end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) / 0.89 + 24
+  const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+  const frames = Array.from({ length: 16 }, (_, i) => {
+    const t = i / 15
+    return { clipPath: paintBlob(x, y, end * ease(t), t * 5) }
+  })
+  const timing = { duration: 780, easing: 'linear' }
+  if (document.startViewTransition) {
+    document.documentElement.classList.add('painting')
+    const vt = document.startViewTransition(change)
+    vt.ready.then(() => document.documentElement.animate(frames, { ...timing, pseudoElement: '::view-transition-new(root)' })).catch(() => {})
+    vt.finished.finally(() => document.documentElement.classList.remove('painting'))
+    return
+  }
+  const layer = document.createElement('div')
+  layer.className = 'theme-paint'
+  layer.style.background = darkNow() ? '#fafafa' : '#111111'
+  document.body.append(layer)
+  let done = false
+  const apply = () => {
+    if (!done) change()
+    done = true
+  }
+  layer.animate(frames, timing).finished.then(() => {
+    apply()
+    return layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out' }).finished
+  }).catch(apply).finally(() => layer.remove())
+}
 
 function savePrefs(patch) {
   prefs = { ...prefs, ...patch }
@@ -251,7 +312,7 @@ async function loadSystem(force = false) {
     return
   }
   paintFrameLinks()
-  if (route.view === 'overview') paintUpdate()
+  paintUpdate()
   if (route.view === 'more') renderMore()
 }
 
@@ -261,7 +322,7 @@ const fmtWhen = d => {
   return Number.isNaN(t) ? '' : new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Cartão "Atualizações" do Início: sempre o mesmo elemento, para não perder o que você digitou quando a tela repinta. */
+/** Cartão "Atualizações" (em Ajustes): sempre o mesmo elemento, para não perder o que você digitou quando a tela repinta. */
 let updEl = null
 function updateCard() {
   if (!updEl) {
@@ -309,12 +370,38 @@ function paintUpdate() {
     paintUpdate()
     toast(sys?.updateAvailable ? 'Tem versão nova' : sys?.updateAvailable === false ? 'Já está na versão mais nova' : 'Não deu para comparar as versões')
   })
-  $('#upd-go').addEventListener('click', runUpdate)
+  $('#upd-go').addEventListener('click', quickUpdate)
+}
+
+/**
+ * Botão "Atualizar" da barra de cima: um toque e já atualiza. Com versão nova, vai direto; já em dia, confere de
+ * novo e só pergunta se quer reiniciar mesmo assim. Sem o webhook do Portainer, abre o cartão para configurar.
+ */
+let updating = false
+async function quickUpdate() {
+  if (updating) return
+  updating = true
+  try {
+    if (!sys?.updateAvailable) await loadSystem(true)
+    if (!sys) return toast('Não deu para conferir a versão agora. Tente de novo em instantes.')
+    if (!sys.update.configured) return openUpdateSetup()
+    if (!sys.updateAvailable && !confirm('Já está na versão mais nova. Reiniciar o painel mesmo assim? Os números voltam sozinhos em uns 30 segundos, sem ler QR.')) return
+    await runUpdate()
+  } finally {
+    updating = false
+  }
+}
+
+/** Sem o webhook do Portainer não dá para atualizar pelo painel: mostra o cartão de atualização numa janela. */
+function openUpdateSetup() {
+  openModal('Atualizações', '<p class="muted">Para o botão Atualizar funcionar, cole o webhook do Portainer abaixo (uma vez só).</p><div id="upd-modal"></div>')
+  const card = updateCard()
+  $('#upd-modal').replaceWith(card)
+  paintUpdate()
 }
 
 /** Pede a atualização ao Portainer e espera o servidor voltar com a versão nova para recarregar a tela. */
 async function runUpdate() {
-  if (!confirm('Atualizar agora? O painel e os números ficam fora por uns 30 segundos e voltam sozinhos, sem ler QR.')) return
   const before = await fetch('/health').then(r => r.json()).catch(() => ({}))
   try {
     await api('/system/update', { method: 'POST' })
@@ -537,7 +624,7 @@ async function atualizarTudo() {
   await render()
 }
 
-// abas que antes ficavam dentro de cada número e agora moram na Automação ou em Bots
+// abas que antes ficavam dentro de cada número e agora moram na Automação
 const OLD_TABS = { grupos: 'grupos', status: 'status', comportamento: 'comportamento', webhook: 'webhook', websocket: 'websocket', proxy: 'comportamento' }
 
 function parseRoute() {
@@ -560,7 +647,6 @@ function parseRoute() {
     if (tab && isGlobal()) {
       pickNum(parts[1])
       if (OLD_TABS[tab]) return { redirect: `#/automacao/${OLD_TABS[tab]}` }
-      if (tab === 'openai') return { redirect: `#/bots/openai${parts[3] ? `/${enc(parts[3])}` : ''}` }
       if (tab === 'metricas') return { redirect: `#/metricas/${enc(parts[1])}` }
     }
     return { view: 'instance', name: parts[1] }
@@ -579,7 +665,6 @@ function parseRoute() {
     if (query.get('n')) pickNum(query.get('n'))
     return { view: 'flow' }
   }
-  if (first === 'bots') return { view: 'bots', sec: parts[1] || null, sub: parts[2] || null }
   return { view: 'overview' }
 }
 
@@ -596,11 +681,10 @@ const MAIN_NAV = [
   { view: 'rodizio', to: '#/rodizio', label: 'Rodízio', icon: 'rotate', af: true, rail: true },
   { view: 'flow', to: '#/fluxo', label: 'Fluxo', icon: 'nodes', af: true, rail: true },
   { view: 'cupons', to: '#/cupons', label: 'Cupons', icon: 'ticket', af: true, rail: true },
-  { view: 'bots', to: '#/bots', label: 'Bots', icon: 'bot', af: true, rail: true, admin: true },
   { view: 'clientes', to: '#/clientes', label: 'Clientes', icon: 'users', rail: true, admin: true },
   { view: 'assinatura', to: '#/assinatura', label: 'Assinatura', icon: 'key', rail: true, cliente: true }
 ]
-const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', cupons: 'Cupons', rodizio: 'Rodízio', bots: 'Bots', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
+const VIEW_TITLE = { overview: 'Início', offers: 'Ofertas', instances: 'Números', automation: 'Automação', flow: 'Fluxo', cupons: 'Cupons', rodizio: 'Rodízio', metrics: 'Métricas', guide: 'Guia', settings: 'Ajustes', more: 'Mais', clientes: 'Clientes', venda: 'Marca e venda', assinatura: 'Assinatura' }
 const navItems = () => MAIN_NAV.filter(n => (!n.af || isGlobal()) && (!n.admin || isAdmin()) && (!n.cliente || isCliente()))
 
 function paintNav() {
@@ -626,18 +710,36 @@ function paintFrameLinks() {
   const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
       <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
     ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}
-    ${isAdmin() && sys?.updateAvailable ? `<a class="frame-link frame-update" href="#/?atualizar" title="Tem versão nova do painel">${icon('download')}<span class="label">Atualizar</span></a>` : ''}`
+    ${isAdmin() ? `<button type="button" class="frame-link frame-upd${sys?.updateAvailable ? ' frame-update' : ''}" data-upd title="${esc(updTitle())}">${icon('download')}<span class="label">Atualizar</span>${sys?.updateAvailable ? '<i class="dot-new"></i>' : ''}</button>` : ''}`
+  const top = $('#top-upd')
+  if (top) {
+    top.hidden = !isAdmin()
+    top.classList.toggle('has-new', !!sys?.updateAvailable)
+    top.title = updTitle()
+  }
   if (box.dataset.html !== html) {
     box.innerHTML = html
     box.dataset.html = html
   }
 }
 
+/** Dica do botão Atualizar: o que vai acontecer ao tocar. */
+function updTitle() {
+  if (!sys) return 'Atualizar o painel'
+  if (!sys.update?.configured) return 'Atualizar o painel (falta o webhook do Portainer)'
+  if (sys.updateAvailable) return `Tem versão nova (${shortRev(sys.latest?.revision)}): toque para atualizar agora`
+  return `Atualizar o painel (instalada: ${shortRev(sys.current?.revision) || 'sem a informação'})`
+}
+$('#frame-links').addEventListener('click', e => {
+  if (e.target.closest('[data-upd]')) quickUpdate()
+})
+$('#top-upd')?.addEventListener('click', quickUpdate)
+
 /** Acende o item da tela aberta, ajusta o título e a seta de voltar do celular. */
 function markNav() {
   const v = route.view === 'instance' ? 'instances' : route.view === 'metrics' ? 'overview' : route.view === 'venda' ? 'clientes' : route.view
   for (const a of $$('#nav a, #tabbar .tab')) {
-    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'bots', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(v))
+    const on = a.dataset.view === v || (a.dataset.view === 'more' && ['guide', 'settings', 'more', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(v))
     a.classList.toggle('active', on)
     if (on) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
@@ -657,11 +759,8 @@ function markNav() {
   } else if (route.view === 'automation' && route.sec) {
     title = AUTO_SECTIONS.flatMap(g => g.items).find(t => t[0] === route.sec)?.[1] || title
     back = '#/automacao'
-  } else if (route.view === 'bots' && route.sec) {
-    title = BOT_SECTIONS[0].items.find(t => t[0] === route.sec)?.[1] || title
-    back = route.sub ? `#/bots/${route.sec}` : '#/bots'
   } else if (route.view === 'venda') back = '#/clientes'
-  else if (['guide', 'settings', 'bots', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
+  else if (['guide', 'settings', 'flow', 'cupons', 'rodizio', 'clientes', 'assinatura'].includes(route.view)) back = '#/mais'
   $('#top-title').textContent = title
   $('#top-back').hidden = !back
   $('#top-mascote').hidden = !!back
@@ -693,8 +792,7 @@ function renderMore() {
       ${tile('href="#/rodizio"', 'rotate', 'Rodízio')}
       ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
       ${tile('href="#/cupons"', 'ticket', 'Cupons')}
-      ${isAdmin() ? tile('href="#/bots"', 'bot', 'Bots') : ''}
-      ${isAdmin() ? tile('href="#/?atualizar"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar') : ''}
+      ${isAdmin() ? tile('data-more="update"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar') : ''}
     </div></div>` : ''}
     ${isAdmin() ? `<div><h4>Clientes</h4><div class="more-grid">
       ${tile('href="#/clientes"', 'users', 'Clientes')}
@@ -707,8 +805,10 @@ function renderMore() {
     const b = e.target.closest('[data-more]')
     if (!b) return
     const act = b.dataset.more
-    if (act === 'theme') { toggleTheme(); renderMore() } else if (act === 'new') openCreate()
+    if (act === 'theme') paintTheme(b, () => { savePrefs({ theme: darkNow() ? 'light' : 'dark' }); renderMore() })
+    else if (act === 'new') openCreate()
     else if (act === 'logout') logoutPanel()
+    else if (act === 'update') quickUpdate()
     else if (act === 'install' && installEvent) {
       installEvent.prompt()
       await installEvent.userChoice.catch(() => {})
@@ -743,7 +843,6 @@ async function render() {
     else if (route.view === 'overview') await renderOverview()
     else if (route.view === 'offers') await renderOffers()
     else if (route.view === 'automation') await renderAutomation(prev)
-    else if (route.view === 'bots') await renderBots(prev)
     else if (route.view === 'flow') await renderFlow(prev)
     else if (route.view === 'cupons') await renderCupons()
     else if (route.view === 'rodizio') await renderRodizio()
@@ -858,7 +957,7 @@ function renderInstances() {
       <div id="momo-say"></div>
       <div id="grid" class="nlist"></div>
       <div id="empty" class="empty" hidden></div>
-      ${isGlobal() && instances.length ? hint('Aqui fica só a conexão. Grupos, status do WhatsApp e o comportamento de cada número estão em <a href="#/automacao">Automação</a>; os bots, em <a href="#/bots">Bots</a>.') : ''}
+      ${isGlobal() && instances.length ? hint('Aqui fica só a conexão. Grupos, status do WhatsApp e o comportamento de cada número estão em <a href="#/automacao">Automação</a>.') : ''}
     </section>`
   $('#btn-new')?.addEventListener('click', openCreate)
   $('#grid').addEventListener('click', onCardClick)
@@ -899,7 +998,7 @@ function avatar(i, cls = '') {
 
 /** Um número na lista: quem é, se está conectado e o botão que importa agora (conectar ou ver o QR). */
 function card(i) {
-  const st = STATUS[i.status] || { label: i.status }
+  const st = statusDe(i)
   const err = i.lastError && i.status !== 'open'
   const busy = i.status === 'qr' || i.status === 'connecting'
   const sub = i.phone ? `+${i.phone}${i.profileName ? ` · ${i.profileName}` : ''}` : 'Ainda não pareado'
@@ -930,7 +1029,7 @@ async function onCardClick(e) {
 }
 
 async function deleteInstance(name) {
-  if (!confirm(`Excluir "${name}"? Isso desloga o número e apaga as configurações, contatos e bots dele. Não tem volta.`)) return false
+  if (!confirm(`Excluir "${name}"? Isso desloga o número e apaga as configurações e os contatos dele. Não tem volta.`)) return false
   await api(`/instances/${enc(name)}`, { method: 'DELETE' })
   toast('Número excluído')
   await refreshInstances()
@@ -1069,7 +1168,7 @@ async function renderInstance() {
       <a class="link-card" href="#/metricas/${enc(inst.name)}">${icon('chart')}<span><b>Métricas</b><small>O que ele fez por dia</small></span>${icon('chevron')}</a>
     </div>
     <div class="card danger-zone"><div class="card-title"><b>Excluir número</b></div>
-      ${hint('Desloga o número e apaga as configurações, contatos e bots dele. Não tem volta.')}
+      ${hint('Desloga o número e apaga as configurações e os contatos dele. Não tem volta.')}
       <div class="row-end"><button class="danger small" id="btn-delete">${icon('trash')}Excluir</button></div></div>` : ''}
   </section>`
   updateSideHead(inst)
@@ -1081,11 +1180,11 @@ async function renderInstance() {
 function updateSideHead(inst) {
   const el = $('#ihead')
   if (!el) return
-  const st = STATUS[inst.status] || { label: inst.status }
+  const st = statusDe(inst)
   const busy = inst.status === 'qr' || inst.status === 'connecting'
   // na página do número, o cartão da conexão já tem o botão
   const act = inst.status === 'open' || busy || route.view === 'instance' ? '' : `<button class="small" data-ihead="connect">${icon('zap')}Conectar</button>`
-  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.profilePicUrl}|${act}`
+  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.profilePicUrl}|${act}|${inst.bloqueadoAte}`
   if (el.dataset.key === key) return
   el.dataset.key = key
   el.innerHTML = `${avatar(inst, 'lg')}<div class="who grow"><b>${esc(inst.name)}</b><small>${inst.phone ? `+${esc(inst.phone)}` : 'Ainda não pareado'}${inst.profileName ? ` · ${esc(inst.profileName)}` : ''}</small>
@@ -1105,48 +1204,11 @@ function updateSideHead(inst) {
 const paneHead = (title, desc, extra = '') =>
   `<div class="pane-head"><div><h2>${title}</h2>${desc ? hint(desc) : ''}</div>${extra}</div>`
 
-// --- campos de formulário (mesmo jeito para configurações, eventos e bots) ---
+// --- campos de formulário (mesmo jeito para configurações e eventos) ---
 
 const toggleRow = (name, label, help, checked, extra = '') =>
   `<label class="trow ${extra}"><span class="trow-text"><b>${label}</b>${help ? `<small class="hint">${help}</small>` : ''}</span>
     <input type="checkbox" class="switch" name="${esc(name)}" ${checked ? 'checked' : ''}></label>`
-
-function fieldHtml(f, value, { hasSecret = false, creds = [] } = {}) {
-  const name = esc(f.key)
-  const label = `${esc(f.label)}${f.required ? ' *' : ''}`
-  const ph = f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''
-  const help = f.help ? hint(esc(f.help)) : ''
-  if (f.type === 'toggle') return toggleRow(f.key, esc(f.label), f.help ? esc(f.help) : '', !!value)
-  let input
-  if (f.type === 'select') {
-    input = `<select name="${name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(value ?? f.options[0][0]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
-  } else if (f.type === 'creds') {
-    input = `<select name="${name}"><option value="">Escolha…</option>${creds.map(c => `<option value="${c.id}" ${Number(value) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
-  } else if (f.type === 'textarea' || f.type === 'list') {
-    const v = Array.isArray(value) ? value.join('\n') : value ?? ''
-    input = `<textarea name="${name}" rows="${f.type === 'list' ? 2 : 3}" ${ph}>${esc(v)}</textarea>`
-  } else if (f.type === 'secret') {
-    input = `<input name="${name}" type="password" autocomplete="new-password" placeholder="${hasSecret ? '•••••••• salva (vazio = manter)' : esc(f.placeholder || '')}">`
-  } else if (f.type === 'number') {
-    input = `<input name="${name}" type="number" min="0" inputmode="numeric" value="${esc(value ?? '')}" ${ph}>`
-  } else {
-    input = `<input name="${name}" value="${esc(value ?? '')}" ${ph} autocomplete="off" autocapitalize="off">`
-  }
-  return `<label class="field"><span>${label}</span>${input}${help}</label>`
-}
-
-function readFields(form, fields) {
-  const out = {}
-  for (const f of fields) {
-    const el = form.elements[f.key]
-    if (!el) continue
-    if (f.type === 'toggle') out[f.key] = el.checked
-    else if (f.type === 'number') out[f.key] = el.value === '' ? 0 : Number(el.value)
-    else if (f.type === 'list') out[f.key] = el.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean)
-    else out[f.key] = f.type === 'textarea' ? el.value : el.value.trim()
-  }
-  return out
-}
 
 /** Liga o envio do formulário: desabilita o botão, mostra erro em toast. */
 function onSubmit(form, fn) {
@@ -1178,11 +1240,11 @@ const DASH_ACTIONS = {
 function updateDashboard(inst) {
   const box = $('#dash-status')
   if (!box) return
-  const st = STATUS[inst.status] || { label: inst.status, desc: '' }
+  const st = statusDe(inst)
   const connected = inst.status === 'open'
   const busy = inst.status === 'qr' || inst.status === 'connecting'
   const acts = [!connected && !busy && 'connect', (connected || busy) && 'restart', (connected || busy) && 'disconnect', (inst.phone || connected) && 'logout'].filter(Boolean)
-  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.lastError}|${inst.profilePicUrl}`
+  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.lastError}|${inst.profilePicUrl}|${inst.bloqueadoAte}`
   if (box.dataset.key === key) return
   box.dataset.key = key
   box.innerHTML = `
@@ -1257,7 +1319,7 @@ function updateDashboard(inst) {
 const SETTINGS_INFO = [
   ['rejectCall', 'Rejeitar ligações', 'Recusa chamadas de voz e vídeo na hora. Use com a mensagem abaixo para avisar o cliente que o atendimento é por texto.'],
   ['msgCall', 'Mensagem ao rejeitar', 'Enviada para quem ligou (só com "Rejeitar ligações" ligado). Em branco = não envia.', 'text'],
-  ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para o webhook nem para os bots. Os grupos acompanhados continuam sendo capturados.'],
+  ['groupsIgnore', 'Ignorar grupos', 'Mensagens de grupos não vão para o webhook. Os grupos acompanhados continuam sendo capturados.'],
   ['alwaysOnline', 'Sempre online', 'Fica "online" o tempo todo. ⚠ Nenhuma pessoa fica online 24h: deixe desligado para o número parecer humano; o número entra online só enquanto envia.', 'warn'],
   ['readMessages', 'Marcar mensagens como lidas', 'Os tiques azuis aparecem alguns segundos depois de a mensagem chegar, como se alguém tivesse aberto a conversa. Ajuda o número a parecer usado de verdade.'],
   ['readStatus', 'Ver status dos contatos', 'Marca como vistos os status (stories) dos contatos, alguns segundos ou minutos depois de saírem, como quem passa pelos stories. Desligado é mais discreto.'],
@@ -1439,208 +1501,6 @@ async function tabEvents(kind, inst, pane) {
     await api(`/instances/${enc(inst.name)}/events`, { method: 'PUT', body: { [kind]: body } })
     $('#ev-result').innerHTML = ''
     toast(`${k.title} salvo`)
-  })
-}
-
-// --- Integrações › Bot OpenAI ---
-
-const SESSION_STATUS = { opened: ['Ativa', 'st-open'], paused: ['Pausada', 'st-qr'], closed: ['Encerrada', 'st-close'] }
-
-function triggerSummary(b) {
-  if (b.trigger_type === 'all') return 'Responde todas as conversas'
-  if (b.trigger_type === 'none') return 'Só quando iniciado manualmente'
-  const ops = info?.bots?.triggerOperators || {}
-  return `Quando a mensagem ${ops[b.trigger_operator] || 'contém'} “${b.trigger_value}”`
-}
-
-async function tabBots(type, inst, pane) {
-  const t = info.bots.types[type]
-  const n = enc(inst.name)
-  const [bots, sessions, creds] = await Promise.all([
-    api(`/instances/${n}/bots?type=${type}`),
-    api(`/instances/${n}/bot-sessions`),
-    type === 'openai' ? api(`/instances/${n}/openai-creds`) : Promise.resolve([])
-  ])
-  if (route.sub) {
-    const bot = route.sub === 'novo' ? null : bots.find(b => String(b.id) === route.sub)
-    return botForm(inst, pane, type, bot, creds)
-  }
-  const mine = sessions.filter(s => s.type === type)
-  pane.innerHTML = `
-    ${paneHead(esc(t.label), esc(t.desc), `<a class="btn" href="${botHref(type, 'novo')}">${icon('plus')}Novo bot</a>`)}
-    ${type === 'openai' ? credsCard(creds) : ''}
-    <div class="card">
-      <div class="card-title">${icon('bot')}<b>Bots</b></div>
-      ${bots.length ? `<div class="list" id="bot-list">${bots.map(b => `
-        <div class="list-row" data-id="${b.id}">
-          <a class="grow" href="${botHref(type, String(b.id))}"><b>${esc(b.description || `${t.label} #${b.id}`)}</b><small class="hint">${esc(triggerSummary(b))}</small></a>
-          <input type="checkbox" class="switch" data-toggle ${b.enabled ? 'checked' : ''} aria-label="Ativo" title="Ativo">
-          <a class="icon-btn" href="${botHref(type, String(b.id))}" aria-label="Editar">${icon('chevron')}</a>
-        </div>`).join('')}</div>`
-        : `<p class="muted">Nenhum bot ${esc(t.label)} ainda. ${type === 'openai' && !creds.length ? 'Cadastre uma credencial acima e depois crie o bot.' : 'Crie um em <b>Novo bot</b>.'}</p>`}
-      ${hint('Ordem de escolha numa conversa nova: primeiro os bots com palavra-chave que combina, depois o que responde "todas". Uma conversa fica com um bot só até encerrar.')}
-    </div>
-    <div class="card">
-      <div class="card-title">${icon('chat')}<b>Sessões</b><span class="grow"></span><span class="hint">${mine.length}</span></div>
-      ${hint('Cada conversa que está com um bot. Pause para um humano assumir (o bot para de responder só ali), reative ou encerre.')}
-      ${mine.length ? `<div class="list" id="sess-list">${mine.map(s => {
-        const [label, cls] = SESSION_STATUS[s.status] || [s.status, '']
-        return `<div class="list-row" data-jid="${esc(s.remote_jid)}">
-          <span class="grow"><b>${esc(s.push_name || s.remote_jid.split('@')[0])}</b><small class="hint">${esc(s.description || '')} · ${fmtTime(s.updated_at)}</small></span>
-          <span class="status ${cls}">${label}</span>
-          ${s.status === 'opened' ? '<button class="ghost small" data-st="paused">Pausar</button>' : ''}
-          ${s.status === 'paused' ? '<button class="ghost small" data-st="opened">Reativar</button>' : ''}
-          ${s.status !== 'closed' ? '<button class="ghost small" data-st="closed">Encerrar</button>' : ''}
-        </div>`
-      }).join('')}</div>` : '<p class="muted">Nenhuma conversa com bot agora.</p>'}
-    </div>`
-  $('#bot-list')?.addEventListener('change', async e => {
-    if (!e.target.matches('[data-toggle]')) return
-    const id = e.target.closest('[data-id]').dataset.id
-    try {
-      await api(`/instances/${n}/bots/${id}`, { method: 'PUT', body: { enabled: e.target.checked } })
-      toast(e.target.checked ? 'Bot ativado' : 'Bot desativado')
-    } catch (err) {
-      e.target.checked = !e.target.checked
-      toast(err.message)
-    }
-  })
-  $('#sess-list')?.addEventListener('click', async e => {
-    const b = e.target.closest('[data-st]')
-    if (!b) return
-    b.disabled = true
-    try {
-      await api(`/instances/${n}/bot-sessions`, { method: 'POST', body: { remoteJid: b.closest('[data-jid]').dataset.jid, status: b.dataset.st } })
-      tabBots(type, inst, pane)
-    } catch (err) {
-      toast(err.message)
-      b.disabled = false
-    }
-  })
-  bindCreds(inst, pane, type)
-}
-
-function credsCard(creds) {
-  return `<div class="card">
-    <div class="card-title">${icon('key')}<b>Credenciais</b></div>
-    ${hint('Chaves da OpenAI (ou API compatível) guardadas neste número. A chave nunca volta para o painel depois de salva.')}
-    ${creds.length ? `<div class="list" id="creds-list">${creds.map(c => `<div class="list-row" data-id="${c.id}"><span class="grow"><b>${esc(c.name)}</b><small class="hint">criada ${fmtTime(c.created_at)}</small></span>
-      <button class="icon-btn" data-del aria-label="Apagar">${icon('trash')}</button></div>`).join('')}</div>` : ''}
-    <form id="creds-form" class="row">
-      <input name="name" placeholder="Nome (ex.: principal)" required aria-label="Nome">
-      <input name="apiKey" type="password" placeholder="sk-..." required autocomplete="new-password" aria-label="Chave">
-      <button type="submit" class="ghost">Adicionar</button>
-    </form>
-  </div>`
-}
-
-function bindCreds(inst, pane, type) {
-  const form = $('#creds-form')
-  if (!form) return
-  const n = enc(inst.name)
-  onSubmit(form, async () => {
-    await api(`/instances/${n}/openai-creds`, { method: 'POST', body: { name: form.name.value.trim(), apiKey: form.apiKey.value.trim() } })
-    toast('Credencial salva')
-    tabBots(type, inst, pane)
-  })
-  $('#creds-list')?.addEventListener('click', async e => {
-    if (!e.target.closest('[data-del]')) return
-    if (!confirm('Apagar esta credencial?')) return
-    try {
-      await api(`/instances/${n}/openai-creds/${e.target.closest('[data-id]').dataset.id}`, { method: 'DELETE' })
-      tabBots(type, inst, pane)
-    } catch (err) {
-      toast(err.message)
-    }
-  })
-}
-
-function botForm(inst, pane, type, bot, creds) {
-  const t = info.bots.types[type]
-  const n = enc(inst.name)
-  const opts = { ...info.bots.defaults, ...(bot?.options || {}) }
-  const cfg = bot?.config || {}
-  const trig = bot?.trigger_type || 'keyword'
-  const ops = info.bots.triggerOperators
-  if (route.sub !== 'novo' && !bot) {
-    pane.innerHTML = `<p class="muted">Bot não encontrado. <a href="${botHref(type)}">Voltar</a></p>`
-    return
-  }
-  pane.innerHTML = `
-    <a class="back" href="${botHref(type)}">${icon('back')}${esc(t.label)}</a>
-    ${paneHead(bot ? esc(bot.description || `${t.label} #${bot.id}`) : `Novo bot ${esc(t.label)}`, esc(t.desc))}
-    <form id="bot-form" class="stack">
-      <div class="card">
-        ${toggleRow('enabled', 'Ativo', 'Desligado, o bot não pega conversas novas nem responde as que já tem.', bot ? bot.enabled : true)}
-        <label class="field"><span>Descrição</span><input name="description" value="${esc(bot?.description || '')}" placeholder="ex.: Atendimento inicial"></label>
-      </div>
-      <div class="card">
-        <div class="card-title">${icon('zap')}<b>Gatilho</b></div>
-        <label class="field"><span>Quando começar</span>
-          <select name="triggerType">${Object.entries(info.bots.triggerTypes).map(([k, d]) => `<option value="${k}" ${trig === k ? 'selected' : ''}>${esc(d.split(':')[0])}</option>`).join('')}</select>
-          <p class="hint" id="trig-help">${esc(info.bots.triggerTypes[trig])}</p></label>
-        <div class="grid-2" id="kw" ${trig === 'keyword' ? '' : 'hidden'}>
-          <label class="field"><span>Operador</span><select name="triggerOperator">${Object.entries(ops).map(([k, l]) => `<option value="${k}" ${(bot?.trigger_operator || 'contains') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-          <label class="field"><span>Palavra-chave</span><input name="triggerValue" value="${esc(bot?.trigger_value || '')}" placeholder="ex.: cardápio"></label>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">${icon('plug')}<b>Configuração do ${esc(t.label)}</b></div>
-        ${t.fields.map(f => fieldHtml(f, cfg[f.key], { hasSecret: bot?.hasSecret?.[f.key], creds })).join('')}
-        ${type === 'openai' && !creds.length ? `<p class="warn-box">${icon('alert')}Cadastre uma credencial em <a href="${botHref('openai')}">OpenAI › Credenciais</a> primeiro.</p>` : ''}
-      </div>
-      <details class="card" ${bot ? '' : 'open'}>
-        <summary><b>Opções gerais</b><span class="hint"> · tempo de espera, palavra para sair, pausa quando humano responde…</span></summary>
-        ${info.bots.options.map(o => fieldHtml(o, opts[o.key])).join('')}
-      </details>
-      <div id="bot-result"></div>
-      <div class="row-end sticky-actions">
-        ${bot ? '<button type="button" class="danger" id="bot-del">Excluir</button><span class="grow"></span>' : ''}
-        ${bot && bot.trigger_type === 'none' ? '<button type="button" class="ghost" id="bot-start">Iniciar numa conversa</button>' : ''}
-        <button type="submit">${bot ? 'Salvar' : 'Criar bot'}</button>
-      </div>
-    </form>`
-  const form = $('#bot-form')
-  form.triggerType.addEventListener('change', e => {
-    $('#kw').hidden = e.target.value !== 'keyword'
-    $('#trig-help').textContent = info.bots.triggerTypes[e.target.value]
-  })
-  onSubmit(form, async () => {
-    const body = {
-      type,
-      enabled: form.enabled.checked,
-      description: form.description.value.trim(),
-      triggerType: form.triggerType.value,
-      triggerOperator: form.triggerOperator.value,
-      triggerValue: form.triggerValue.value.trim(),
-      config: readFields(form, t.fields),
-      options: readFields(form, info.bots.options)
-    }
-    const saved = bot
-      ? await api(`/instances/${n}/bots/${bot.id}`, { method: 'PUT', body })
-      : await api(`/instances/${n}/bots`, { method: 'POST', body })
-    toast(bot ? 'Bot salvo' : 'Bot criado')
-    location.hash = bot ? botHref(type) : botHref(type, String(saved.id))
-  })
-  $('#bot-del')?.addEventListener('click', async () => {
-    if (!confirm('Excluir este bot? As conversas com ele são encerradas.')) return
-    try {
-      await api(`/instances/${n}/bots/${bot.id}`, { method: 'DELETE' })
-      toast('Bot excluído')
-      location.hash = botHref(type)
-    } catch (err) {
-      toast(err.message)
-    }
-  })
-  $('#bot-start')?.addEventListener('click', async () => {
-    const number = prompt('Número (com DDI e DDD) para iniciar o bot:')
-    if (!number) return
-    try {
-      await api(`/instances/${n}/bots/${bot.id}/start`, { method: 'POST', body: { number } })
-      toast('Bot iniciado na conversa')
-    } catch (err) {
-      toast(err.message)
-    }
   })
 }
 
@@ -1854,7 +1714,7 @@ async function tabStatus(inst, pane) {
   })
 }
 
-// --- número escolhido no topo: muda o que Início, Ofertas, Automação, Fluxo e Bots mostram ---
+// --- número escolhido no topo: muda o que Início, Ofertas, Automação e Fluxo mostram ---
 
 const NUM_KEY = 'afiliado.num'
 let selNum = ''
@@ -1868,7 +1728,7 @@ function pickNum(name) {
 const currentNum = () => instances.find(i => i.name === selNum) || instances[0] || null
 /** Início e Ofertas aceitam "Todos os números": '' = todos. */
 const numFilter = () => (instances.some(i => i.name === selNum) ? selNum : '')
-const SWITCH_VIEWS = ['overview', 'offers', 'automation', 'flow', 'cupons', 'bots']
+const SWITCH_VIEWS = ['overview', 'offers', 'automation', 'flow', 'cupons']
 const ALL_VIEWS = ['overview', 'offers']
 
 async function refreshAutos() {
@@ -1907,7 +1767,7 @@ function paintSwitcher() {
     slot.dataset.html = html
   }
 }
-// nome antigo: Automação e Bots chamavam a fileira de números
+// nome antigo: a Automação chamava a fileira de números
 const paintNumPicker = paintSwitcher
 
 function openSwitcher(btn) {
@@ -1962,7 +1822,7 @@ document.addEventListener('keydown', e => {
 })
 
 /**
- * Moldura da Automação e de Bots: título (o número vem do cartão no topo), seções ao lado (notebook) ou em lista
+ * Moldura da Automação: título (o número vem do cartão no topo), seções ao lado (notebook) ou em lista
  * (celular, quando nenhuma seção está aberta) e o painel da seção. Devolve o painel, ou null no menu do celular.
  */
 function workspace({ view, title, desc, extra = '', base, sections, sec, prev }) {
@@ -2048,28 +1908,6 @@ function autoSave(form, save, okMsg) {
   return run
 }
 
-// --- Bots: atendem quem fala com o número fora dos grupos ---
-
-const BOT_SECTIONS = [{ items: [['openai', 'Bot OpenAI', 'spark', 'Atendente com IA']] }]
-const botHref = (type, sub) => `#/bots/${type}${sub ? `/${enc(sub)}` : ''}`
-
-async function renderBots(prev) {
-  await refreshInstances()
-  const ws = workspace({
-    view: 'bots',
-    title: 'Bots',
-    desc: 'Respondem sozinhos quem chama o número no privado. Não mexem nos grupos nem nas ofertas.',
-    base: '#/bots',
-    sections: BOT_SECTIONS,
-    sec: route.sec,
-    prev
-  })
-  if (!ws) return
-  const inst = currentNum()
-  if (!inst) return noNumber(ws.pane)
-  await tabBots(ws.key, inst, ws.pane)
-}
-
 // --- Métricas de um número (aberta pelos cartões do Início) ---
 
 async function renderMetrics() {
@@ -2100,22 +1938,13 @@ function renderGuide() {
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
-        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação, a versão do painel e um cartão por número (toque para ver as métricas dele).</td></tr>
+        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação e um cartão por número (toque para ver as métricas dele). O botão <b>Atualizar</b> da barra de cima instala a versão nova do painel num toque (a versão e o webhook do Portainer ficam em Ajustes).</td></tr>
         <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. Em <b>Fila</b>, cada número tem a sua: sai na ordem em que as ofertas chegaram dos grupos, você escolhe a próxima, exclui e define se ela zera todo dia ou a cada tantos dias.</td></tr>
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
         <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies), textos por IA e alertas. Tudo salva sozinho.</td></tr>
         <tr><td><b>Fluxo</b></td><td>O caminho das ofertas do número em nós: arraste, ligue, edite cada nó e teste com uma mensagem de exemplo sem postar nada.</td></tr>
         <tr><td><b>Captação</b></td><td>Em <b>Automação › Grupos</b>, toque em <b>Participantes</b> para ver quem está num grupo e guardar os números. Em <b>Automação › Captação</b> ficam os contatos separados por grupo, com busca, copiar os números e baixar em planilha (CSV). O painel não manda mensagem para esses contatos.</td></tr>
-        <tr><td><b>Bots</b></td><td>Bot OpenAI para quem chama o número no privado, fora dos grupos.</td></tr>
       </table>`],
-    ['Bots: como funcionam', `
-      <ul>
-        <li><b>Gatilho</b>: palavra-chave (contém, igual, começa, termina, regex), todas as conversas, ou manual.</li>
-        <li><b>Sessão</b>: a conversa fica com o bot até encerrar (palavra de saída, tempo parado, ou fim do fluxo).</li>
-        <li><b>Juntar mensagens</b>: espera o cliente parar de digitar e manda tudo de uma vez ao bot.</li>
-        <li><b>Pausar quando eu responder</b>: se você responder pelo celular, o bot sai da conversa (veja em Sessões para reativar).</li>
-        <li>As respostas saem como uma pessoa: fila, "digitando..." e quebra em parágrafos.</li>
-      </ul>`],
     ['Eventos', `<table>${Object.entries(events).map(([k, d]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
       <p class="hint">Exemplo do JSON de uma mensagem recebida (mesmo formato da Evolution, com campos extras):</p><pre>${esc(payloadExample('vendas'))}</pre>`],
     ['API compatível com a Evolution', `
@@ -2129,7 +1958,6 @@ function renderGuide() {
         <tr><td><code>/chat/*</code></td><td>whatsappNumbers, markMessageAsRead, archiveChat, findChats, findContacts, findMessages, sendPresence, getBase64FromMediaMessage…</td></tr>
         <tr><td><code>/group/*</code></td><td>create, fetchAllGroups, participants, updateParticipant, inviteCode, leaveGroup…</td></tr>
         <tr><td><code>/webhook</code> <code>/websocket</code> <code>/settings</code></td><td>set e find</td></tr>
-        <tr><td><code>/openai</code></td><td>create, find, update, delete, changeStatus, fetchSessions</td></tr>
         <tr><td><code>/api/instances/*</code></td><td>a API simples (a que este painel usa) continua valendo</td></tr>
         <tr><td><code>GET /health</code></td><td>saúde do servidor (sem chave), para monitoramento</td></tr>
       </table>`],
@@ -2214,6 +2042,7 @@ function renderSettings() {
       </tbody></table>
       ${i.humanize ? antiBanTable(i) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
+    ${isAdmin() ? '<div id="set-upd"></div>' : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
       ${hint('Sai deste aparelho. Os números e a automação continuam funcionando no servidor.')}</div>
     <button type="button" class="ghost" id="prefs-reset">Voltar ao padrão</button>
@@ -2224,12 +2053,22 @@ function renderSettings() {
     const b = e.target.closest('button[data-val]')
     if (!b) return
     const v = s.dataset.key === 'poll' ? Number(b.dataset.val) : b.dataset.val
-    savePrefs({ [s.dataset.key]: v })
-    s.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
+    const apply = () => {
+      savePrefs({ [s.dataset.key]: v })
+      s.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
+    }
+    // tema que muda o que está na tela (claro <-> escuro): pinta a partir do botão tocado
+    const vaiEscuro = v === 'dark' || (v === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
+    if (s.dataset.key === 'theme' && vaiEscuro !== darkNow()) paintTheme(b, apply)
+    else apply()
   }))
   $('#hints-toggle').addEventListener('change', e => savePrefs({ hints: e.target.checked }))
   $('#hat-toggle').addEventListener('change', e => { savePrefs({ hat: e.target.checked }); paintNav(); markNav() })
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
+  if ($('#set-upd')) {
+    $('#set-upd').replaceWith(updateCard())
+    paintUpdate()
+  }
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
 }
 

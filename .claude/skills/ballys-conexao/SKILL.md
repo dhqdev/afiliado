@@ -41,7 +41,7 @@ Toda troca passa por `setStatus()`, que grava em `instances.status` e dispara o 
 | 401 | `loggedOut` | apaga `auth_state`, limpa número, status `logged_out`, **não** reconecta |
 | 515 | `restartRequired` | reabre na hora (normal logo após ler o QR) |
 | 440 | `connectionReplaced` | não reconecta (outra instância abriu a mesma sessão) |
-| 403 | `forbidden` | não reconecta (número bloqueado/banido) |
+| 403 | `forbidden` | número bloqueado: `marcaBloqueio()` guarda `bloqueado_ate` no banco (3 h, dobra a cada bloqueio seguido em 48 h, até 24 h; `BLOQUEIO_ESPERA_HORAS`), status `close` com `wanted` ligado; vigia, `scheduleReconnect` e rodízio não religam enquanto `inst.bloqueado`; `agendaDesbloqueio()` conecta na hora marcada (também depois de restart) |
 | outros (408, 428, 500, 503...) | rede/timeout | se já estava logado (`creds.me`), reconecta com espera `min(30 s, 2 s × 2^tentativas)`; se ainda era QR, fica `close` |
 
 `reconnectAttempts` zera quando chega em `open`. Ao mudar esta tabela, atualize também `docs/como-funciona.md`.

@@ -5,10 +5,13 @@
 // A cada 30 s o rodízio confere o da vez. Deslogou, foi bloqueado ou desligado: o próximo da fila que estiver
 // conectado assume na hora. Caiu e não volta, ou os envios falham: espera a tolerância (padrão 60 min) e troca.
 // Quem caiu continua na fila: a reconexão de sempre (instance-manager) tenta religar, e o rodízio ainda tenta de
-// novo de tempos em tempos quem ficou desconectado com a sessão salva. Tudo vai para o histórico do grupo.
+// novo de tempos em tempos quem ficou desconectado com a sessão salva. Bloqueado pelo WhatsApp (403): sai da vez na
+// hora, ninguém insiste nele, e depois de algumas horas (instance-manager) ele tenta conectar de novo sozinho e volta
+// para a fila como reserva. Tudo vai para o histórico do grupo.
 //
 // A automação (fila de ofertas, ritmo, fluxo, configuração) continua sendo a do número que cadastrou o grupo
 // ("dono" do grupo); o rodízio só decide QUAL número manda as mensagens.
+import { config } from '../config.js'
 import { query } from '../db.js'
 import { logger } from '../logger.js'
 import { avisa } from '../painel-eventos.js'
@@ -32,6 +35,7 @@ export const EVENTOS = {
   caiu: 'Caiu',
   voltou: 'Voltou',
   religando: 'Tentando religar',
+  bloqueado: 'Bloqueado pelo WhatsApp',
   sem_reserva: 'Sem reserva',
   envio_falhou: 'Envio falhou',
   fila: 'Fila alterada'
@@ -43,6 +47,7 @@ export const EVENTOS = {
  */
 export function saudeDoNumero(inst, falha = null) {
   if (!inst) return { ok: false, imediato: true, motivo: 'a conexão foi apagada' }
+  if (inst.bloqueado) return { ok: false, imediato: true, motivo: `foi bloqueado pelo WhatsApp (tenta conectar de novo sozinho às ${horaCurta(inst.bloqueadoAte)})` }
   if (inst.status === 'logged_out') return { ok: false, imediato: true, motivo: 'foi deslogado (precisa ler o QR de novo)' }
   if (inst.status === 'qr') return { ok: false, imediato: true, motivo: 'está esperando ler o QR' }
   if (inst.status === 'close' && !inst.wanted) return { ok: false, imediato: true, motivo: 'foi desligado no painel' }
@@ -322,9 +327,20 @@ export class Rodizio {
       v.foraDesde = null
       v.caiuLogado = false
       v.religouEm = null
+      v.bloqueioLogado = null
       return
     }
     v.foraDesde ??= now
+    if (inst.bloqueado) {
+      // bloqueio: registra uma vez por bloqueio e não tenta religar (o instance-manager religa na hora marcada)
+      if (v.bloqueioLogado !== inst.bloqueadoAte) {
+        v.bloqueioLogado = inst.bloqueadoAte
+        v.caiuLogado = true
+        v.religouEm = null
+        await this.log(st.automation, n, 'bloqueado', inst.lastError || `tenta de novo às ${horaCurta(inst.bloqueadoAte)}`)
+      }
+      return
+    }
     if (!v.caiuLogado && now - v.foraDesde >= QUEDA_MIN_MS) {
       v.caiuLogado = true
       const status = { connecting: 'reconectando', close: 'desconectado', logged_out: 'deslogado', qr: 'esperando QR' }[inst.status] || inst.status
@@ -381,6 +397,7 @@ export class Rodizio {
         profileName: inst?.profileName || null,
         profilePicUrl: inst?.profilePicUrl || null,
         erro: inst && inst.status !== 'open' ? inst.lastError || null : null,
+        bloqueadoAte: inst?.bloqueado ? new Date(inst.bloqueadoAte).toISOString() : null,
         daVez: !!st?.atual && st.atual === n,
         dono: n === automation,
         falhaEnvio: this.falha(n),
@@ -432,6 +449,10 @@ export class Rodizio {
     for (const a of this.af.automationsDe(dono)) out.push(await this.view(a.name))
     return out
   }
+}
+
+function horaCurta(ms) {
+  return new Date(ms).toLocaleTimeString('pt-BR', { timeZone: config.tz, hour: '2-digit', minute: '2-digit' })
 }
 
 function duracao(ms) {

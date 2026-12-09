@@ -197,6 +197,7 @@ As stacks já trazem tudo preenchido. As principais:
 | `AFILIADOS_RETENTION_DAYS` | `7` | apaga ofertas com mais de N dias (eventos de grupo: 3x) |
 | `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
+| `BLOQUEIO_ESPERA_HORAS` | `3` | Número bloqueado pelo WhatsApp (403): horas até tentar conectar de novo sozinho (dobra a cada bloqueio seguido, até 24 h) |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | ritmo humano e limites de envio: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `STATUS_MAX_RECIPIENTS` | `2000` | máximo de contatos que recebem cada status |
 | `TZ` | `America/Sao_Paulo` | fuso do horário de funcionamento e do alerta |

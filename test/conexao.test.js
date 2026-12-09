@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DisconnectReason } from 'baileys'
-import { WA_TIMINGS, backoffDelay, isConnectionError } from '../src/connection.js'
+import { WA_TIMINGS, backoffDelay, esperaBloqueio, isConnectionError } from '../src/connection.js'
 import { Instance } from '../src/instance-manager.js'
 
 // número ligado e pareado, sem banco: status em memória e religação só registrada
@@ -89,4 +89,58 @@ test('outra conexão derrubou esta (connectionReplaced): religa depois de um tem
   assert.ok(inst.reconnectTimer)
   assert.match(inst.lastError, /Reconectando sozinho/)
   clearTimeout(inst.reconnectTimer)
+})
+
+test('espera do bloqueio: começa em horas e dobra a cada bloqueio seguido, até 24 h', () => {
+  const h = ms => ms / 3600_000
+  assert.equal(h(esperaBloqueio(1)), 3)
+  assert.equal(h(esperaBloqueio(2)), 6)
+  assert.equal(h(esperaBloqueio(3)), 12)
+  assert.equal(h(esperaBloqueio(4)), 24)
+  assert.equal(h(esperaBloqueio(9)), 24)
+  assert.equal(h(esperaBloqueio(1, 5)), 5)
+})
+
+test('caiu (rede) religa na hora; bloqueado (403) espera horas e ninguém insiste antes', async () => {
+  const sock = fakeSock(true)
+  const inst = liveInstance(sock)
+  inst.save = async () => {}
+  const caiu = Object.assign(new Error('lost'), { output: { statusCode: DisconnectReason.connectionLost } })
+  await inst.onConnectionUpdate(sock, { creds: { me: { id: 'x' } } }, { connection: 'close', lastDisconnect: { error: caiu } })
+  assert.equal(inst.status, 'connecting')
+  assert.ok(inst.reconnectTimer)
+  clearTimeout(inst.reconnectTimer)
+  inst.reconnectTimer = null
+
+  const sock2 = fakeSock(true)
+  inst.sock = sock2
+  inst.status = 'open'
+  const bloq = Object.assign(new Error('forbidden'), { output: { statusCode: DisconnectReason.forbidden } })
+  const antes = Date.now()
+  await inst.onConnectionUpdate(sock2, { creds: { me: { id: 'x' } } }, { connection: 'close', lastDisconnect: { error: bloq } })
+  assert.equal(inst.status, 'close')
+  assert.equal(inst.wanted, true)
+  assert.equal(inst.bloqueado, true)
+  assert.equal(inst.bloqueios, 1)
+  assert.ok(inst.bloqueadoAte - antes >= 3 * 3600_000 - 1000)
+  assert.match(inst.lastError, /bloqueou o número/)
+  assert.ok(inst.bloqueioTimer)
+  assert.equal(inst.view().bloqueadoAte !== null, true)
+  // o vigia e a religação comum não mexem enquanto espera
+  inst.watchdog()
+  inst.scheduleReconnect('teste')
+  assert.equal(inst.reconnectTimer, null)
+
+  // tentou de novo e bloqueou outra vez logo: a espera dobra
+  inst.bloqueadoAte = Date.now() - 1
+  await inst.onConnectionUpdate(null, { creds: { me: { id: 'x' } } }, { connection: 'close', lastDisconnect: { error: bloq } })
+  assert.equal(inst.bloqueios, 2)
+  assert.ok(inst.bloqueadoAte - Date.now() >= 6 * 3600_000 - 1000)
+
+  // o fim da espera conecta sozinho
+  inst.bloqueadoAte = Date.now() + 5
+  inst.agendaDesbloqueio()
+  await new Promise(r => setTimeout(r, 1100))
+  assert.equal(inst.reconnects, 1)
+  clearTimeout(inst.bloqueioTimer)
 })

@@ -5,7 +5,7 @@ description: Mapa geral do Ballys (servidor WhatsApp com Baileys, API, painel, P
 
 # Ballys: mapa do sistema
 
-O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp usando a biblioteca **Baileys** (`baileys` no npm, versão travada no `package.json`). Cada conexão é um "aparelho conectado" de um número. Em volta do Baileys o projeto adiciona: API REST própria e uma compatível com a Evolution API v2, painel web no desenho da Evolution, Postgres, eventos (webhook, WebSocket, RabbitMQ), bots nativos, Chatwoot, imagem Docker e stack Swarm.
+O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp usando a biblioteca **Baileys** (`baileys` no npm, versão travada no `package.json`). Cada conexão é um "aparelho conectado" de um número. Em volta do Baileys o projeto adiciona: API REST própria e uma compatível com a Evolution API v2, painel web no desenho da Evolution, Postgres, eventos (webhook, WebSocket, RabbitMQ), Chatwoot, imagem Docker e stack Swarm.
 
 ## Onde fica cada coisa
 
@@ -13,20 +13,20 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | --- | --- | --- |
 | `src/index.js` | boot: valida `API_KEY`, espera o banco, migra, liga o `InstanceManager`, sobe o Express, desligamento gracioso (SIGTERM) | `ballys-deploy-ci` |
 | `src/config.js` | todas as variáveis de ambiente e seus padrões | `ballys-deploy-ci` |
-| `src/instance-manager.js` | ciclo de vida de cada instância: socket, QR, pareamento, reconexão, logout, configurações, gravação de mensagens/contatos/conversas, disparo de eventos, hooks de bots e Chatwoot | `ballys-conexao` |
+| `src/instance-manager.js` | ciclo de vida de cada instância: socket, QR, pareamento, reconexão, logout, configurações, gravação de mensagens/contatos/conversas, disparo de eventos, Chatwoot, bloqueio (403) com espera e religação | `ballys-conexao` |
 | `src/auth-state.js` | credenciais e chaves Signal no Postgres (o "login" do WhatsApp) | `ballys-sessao-banco` |
 | `src/db.js` | pool `pg`, migrações versionadas, `waitForDb` | `ballys-sessao-banco` |
-| `src/routes/api.js` | API REST em `/api` (a que o painel usa): instâncias, configurações, eventos, proxy, bots, envio | `ballys-envio-mensagens` |
-| `src/routes/evolution.js` | rotas no formato da Evolution v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`, bots...) | `ballys-integracoes` |
+| `src/routes/api.js` | API REST em `/api` (a que o painel usa): instâncias, configurações, eventos, proxy, envio | `ballys-envio-mensagens` |
+| `src/routes/evolution.js` | rotas no formato da Evolution v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`...) | `ballys-integracoes` |
 | `src/auth.js` | API key global x token por instância | `ballys-integracoes` |
 | `src/events.js`, `src/webhook.js`, `src/transports/` | catálogo de eventos e entrega por webhook, WebSocket e RabbitMQ | `ballys-webhooks` |
-| `src/chatbots/`, `src/chatwoot.js`, `src/proxy.js` | bots (OpenAI), Chatwoot, proxy por instância | `ballys-integracoes` |
+| `src/chatwoot.js`, `src/proxy.js` | Chatwoot, proxy por instância | `ballys-integracoes` |
 | `src/messages.js`, `src/operations.js` | montagem de mídia/contato/enquete e consultas de conversas, usadas pelas duas APIs | `ballys-envio-mensagens` |
 | `src/utils.js` | `toJid`, `messageText`, `messageType`, `summarizeMessage` (campos achatados do webhook), `toPlain`/`fromPlain` (Buffer/Long ↔ JSON) | `ballys-envio-mensagens` |
 | `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
 | `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`), `.github/workflows/ci.yml` | imagem multi-arch, stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
 | `src/afiliados/`, `public/afiliados.js` | plataforma de afiliados: ofertas, métricas por número, ritmo de postagem, telas Início/Ofertas/Automação/Métricas (guia em `docs/plataforma.md`) | — |
-| `src/afiliados/rodizio.js`, `public/rodizio.js` | rodízio de números por grupo: fila de números no mesmo grupo de destino, troca automática quando o da vez cai ou para de responder, histórico (tela Rodízio) | — |
+| `src/afiliados/rodizio.js`, `public/rodizio.js` | rodízio de números por grupo: fila de números no mesmo grupo de destino, troca automática quando o da vez cai, é bloqueado ou para de responder, histórico (tela Rodízio) | — |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |
 

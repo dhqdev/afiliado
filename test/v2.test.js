@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isIgnored, matchesTrigger, normalizeOptions, defaultOptions, splitText, pickBot } from '../src/chatbots/engine.js'
-import { PROVIDERS, pickText } from '../src/chatbots/providers.js'
 import { DEFAULT_EVENTS, normalizeEvents, toEventKey, toEventName } from '../src/events.js'
 import { normalizeEventsConfig, normalizeSettings } from '../src/instance-manager.js'
 import { contactContent, locationContent, mediaContent, pollContent, reactionContent } from '../src/messages.js'
@@ -37,44 +35,6 @@ test('configurações de comportamento só aceitam as chaves conhecidas', () => 
   assert.equal(s.msgCall, 'só texto')
   assert.equal(s.alwaysOnline, false)
   assert.equal('hacker' in s, false)
-})
-
-test('gatilhos dos bots', () => {
-  const bot = (op, value) => ({ trigger_type: 'keyword', trigger_operator: op, trigger_value: value })
-  assert.ok(matchesTrigger(bot('contains', 'menu'), 'Quero o MENU por favor'))
-  assert.ok(matchesTrigger(bot('equals', 'oi'), ' Oi '))
-  assert.ok(!matchesTrigger(bot('equals', 'oi'), 'oi tudo bem'))
-  assert.ok(matchesTrigger(bot('startsWith', 'pedido'), 'Pedido 123'))
-  assert.ok(matchesTrigger(bot('endsWith', '?'), 'abre sábado?'))
-  assert.ok(matchesTrigger(bot('regex', '^\\d{3}$'), '123'))
-  assert.ok(!matchesTrigger(bot('regex', '(['), 'x'))
-  assert.ok(matchesTrigger({ trigger_type: 'all' }, ''))
-  assert.ok(!matchesTrigger({ trigger_type: 'none' }, 'menu'))
-  const bots = [{ id: 1, type: 'openai', enabled: true, trigger_type: 'all' }, { id: 2, type: 'openai', enabled: true, ...bot('contains', 'pizza') }]
-  assert.equal(pickBot(bots, 'quero pizza').id, 2)
-  assert.equal(pickBot(bots, 'olá').id, 1)
-  // bot de um tipo que saiu (ex.: Typebot, n8n) fica guardado, mas não pega conversa
-  assert.equal(pickBot([{ id: 3, type: 'typebot', enabled: true, trigger_type: 'all' }], 'olá'), null)
-  assert.equal(pickBot([{ id: 4, type: 'n8n', enabled: true, trigger_type: 'all' }], 'olá'), null)
-})
-
-test('opções dos bots e lista de ignorados', () => {
-  const o = normalizeOptions({ debounceTime: '-5', splitMessages: 0, ignoreJids: '5511999990000\n@g.us' })
-  assert.equal(o.debounceTime, 0)
-  assert.equal(o.splitMessages, false)
-  assert.equal(o.keywordFinish, defaultOptions().keywordFinish)
-  assert.ok(isIgnored(o, '120363000@g.us'))
-  assert.ok(isIgnored(o, '5511999990000@s.whatsapp.net'))
-  assert.ok(!isIgnored(o, '5511888880000@s.whatsapp.net'))
-  assert.deepEqual(splitText('um\n\ndois\n \ntrês'), ['um', 'dois', 'três'])
-})
-
-test('respostas dos provedores', () => {
-  assert.equal(pickText({ output: 'oi' }), 'oi')
-  assert.equal(pickText([{ text: 'a' }, { text: 'b' }]), 'a\n\nb')
-  assert.equal(pickText({ data: { answer: 'x' } }), 'x')
-  // só o OpenAI continua (Typebot, Dify, Flowise, Bot HTTP e n8n saíram do painel)
-  assert.deepEqual(Object.keys(PROVIDERS), ['openai'])
 })
 
 test('conteúdo das mensagens', () => {

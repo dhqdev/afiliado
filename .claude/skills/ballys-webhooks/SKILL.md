@@ -19,7 +19,7 @@ A mesma URL não recebe duas vezes. A migração 3 converteu o antigo `webhook_u
 
 ## Só grupos acompanhados
 
-Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na aba Grupos do painel), `MESSAGES_UPSERT` e `MESSAGES_UPDATE`/`MESSAGES_DELETE` só saem (webhook, WebSocket, RabbitMQ) para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. Os outros eventos saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`. Os bots e o Chatwoot continuam recebendo tudo.
+Com `instances.only_watched_groups = true` (`PATCH { onlyWatchedGroups }` ou o interruptor na aba Grupos do painel), `MESSAGES_UPSERT` e `MESSAGES_UPDATE`/`MESSAGES_DELETE` só saem (webhook, WebSocket, RabbitMQ) para mensagens de grupos em `watched_groups`; o resto é gravado mas não sai. Os outros eventos saem sempre. O conjunto fica em memória em `Instance.watchedGroups`, carregado no `init`. O Chatwoot continua recebendo tudo.
 
 ## Formato
 

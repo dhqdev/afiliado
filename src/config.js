@@ -36,6 +36,8 @@ export const config = {
   webhookByEvents: bool(env.WEBHOOK_BY_EVENTS, false),
   // quantos QR codes gerar antes de desistir (cada um dura ~20-60s)
   qrMaxAttempts: int(env.QR_MAX_ATTEMPTS, 6),
+  // número bloqueado pelo WhatsApp (403): horas de espera antes de tentar de novo; dobra a cada bloqueio seguido (até 24 h)
+  bloqueioEsperaHoras: int(env.BLOQUEIO_ESPERA_HORAS, 3),
   tz: env.TZ || 'America/Sao_Paulo',
 
   // --- plataforma de afiliados ---

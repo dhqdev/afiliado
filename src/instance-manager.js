@@ -26,7 +26,7 @@ import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, t
 import { emitEvent, normalizeEvents } from './events.js'
 import { proxyAgent } from './proxy.js'
 import { mediaSource } from './messages.js'
-import { WA_TIMINGS, backoffDelay, isConnectionError, pingSocket, wsOpen } from './connection.js'
+import { BLOQUEIO_SEGUIDO_MS, WA_TIMINGS, backoffDelay, esperaBloqueio, isConnectionError, pingSocket, wsOpen } from './connection.js'
 
 /**
  * Aparelho "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop.
@@ -176,6 +176,11 @@ export class Instance {
     this.reconnectTimer = null
     this.lastError = null
     this.opening = null
+    // bloqueio do WhatsApp (403): até quando esperar para tentar de novo, quando foi o último e quantos seguidos
+    this.bloqueadoAte = row.bloqueado_ate ? new Date(row.bloqueado_ate).getTime() : null
+    this.bloqueadoEm = row.bloqueado_em ? new Date(row.bloqueado_em).getTime() : null
+    this.bloqueios = row.bloqueios || 0
+    this.bloqueioTimer = null
     // queremos este número ligado? (Conectar liga; Pausar e Deslogar desligam). Só religa sozinho quando sim.
     this.wanted = false
     // credenciais já pareadas (sem isso, religar não adianta: precisa de QR)
@@ -224,6 +229,7 @@ export class Instance {
       hasQr: !!this.qr,
       pairingCode: this.pairingCode,
       lastError: this.lastError,
+      bloqueadoAte: this.bloqueado ? new Date(this.bloqueadoAte).toISOString() : null,
       counts: this.counts,
       createdAt: this.createdAt
     }
@@ -231,6 +237,56 @@ export class Instance {
 
   toJSON() {
     return this.view()
+  }
+
+  /** Bloqueado pelo WhatsApp e ainda dentro da espera (não adianta tentar conectar). */
+  get bloqueado() {
+    return !!this.bloqueadoAte && this.bloqueadoAte > Date.now()
+  }
+
+  /**
+   * O WhatsApp bloqueou o número (403): guarda a sessão, espera algumas horas (dobra a cada bloqueio seguido) e
+   * tenta conectar de novo sozinho. A espera fica no banco, então um restart do servidor não fura o bloqueio.
+   */
+  async marcaBloqueio({ reason, code }) {
+    const agora = Date.now()
+    const seguido = this.bloqueadoEm && agora - this.bloqueadoEm < BLOQUEIO_SEGUIDO_MS
+    this.bloqueios = seguido ? this.bloqueios + 1 : 1
+    const espera = esperaBloqueio(this.bloqueios, config.bloqueioEsperaHoras)
+    this.bloqueadoEm = agora
+    this.bloqueadoAte = agora + espera
+    this.reconnectAttempts = 0
+    await this.save({ bloqueado_ate: new Date(this.bloqueadoAte), bloqueado_em: new Date(this.bloqueadoEm), bloqueios: this.bloqueios }).catch(err =>
+      logger.error({ err, instance: this.name }, 'falha ao salvar o bloqueio')
+    )
+    this.lastError = this.textoBloqueio()
+    logger.warn({ instance: this.name, code, vezes: this.bloqueios, esperaH: espera / 3600_000 }, 'número bloqueado pelo WhatsApp; esperando para tentar de novo')
+    await this.setStatus('close', { reason, code, bloqueadoAte: new Date(this.bloqueadoAte).toISOString() })
+    this.agendaDesbloqueio()
+  }
+
+  textoBloqueio() {
+    const ate = new Date(this.bloqueadoAte)
+    const dia = ate.toLocaleDateString('pt-BR', { timeZone: config.tz, day: '2-digit', month: '2-digit' })
+    const hora = `${dia} às ${ate.toLocaleTimeString('pt-BR', { timeZone: config.tz, hour: '2-digit', minute: '2-digit' })}`
+    const h = Math.round((this.bloqueadoAte - (this.bloqueadoEm || Date.now())) / 3600_000)
+    return `o WhatsApp bloqueou o número (403)${this.bloqueios > 1 ? `, ${this.bloqueios}º bloqueio seguido` : ''}. Tenta conectar de novo sozinho em ${hora} (espera de ${h} h).`
+  }
+
+  /** Marca a hora de tentar de novo; até lá ninguém (vigia, rodízio, boot) religa o número. */
+  agendaDesbloqueio() {
+    clearTimeout(this.bloqueioTimer)
+    this.bloqueioTimer = setTimeout(() => {
+      this.bloqueioTimer = null
+      if (!this.wanted || this.sock || this.opening) return
+      logger.info({ instance: this.name }, 'fim da espera do bloqueio; tentando conectar de novo')
+      this.lastError = 'fim da espera do bloqueio: tentando conectar de novo'
+      this.connect().catch(err => {
+        logger.warn({ err: err.message, instance: this.name }, 'não deu para conectar depois do bloqueio')
+        this.scheduleReconnect(`falha ao reconectar: ${err.message}`)
+      })
+    }, Math.max(1000, this.bloqueadoAte - Date.now()))
+    this.bloqueioTimer.unref?.()
   }
 
   /** Tempos do comportamento humano desta conexão (ambiente + ritmo + ajustes da aba Comportamento). */
@@ -300,6 +356,8 @@ export class Instance {
 
   async openSocket({ pairingPhone } = {}) {
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.bloqueioTimer)
+    this.bloqueioTimer = null
     if (this.sock) {
       if (pairingPhone && this.status === 'qr' && !this.sock.authState.creds.registered) {
         this.pairingCode = await this.sock.requestPairingCode(pairingPhone.replace(/\D/g, ''))
@@ -427,6 +485,12 @@ export class Instance {
       this.paired = true
       this.lastRecvAt = Date.now()
       this.lastError = null
+      if (this.bloqueadoAte) {
+        // voltou: a espera acaba (o contador de bloqueios seguidos fica, para dobrar a espera se bloquear de novo logo)
+        logger.info({ instance: this.name, bloqueios: this.bloqueios }, 'número voltou depois do bloqueio')
+        this.bloqueadoAte = null
+        this.save({ bloqueado_ate: null }).catch(() => {})
+      }
       this.phone = sock.user?.id ? jidNormalizedUser(sock.user.id).split('@')[0] : null
       this.profileName = sock.user?.name || sock.user?.verifiedName || null
       logger.info({ instance: this.name, phone: this.phone, afterAttempts }, 'conectado')
@@ -467,8 +531,13 @@ export class Instance {
 
       const loggedIn = this.paired || !!state.creds.me
       this.paired = loggedIn
+      // forbidden = o WhatsApp bloqueou o número: insistir na hora só piora. Espera algumas horas e tenta de novo.
+      if (code === DisconnectReason.forbidden && loggedIn && this.wanted) {
+        await this.marcaBloqueio({ reason, code })
+        return
+      }
       // 515 acontece logo depois de ler o QR: é só reabrir o socket. Sessão pareada religa sozinha de qualquer
-      // outra queda, sem limite de tentativas (igual ao Planejai); forbidden = o WhatsApp bloqueou o número.
+      // outra queda (rede, timeout, servidor do WhatsApp), sem limite de tentativas (igual ao Planejai).
       const shouldReconnect = this.wanted && (code === DisconnectReason.restartRequired || (loggedIn && code !== DisconnectReason.forbidden))
 
       if (!shouldReconnect) {
@@ -489,7 +558,7 @@ export class Instance {
    * estiver ligado. Falhar ao abrir (banco fora, rede) agenda a próxima.
    */
   scheduleReconnect(reason, { code, immediate = false, minDelayMs = 0 } = {}) {
-    if (!this.wanted) return
+    if (!this.wanted || this.bloqueado) return
     clearTimeout(this.reconnectTimer)
     const attempt = this.reconnectAttempts + 1
     const delay = Math.max(immediate ? 0 : backoffDelay(this.reconnectAttempts), minDelayMs)
@@ -527,6 +596,8 @@ export class Instance {
    */
   watchdog() {
     if (!this.wanted || !this.paired || this.reconnectTimer || this.opening) return
+    // bloqueado pelo WhatsApp: quem religa é o agendaDesbloqueio, na hora marcada
+    if (!this.sock && this.bloqueado) return
     if (!this.sock) return this.scheduleReconnect('nenhum socket aberto (a conexão sumiu sem aviso)', { immediate: true })
     if (this.status !== 'open') return // abrindo: o openTimer cuida
     const idle = Date.now() - this.lastRecvAt
@@ -1216,6 +1287,7 @@ export class Instance {
   async stop() {
     this.wanted = false
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.bloqueioTimer)
     clearTimeout(this.openTimer)
     clearTimeout(this.offlineTimer)
     const sock = this.sock
@@ -1231,6 +1303,7 @@ export class Instance {
     this.wanted = false
     this.paired = false
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.bloqueioTimer)
     clearTimeout(this.openTimer)
     clearTimeout(this.offlineTimer)
     const sock = this.sock
@@ -1290,7 +1363,14 @@ export class InstanceManager {
       for (const w of watched) if (w.instance_name === inst.name) inst.watchedGroups.set(w.group_jid, w.subject)
       this.instances.set(inst.name, inst)
       inst.refreshCounts().catch(() => {})
-      if (withSession.has(inst.name)) {
+      if (withSession.has(inst.name) && inst.bloqueado) {
+        // bloqueado pelo WhatsApp antes do restart: continua esperando a hora marcada
+        inst.wanted = true
+        inst.paired = true
+        inst.lastError = inst.textoBloqueio()
+        if (inst.status !== 'close') await inst.setStatus('close')
+        inst.agendaDesbloqueio()
+      } else if (withSession.has(inst.name)) {
         // religa sozinho as conexões que já estavam autenticadas antes do restart
         inst.connect().catch(err => logger.error({ err, instance: inst.name }, 'falha ao restaurar conexão'))
       } else if (inst.status !== 'logged_out' && inst.status !== 'close') {
@@ -1414,6 +1494,7 @@ export class InstanceManager {
       inst.wanted = false
       clearTimeout(inst.openTimer)
       clearTimeout(inst.reconnectTimer)
+      clearTimeout(inst.bloqueioTimer)
       clearTimeout(inst.offlineTimer)
       const sock = inst.sock
       inst.sock = null

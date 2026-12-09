@@ -15,7 +15,7 @@ O [Baileys](https://github.com/WhiskeySockets/Baileys) é uma biblioteca Node.js
   | 408/428/500/503 | queda de rede, timeout etc. | reconecta com espera crescente (2 s → 30 s) se já estava logado; se ainda era QR, pausa |
   | 401 | `loggedOut` (aparelho removido no celular) | apaga as credenciais e marca **Deslogado** |
   | 440 | `connectionReplaced` (a mesma sessão abriu em outro lugar) | não reconecta, para não brigar |
-  | 403 | `forbidden` (número banido/bloqueado) | não reconecta |
+  | 403 | `forbidden` (número bloqueado) | não insiste: guarda a sessão, espera 3 h (dobra a cada bloqueio seguido, até 24 h; `BLOQUEIO_ESPERA_HORAS`) e tenta conectar de novo sozinho; no rodízio, o próximo da fila assume na hora |
 - **Reenvios precisam do histórico.** Quando o destinatário não consegue descriptografar, ele pede reenvio e o Baileys chama `getMessage(key)`. Por isso o Ballys grava as mensagens no Postgres (`STORE_MESSAGES=true`).
 - **Versão 7 (a atual):** pacote `baileys` (ESM), suporte a LIDs (identificadores que o WhatsApp está usando no lugar do número em grupos e alguns chats). Fixamos a versão exata no `package.json` porque o Baileys muda de comportamento entre RCs.
 

@@ -112,7 +112,10 @@ async function renderFlow() {
   fx.auto = view
   fx.flow = structuredClone(view.fluxo)
   $('#fx-desc').innerHTML = `O caminho das ofertas do <b>${esc(inst.name)}</b>: arraste os nós, puxe a bolinha da direita para ligar e toque num nó para editar.`
-  if (!view.existe) return paintFlowEmpty(inst, view)
+  if (!view.existe) {
+    if (await autoCreateFlow(inst, view)) return renderFlow()
+    return
+  }
   paintFlowActs()
   paintFlowEditor()
   if (inst.status === 'open' && !fx.groups) {
@@ -123,34 +126,62 @@ async function renderFlow() {
   }
 }
 
-function paintFlowEmpty(inst, view) {
-  const feeds = view.alimenta?.length ? `<p class="muted">Hoje os grupos dele alimentam o <b>${view.alimenta.map(esc).join(', ')}</b>.</p>` : ''
-  $('#fx-body').innerHTML = `<div class="card fx-empty">
-    ${bolinho('thinking', 72)}
-    <div><h3>O ${esc(inst.name)} ainda não posta ofertas</h3>
-      <p class="muted">Crie a automação dele com o fluxo pronto: lê os grupos acompanhados, troca os links pelos seus, guarda na fila e posta no grupo dele no ritmo cauteloso. Depois é só ajustar cada nó.</p>
-      ${feeds}
-      <div class="row-end"><button type="button" id="fx-create">${fxIcon('plus')}Criar com o fluxo pronto</button></div></div>
-  </div>`
-  $('#fx-create').addEventListener('click', async e => {
-    e.currentTarget.disabled = true
-    try {
-      await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'PUT', body: {} })
-      toast('Fluxo criado. Escolha o grupo de destino no nó "Postar no grupo".')
-      renderFlow()
-    } catch (err) {
-      toast(err.message)
-      e.currentTarget.disabled = false
-    }
-  })
+/**
+ * Número sem automação: o Fluxo usa sempre o fluxo pronto, sem perguntar. Cria a automação dele com o fluxo pronto
+ * na hora. Só não cria quando o número já trabalha para outro (alimenta o fluxo de outro número ou é reserva no
+ * rodízio de outro): aí mostra o fluxo de quem ele ajuda.
+ */
+async function autoCreateFlow(inst, view) {
+  const outro = view.rodizioDe || (view.alimenta?.length === 1 ? view.alimenta[0] : null)
+  if (view.rodizioDe || view.alimenta?.length) {
+    const por = view.rodizioDe ? `é reserva no rodízio do <b>${esc(view.rodizioDe)}</b>` : `alimenta o <b>${view.alimenta.map(esc).join(', ')}</b>`
+    $('#fx-body').innerHTML = `<div class="card fx-empty">
+      ${bolinho('thinking', 72)}
+      <div><h3>O ${esc(inst.name)} usa o fluxo de outro número</h3>
+        <p class="muted">Ele ${por}, então as ofertas passam pelo fluxo pronto de lá.</p>
+        ${outro ? `<div class="row-end"><a class="btn" href="#/fluxo?n=${enc(outro)}">${fxIcon('next')}Abrir o fluxo do ${esc(outro)}</a></div>` : ''}</div>
+    </div>`
+    return false
+  }
+  try {
+    await api(`/afiliados/automacoes/${enc(inst.name)}`, { method: 'PUT', body: {} })
+    toast('Fluxo pronto ligado. Escolha o grupo de destino no nó "Postar no grupo".')
+    return true
+  } catch (err) {
+    $('#fx-body').innerHTML = `<div class="card"><p class="error">${esc(err.message)}</p></div>`
+    return false
+  }
 }
 
 function paintFlowActs() {
   $('#fx-acts').innerHTML = `${saveBadge}
+    <button type="button" class="ghost" id="fx-reset" title="Volta este número para o fluxo pronto (o grupo, o ritmo e o horário continuam)">${fxIcon('reset')}<span class="hide-sm">Fluxo pronto</span></button>
     <button type="button" class="ghost" id="fx-runs">${fxIcon('list')}<span class="hide-sm">Execuções</span></button>
     <button type="button" id="fx-test">${fxIcon('play')}Testar</button>`
   $('#fx-test').addEventListener('click', openFlowTest)
   $('#fx-runs').addEventListener('click', openRuns)
+  $('#fx-reset').addEventListener('click', resetFlow)
+}
+
+/** Desfaz as mudanças nos nós e volta ao fluxo pronto. O que mora na configuração (grupo, ritmo, horário) fica. */
+async function resetFlow(e) {
+  if (!confirm(`Voltar o ${fx.name} para o fluxo pronto? Os nós que você mudou, criou ou apagou voltam ao padrão. O grupo de destino, o ritmo e o horário continuam.`)) return
+  const btn = e.currentTarget
+  btn.disabled = true
+  try {
+    // a edição que ainda ia salvar perde o sentido: o fluxo todo volta ao pronto
+    clearTimeout(fx.saveTimer)
+    saveQueue.delete(saveFlow)
+    await api(`/afiliados/automacoes/${enc(fx.name)}/fluxo/padrao`, { method: 'POST' })
+    fx.sel = null
+    fx.run = null
+    fx.fitted = false
+    toast('Fluxo pronto de volta')
+    await renderFlow()
+  } catch (err) {
+    toast(err.message)
+    btn.disabled = false
+  }
 }
 
 function paintFlowBanner() {

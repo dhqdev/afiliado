@@ -21,6 +21,10 @@ test('rodízio: saúde do número da vez', () => {
   assert.equal(saudeDoNumero({ status: 'close', wanted: false }).imediato, true)
   assert.equal(saudeDoNumero({ status: 'close', wanted: true, lastError: 'forbidden (403)' }).imediato, true)
   assert.equal(saudeDoNumero(null).imediato, true)
+  // bloqueado pelo WhatsApp: sai da vez na hora e avisa quando volta a tentar
+  const bloq = saudeDoNumero({ status: 'close', wanted: true, bloqueado: true, bloqueadoAte: Date.now() + 3 * 3600_000 })
+  assert.equal(bloq.imediato, true)
+  assert.match(bloq.motivo, /bloqueado pelo WhatsApp/)
   const falhando = saudeDoNumero({ status: 'open' }, 'Timed Out')
   assert.equal(falhando.ok, false)
   assert.equal(falhando.imediato, false)

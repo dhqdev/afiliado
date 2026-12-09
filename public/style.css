@@ -138,7 +138,9 @@ svg.mascote { fill: initial; stroke: none; }
   .frame-link svg { width: 17px; height: 17px; }
   .frame-link.active { background: var(--frame-pill); box-shadow: var(--frame-pill-shadow); color: var(--frame-ink); }
   .frame-link.active svg { color: var(--violet); }
+  button.frame-link { min-height: 0; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
   .frame-link.frame-update { color: var(--violet); background: var(--violet-soft); }
+  .frame-link .dot-new { margin-left: 0; }
   .frame-link .count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 99px; background: var(--magenta); color: #fff; font-size: 10.5px; font-weight: 650; display: grid; place-items: center; }
   .frame-link .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
   .frame-link .live.off { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
@@ -236,7 +238,7 @@ button, .btn { display: inline-flex; align-items: center; justify-content: cente
 button:active:not(:disabled), .btn:active { transform: scale(.97); }
 button:disabled { opacity: .5; cursor: default; }
 button svg, .btn svg { width: 17px; height: 17px; }
-@media (hover: hover) and (pointer: fine) { button:not(.ghost):not(.danger):not(.icon-btn):not(.offer):not(.kpi):not(.np):not(.orow):not(.feed-row):not(.nsw):not(.nsw-row):not(.fx-type):not(.fx-runrow):not(.fx-unlink):hover:not(:disabled), .btn:not(.ghost):hover { background: color-mix(in srgb, var(--accent) 88%, #000); } }
+@media (hover: hover) and (pointer: fine) { button:not(.ghost):not(.danger):not(.icon-btn):not(.offer):not(.kpi):not(.np):not(.orow):not(.feed-row):not(.nsw):not(.nsw-row):not(.fx-type):not(.fx-runrow):not(.fx-unlink):not(.frame-link):hover:not(:disabled), .btn:not(.ghost):hover { background: color-mix(in srgb, var(--accent) 88%, #000); } }
 button.ghost, .btn.ghost { background: var(--surface); color: var(--text); border-color: var(--border); }
 @media (hover: hover) and (pointer: fine) { button.ghost:hover:not(:disabled), .btn.ghost:hover { background: var(--surface-2); } }
 button.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
@@ -534,6 +536,12 @@ dialog.closing::backdrop { animation: fade-out .2s ease-in forwards; }
 }
 @media (max-width: 360px) { .more-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* troca de tema: a tinta nova se espalha a partir do botão (app.js › paintTheme) */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 2; }
+::view-transition-old(root) { z-index: 1; }
+.painting *, .painting *::before, .painting *::after { transition: none !important; }
+.theme-paint { position: fixed; inset: 0; z-index: 9999; pointer-events: none; }
 
 /* ---------- grupos ---------- */
 .groups { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: auto; max-height: 60dvh; scrollbar-width: thin; }
@@ -752,6 +760,9 @@ details.adv[open] > summary { margin-bottom: 14px; }
 
 /* ---------- atualização ---------- */
 .warn { color: var(--warn); }
+.top-upd { position: relative; }
+.top-upd.has-new { color: var(--violet); }
+.top-upd.has-new::after { content: ''; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--violet); }
 .dot-new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--violet); margin-left: 4px; vertical-align: middle; }
 #atualizar { scroll-margin-top: 16px; }
 #upd-body { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }

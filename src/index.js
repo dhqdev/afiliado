@@ -9,7 +9,6 @@ import { Afiliados } from './afiliados/service.js'
 import { authenticate, login, useClientes } from './auth.js'
 import { asaasRouter, clientesRouter, contaRouter, plataformaRouter, publicoRouter } from './clientes/routes.js'
 import { Clientes } from './clientes/service.js'
-import { handleIncoming as chatbotIncoming } from './chatbots/engine.js'
 import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
@@ -36,8 +35,6 @@ const manager = new InstanceManager()
 const clientes = new Clientes()
 await clientes.init(manager)
 useClientes(clientes)
-// integrações que reagem a cada mensagem recebida
-manager.messageHooks.push(chatbotIncoming)
 // plataforma de afiliados: métricas por número, captura de ofertas e ritmo de postagem
 const afiliados = new Afiliados(manager, clientes)
 await afiliados.init()

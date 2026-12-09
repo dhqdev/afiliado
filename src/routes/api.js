@@ -1,18 +1,5 @@
 import { Router } from 'express'
 import { authMiddleware, canAccess, donoDe, requireGlobal } from '../auth.js'
-import {
-  BOT_TYPES,
-  OPTIONS,
-  TRIGGER_OPERATORS,
-  TRIGGER_TYPES,
-  changeSessionStatus,
-  defaultOptions,
-  deleteBot,
-  listBots,
-  listSessions,
-  saveBot,
-  startBot
-} from '../chatbots/engine.js'
 import { config } from '../config.js'
 import { query } from '../db.js'
 import { DEFAULT_EVENTS, EVENTS } from '../events.js'
@@ -63,7 +50,6 @@ export function apiRouter(manager, clientes = null) {
       publicUrl: config.publicUrl,
       events: EVENTS,
       defaultEvents: DEFAULT_EVENTS,
-      bots: { types: BOT_TYPES, options: OPTIONS, defaults: defaultOptions(), triggerTypes: TRIGGER_TYPES, triggerOperators: TRIGGER_OPERATORS },
       proxyProtocols: PROXY_PROTOCOLS,
       websocket: { path: '/ws', clients: wsClients() },
       browserName: config.browserName,
@@ -185,50 +171,6 @@ export function apiRouter(manager, clientes = null) {
     const input = { ...inst.proxy, ...(req.body || {}) }
     if (!req.body?.password) input.password = inst.proxy.password
     res.json(await testProxy(input))
-  })
-
-  // --- chatbots ---
-  r.get('/instances/:name/bots', async (req, res) => res.json(await listBots(load(req).name, req.query.type)))
-  // bots chamam endereços de fora (OpenAI): só o dono da plataforma configura
-  r.post('/instances/:name/bots', async (req, res) => {
-    soDono(req)
-    res.status(201).json(await saveBot(load(req).name, req.body || {}))
-  })
-  r.put('/instances/:name/bots/:id', async (req, res) => {
-    soDono(req)
-    res.json(await saveBot(load(req).name, req.body || {}, Number(req.params.id)))
-  })
-  r.delete('/instances/:name/bots/:id', async (req, res) => {
-    await deleteBot(load(req).name, Number(req.params.id))
-    res.status(204).end()
-  })
-  r.get('/instances/:name/bot-sessions', async (req, res) => res.json(await listSessions(load(req).name, Number(req.query.botId) || null)))
-  r.post('/instances/:name/bot-sessions', async (req, res) => {
-    res.json(await changeSessionStatus(load(req).name, toJid(req.body?.remoteJid), req.body?.status))
-  })
-  r.post('/instances/:name/bots/:id/start', async (req, res) => {
-    const inst = load(req)
-    const jid = await inst.resolveRecipient(req.body?.number || req.body?.remoteJid)
-    res.status(201).json(await startBot(inst, Number(req.params.id), jid, req.body?.text || ''))
-  })
-
-  r.get('/instances/:name/openai-creds', async (req, res) => {
-    const { rows } = await query('SELECT id, name, created_at FROM openai_creds WHERE instance_name = $1 ORDER BY id', [load(req).name])
-    res.json(rows)
-  })
-  r.post('/instances/:name/openai-creds', async (req, res) => {
-    const inst = load(req)
-    const { name, apiKey } = req.body || {}
-    if (!name || !apiKey) throw httpError(400, 'informe um nome e a chave')
-    const { rows } = await query('INSERT INTO openai_creds (instance_name, name, api_key) VALUES ($1, $2, $3) RETURNING id, name, created_at', [inst.name, name, apiKey])
-    res.status(201).json(rows[0])
-  })
-  r.delete('/instances/:name/openai-creds/:id', async (req, res) => {
-    const inst = load(req)
-    const { rows } = await query("SELECT 1 FROM bots WHERE instance_name = $1 AND type = 'openai' AND (config->>'credsId')::int = $2 LIMIT 1", [inst.name, Number(req.params.id)])
-    if (rows.length) throw httpError(409, 'essa credencial está em uso por um bot')
-    await query('DELETE FROM openai_creds WHERE id = $1 AND instance_name = $2', [Number(req.params.id), inst.name])
-    res.status(204).end()
   })
 
   r.get('/instances/:name/qr', async (req, res) => {

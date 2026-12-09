@@ -2,8 +2,6 @@
 // Quem já usa a Evolution (scripts e integrações prontas) troca só a URL base e a chave.
 import { Router } from 'express'
 import { authMiddleware, canAccess, requireGlobal } from '../auth.js'
-import { BOT_TYPES, changeSessionStatus, deleteBot, listBots, listSessions, saveBot, startBot } from '../chatbots/engine.js'
-import { query } from '../db.js'
 import { EVENT_KEYS } from '../events.js'
 import {
   contactContent,
@@ -349,50 +347,6 @@ export function evolutionRouter(manager) {
   r.delete('/group/leaveGroup/:instance', auth, async (req, res) => {
     await load(req).requireOpen().groupLeave(groupJid(req))
     res.json({ groupJid: groupJid(req), leave: true })
-  })
-
-  // --- integrações: chatbots (OpenAI) ---
-  for (const type of Object.keys(BOT_TYPES)) {
-    r.post(`/${type}/create/:instance`, auth, async (req, res) => res.status(201).json(await saveBot(load(req).name, { ...req.body, type })))
-    r.get(`/${type}/find/:instance`, auth, async (req, res) => res.json(await listBots(load(req).name, type)))
-    r.get(`/${type}/fetch/:id/:instance`, auth, async (req, res) => {
-      const bot = (await listBots(load(req).name, type)).find(b => String(b.id) === req.params.id)
-      if (!bot) throw httpError(404, 'bot não encontrado')
-      res.json(bot)
-    })
-    r.put(`/${type}/update/:id/:instance`, auth, async (req, res) => res.json(await saveBot(load(req).name, { ...req.body, type }, Number(req.params.id))))
-    r.delete(`/${type}/delete/:id/:instance`, auth, async (req, res) => {
-      await deleteBot(load(req).name, Number(req.params.id))
-      res.json({ bot: { id: req.params.id } })
-    })
-    r.post(`/${type}/changeStatus/:instance`, auth, async (req, res) => res.json(await changeSessionStatus(load(req).name, toJid(req.body?.remoteJid), req.body?.status)))
-    r.get(`/${type}/fetchSessions/:id/:instance`, auth, async (req, res) => res.json(await listSessions(load(req).name, Number(req.params.id))))
-    r.post(`/${type}/start/:instance`, auth, async (req, res) => {
-      const inst = load(req)
-      const b = req.body || {}
-      const botId = Number(b.botId || b.id)
-      if (!botId) throw httpError(400, 'informe botId')
-      res.status(201).json(await startBot(inst, botId, await inst.resolveRecipient(b.remoteJid || b.number), b.text || b.message || ''))
-    })
-  }
-
-  r.post('/openai/creds/:instance', auth, async (req, res) => {
-    const inst = load(req)
-    const { name, apiKey } = req.body || {}
-    if (!name || !apiKey) throw httpError(400, 'informe name e apiKey')
-    const { rows } = await query('INSERT INTO openai_creds (instance_name, name, api_key) VALUES ($1, $2, $3) RETURNING id, name, created_at', [inst.name, name, apiKey])
-    res.status(201).json(rows[0])
-  })
-  r.get('/openai/creds/:instance', auth, async (req, res) => {
-    const { rows } = await query('SELECT id, name, created_at FROM openai_creds WHERE instance_name = $1 ORDER BY id', [load(req).name])
-    res.json(rows)
-  })
-  r.delete('/openai/creds/:id/:instance', auth, async (req, res) => {
-    const inst = load(req)
-    const { rows } = await query("SELECT 1 FROM bots WHERE instance_name = $1 AND type = 'openai' AND (config->>'credsId')::int = $2 LIMIT 1", [inst.name, Number(req.params.id)])
-    if (rows.length) throw httpError(409, 'essa credencial está em uso por um bot')
-    await query('DELETE FROM openai_creds WHERE id = $1 AND instance_name = $2', [Number(req.params.id), inst.name])
-    res.json({ creds: { id: req.params.id } })
   })
 
   // --- extras do Ballys no mesmo estilo ---

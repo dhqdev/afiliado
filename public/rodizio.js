@@ -3,16 +3,16 @@
 // troca e o histórico, e deixa montar a fila (adicionar, reordenar, tirar, trocar na mão).
 // Usa os ajudantes do app.js e do afiliados.js (api, esc, icon, avatar, relTime, fillGroups...).
 /* global $, $$, api, esc, hint, icon, toast, openModal, closeModal, enc, refreshInstances, instances, refreshAutos, autos,
-   avatar, relTime, fillGroups, fmtNum, STATUS, route */
+   avatar, relTime, fillGroups, fmtNum, STATUS, statusDe, route */
 /* exported renderRodizio, updateRodizio */
 
 const rzState = { data: null, abertos: new Set() }
 
-const RZ_EVENTO_ICO = { inicio: ['play', 'ok'], troca: ['restart', 'bad'], manual: ['restart', ''], caiu: ['alert', 'bad'], voltou: ['check', 'ok'], religando: ['plug', ''], sem_reserva: ['alert', 'bad'], envio_falhou: ['alert', 'bad'], fila: ['sliders', ''] }
+const RZ_EVENTO_ICO = { inicio: ['play', 'ok'], troca: ['restart', 'bad'], manual: ['restart', ''], caiu: ['alert', 'bad'], voltou: ['check', 'ok'], religando: ['plug', ''], bloqueado: ['alert', 'bad'], sem_reserva: ['alert', 'bad'], envio_falhou: ['alert', 'bad'], fila: ['sliders', ''] }
 
 const rzStatus = m => {
   if (!m.existe) return '<span class="status st-logged_out">Conexão apagada</span>'
-  const st = STATUS[m.status] || { label: m.status }
+  const st = statusDe(m)
   return `<span class="status st-${esc(m.status)}">${esc(st.label)}</span>`
 }
 const rzData = iso => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')

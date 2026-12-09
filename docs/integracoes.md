@@ -10,7 +10,6 @@ Com isso dá para ligar Chatwoot, Make, Zapier, CRMs, IA e o seu próprio sistem
 | Quero... | Use |
 | --- | --- |
 | responder sozinho, avisar, integrar planilha/CRM | [Make e Zapier](#make-e-zapier) ou [o seu sistema](#crms-lojas-e-sistemas-próprios) |
-| um atendente com IA (ChatGPT ou API compatível) | [Bot OpenAI](#bots-nativos-aba-integrações) |
 | uma caixa de entrada com vários atendentes humanos | [Chatwoot](#chatwoot) |
 | algo sem servidor próprio | [Make e Zapier](#make-e-zapier) |
 | avisos de pedido, cobrança, agenda | [CRMs e sistemas](#crms-lojas-e-sistemas-próprios) |
@@ -58,7 +57,7 @@ Os campos que você vai usar quase sempre:
 | `text` | o texto, a legenda da mídia ou a opção escolhida |
 | `fromMe` | `true` = foi o próprio número que mandou (pelo celular ou pela API). **Ignore para não responder a si mesmo** |
 | `isGroup` | `true` = mensagem de grupo |
-| `type` | `notify` = mensagem nova de verdade; `append` = sincronização/histórico. Bots respondem só `notify` |
+| `type` | `notify` = mensagem nova de verdade; `append` = sincronização/histórico. respostas automáticas devem considerar só `notify` |
 | `hasMedia`, `mediaType`, `mediaUrl` | se tem foto/vídeo/áudio/documento/figurinha e o link para baixar (abaixo) |
 | `message` | o objeto completo do Baileys, para casos avançados |
 
@@ -90,7 +89,7 @@ Sem token, qualquer pessoa que descobrir a URL do webhook consegue fingir mensag
 ### Webhook global ou por conexão
 
 - **Global** (`WEBHOOK_URL`): recebe de todas as conexões. Bom para alertas e registro.
-- **Por conexão** (painel › Webhook): cada número com o seu fluxo. Bom para bots diferentes por número.
+- **Por conexão** (painel › Webhook): cada número com o seu fluxo. Bom para mandar cada número para um sistema diferente.
 
 Os dois podem coexistir; a mesma URL não recebe em dobro.
 
@@ -111,36 +110,6 @@ Ainda é uma versão básica: não importa histórico antigo para o Chatwoot e n
 
 ---
 
-## Bots nativos (aba Integrações)
-
-O Bot OpenAI roda dentro do Ballys, sem fluxo intermediário. Todos usam o mesmo motor, com os mesmos campos da Evolution:
-
-| Campo | O que faz |
-| --- | --- |
-| **Gatilho** | palavra-chave (contém, igual, começa, termina, regex), todas as conversas, ou manual (você inicia pela API/painel) |
-| `expire` | minutos parado até a conversa recomeçar do zero |
-| `keywordFinish` | palavra que o cliente manda para sair do bot (padrão `#sair`) |
-| `debounceTime` | segundos esperando o cliente parar de digitar; manda tudo junto ao bot |
-| `stopBotFromMe` | se um humano responder pelo celular, o bot pausa naquela conversa |
-| `listeningFromMe` | o bot responde também ao que você digita (para testar) |
-| `splitMessages` / `timePerChar` | quebra a resposta em parágrafos e controla o "digitando..." |
-| `unknownMessage` | resposta para figurinha, foto sem legenda etc. |
-| `ignoreJids` | conversas que o bot nunca pega |
-
-Cada provedor:
-
-- **Typebot**: URL do viewer e ID público. Inicia o fluxo e continua a cada resposta; botões viram lista numerada.
-- **OpenAI**: cadastre a credencial (chave) e escolha modelo e instruções. Lembra as últimas 20 falas por conversa; com "Entender áudios" transcreve com Whisper. Aceita APIs compatíveis (OpenRouter, Groq, Ollama) em "URL da API".
-- **Dify**: chatbot, agente (streaming), gerador de texto ou workflow.
-- **Flowise**: URL da prediction do chatflow.
-- **Bot HTTP**: qualquer API sua que receba `{ query, inputs }` e responda `{ "message": "..." }`.
-
-As **Sessões** mostram cada conversa com bot; pause para um humano assumir e reative depois. Pela API: `POST /<tipo>/changeStatus/<instância>` com `{ "remoteJid", "status": "opened|paused|closed|delete" }`.
-
-O que ainda não tem: OpenAI Assistants (só chat completions) e bot "padrão" (fallback) por tipo.
-
----
-
 ## API compatível com a Evolution
 
 As rotas seguem a Evolution API v2, então integrações feitas para a Evolution funcionam trocando só a URL base. O cabeçalho `apikey` aceita a `API_KEY` global ou o token da instância.
@@ -152,7 +121,6 @@ As rotas seguem a Evolution API v2, então integrações feitas para a Evolution
 | Conversas | `POST /chat/whatsappNumbers|markMessageAsRead|archiveChat|findContacts|findChats|findMessages|sendPresence|updateBlockStatus|getBase64FromMediaMessage|fetchProfilePictureUrl|updateProfileName|updateProfileStatus|updateProfilePicture/:i`, `DELETE /chat/deleteMessageForEveryone/:i`, `GET /chat/fetchPrivacySettings/:i` |
 | Grupos | `POST /group/create|updateParticipant|updateSetting|updateGroupSubject|updateGroupDescription/:i`, `GET /group/fetchAllGroups|findGroupInfos|participants|inviteCode/:i`, `POST /group/revokeInviteCode/:i`, `DELETE /group/leaveGroup/:i` |
 | Configuração | `/settings`, `/webhook`, `/websocket`, `/rabbitmq`, `/proxy`, `/chatwoot`: `POST …/set/:i` e `GET …/find/:i` |
-| Bots | `/openai`: `create`, `find`, `fetch/:id`, `update/:id`, `delete/:id`, `changeStatus`, `fetchSessions/:id`, `start`; `/openai/creds` |
 
 Diferenças: SQS, NATS, Kafka e Pusher não existem (use webhook, WebSocket ou RabbitMQ); não há canal da API oficial (Cloud API), só Baileys.
 

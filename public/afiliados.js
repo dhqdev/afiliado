@@ -1,7 +1,7 @@
 // Telas da plataforma de afiliados: Início, Ofertas, Automação e Métricas de cada número.
 // Usa os ajudantes do app.js (api, esc, icon, momo...), carregado logo depois deste arquivo.
 /* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
-   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, updateCard, paintUpdate, workspace,
+   STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, workspace,
    paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
    instances, numFilter, refreshAutos, autos, secCaptacao */
 /* exported renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon, barChart, pct, formValues, waFormat */
@@ -252,24 +252,10 @@ function paintOverview(d, ultimas) {
       </div>
       <div class="ov-side">
         ${healthCard(d.saude)}
-        <div id="upd-slot"></div>
         ${groupCard(d.grupo)}
       </div>
     </div>`
   $('#ov-feed').addEventListener('click', onOfferClick)
-  // o cartão de atualização é o mesmo elemento sempre (não perde o que você digitou quando o Início repinta)
-  const upd = isAdmin() && updateCard()
-  if (upd) {
-    $('#upd-slot').replaceWith(upd)
-    if (!upd.dataset.painted) {
-      upd.dataset.painted = '1'
-      paintUpdate()
-    }
-    if (location.hash.includes('atualizar') && !afState.updScrolled) {
-      afState.updScrolled = true
-      upd.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    }
-  } else $('#upd-slot')?.remove()
 }
 
 /** As últimas coisas que aconteceram com as ofertas, da mais nova para a mais velha. */

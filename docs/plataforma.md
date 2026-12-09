@@ -84,7 +84,7 @@ As ofertas antigas não são migradas: a fila nova começa vazia e enche com as 
 3. **Status do WhatsApp (opcional):** em Automação, ligue **Postar ofertas no status** e escolha quantas por dia (sugestão: 10). O número que posta repete no status dele as ofertas com foto que já saíram no grupo, espalhadas no horário de funcionamento, para todos os contatos. Cada oferta também tem o botão **Postar no status**.
 4. **Início:** o quadro **Saúde** fica todo verde quando está tudo ligado.
 
-Em **Fluxo** fica o caminho das ofertas de cada número, já pronto: captura nos grupos acompanhados, troca dos links, fila, postagem no ritmo e a checagem das 23:30, que manda o alerta no WhatsApp se algo precisa de atenção. Dá para ajustar cada passo e testar com uma mensagem de exemplo sem postar nada.
+Em **Fluxo** fica o caminho das ofertas de cada número, já pronto: captura nos grupos acompanhados, troca dos links, fila, postagem no ritmo e a checagem das 23:30, que manda o alerta no WhatsApp se algo precisa de atenção. Abrir o Fluxo de um número que ainda não posta já liga esse fluxo pronto nele, sem perguntar (só não liga se o número alimenta outro ou é reserva no rodízio de outro: aí a tela leva ao fluxo de lá). Dá para ajustar cada passo e testar com uma mensagem de exemplo sem postar nada; o botão **Fluxo pronto** desfaz os ajustes e volta ao padrão, mantendo o grupo, o ritmo e o horário.
 
 ## Rodízio de números (vários números no mesmo grupo)
 
@@ -98,7 +98,9 @@ grupo Achados  ·  fila:  [ principal ]  reserva1  reserva2  reserva3      princ
 ```
 
 - **Quando troca:** deslogado, bloqueado pelo WhatsApp ou desligado no painel troca **na hora**. Caiu e está reconectando, ou os envios estão falhando, espera o tempo escolhido no grupo (padrão **60 min**; dá para escolher de 5 min a 4 h) para dar chance de ele voltar. Assume o próximo **conectado** logo abaixo na fila (e depois volta para o começo).
-- **Reconexão:** quem cai continua na fila. A reconexão de sempre tenta religar sozinha e, se o número ficar desconectado com a sessão salva, o rodízio tenta conectar de novo depois de 2 min e a cada 20 min. Deslogado precisa ler o QR de novo (botão **Conectar** na fila).
+- **Reconexão:** quem cai continua na fila. Queda comum (rede, timeout, servidor do WhatsApp) religa sozinha na hora, com espera crescente que nunca desiste; se o número ficar desconectado com a sessão salva, o rodízio ainda tenta conectar de novo depois de 2 min e a cada 20 min.
+- **Bloqueio:** se o WhatsApp bloquear o número (código 403), ele sai da vez na hora e o próximo da fila assume. Ninguém insiste nele (insistir só prolonga o bloqueio): a sessão fica salva e, depois de 3 h, ele tenta conectar de novo sozinho e volta para a fila como reserva. Bloqueou de novo em menos de 48 h, a espera dobra (6 h, 12 h, até 24 h). A espera fica no banco, então reiniciar o servidor não fura o bloqueio. Ajuste com `BLOQUEIO_ESPERA_HORAS`. O painel mostra **Bloqueado · volta às HH:MM** e o histórico do grupo registra.
+- Deslogado (aparelho removido, 401) precisa ler o QR de novo (botão **Conectar** na fila).
 - **O que a tela mostra:** quem posta agora e desde quando, o aviso "o próximo assume em X min" quando o da vez está com problema, a última troca, a última queda, o tempo de troca, cada número da fila (conectado ou não, se está no grupo e se é admin, posts de hoje, última queda) e o **histórico** (começou, caiu, voltou, troca automática ou manual, envio falhando, sem reserva).
 - **Ações:** adicionar número, subir/descer na fila, tirar da fila, **Usar agora** (troca na mão) e ligar/desligar o rodízio do grupo.
 - **Alerta:** a cada troca (e quando não sobra nenhum número de reserva), o painel manda uma mensagem para o número de alerta (Automação › Captura e alertas).

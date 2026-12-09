@@ -448,7 +448,12 @@ export class Afiliados {
   async automationView(name) {
     const a = this.auto(name, { required: false })
     const alimenta = this.fedBy(name).filter(x => x.name !== name).map(x => x.name)
-    if (!a) return { existe: false, numero: name, motor: 'interno', config: { ...AUTO_DEFAULT }, alimenta, fluxo: flowView(presetFlow(), AUTO_DEFAULT) }
+    if (!a) {
+      // reserva no rodízio de outro número: posta pelo fluxo de lá, não tem fluxo próprio
+      const rodizio = this.rodizio.grupoDoNumero(name)
+      const rodizioDe = rodizio && rodizio !== name ? rodizio : null
+      return { existe: false, numero: name, motor: 'interno', config: { ...AUTO_DEFAULT }, alimenta, rodizioDe, fluxo: flowView(presetFlow(), AUTO_DEFAULT) }
+    }
     return { existe: true, ...autoOut(a), alimenta, fluxo: flowView(a.flow, a.cfg), ritmo: await this.preview(a), status: await this.statusPreview(a) }
   }
 
@@ -1507,7 +1512,7 @@ export class Afiliados {
 
       const faltam = ['gatilho.mensagem', 'gatilho.ritmo', 'oferta.fila', 'whatsapp.postar'].filter(t => !a.flow.nodes.some(n => n.type === t && !n.off))
       const { rows } = await query("SELECT count(*) FILTER (WHERE status = 'erro')::int AS erros, max(created_at) AS ultima FROM aff_flow_runs WHERE instance_name = $1 AND created_at > now() - interval '24 hours'", [a.name])
-      if (faltam.length) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `Faltam nós essenciais: ${faltam.map(t => t.split('.')[1]).join(', ')}. Restaure o fluxo pronto se precisar.`, 'aviso')
+      if (faltam.length) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `Faltam nós essenciais: ${faltam.map(t => t.split('.')[1]).join(', ')}. Toque em Fluxo › Fluxo pronto para voltar ao padrão.`, 'aviso')
       else if (rows[0].erros) add(`fluxo:${a.name}`, false, `${pre}Fluxo`, `${rows[0].erros} execução(ões) com erro nas últimas 24h. Veja em Fluxo › Execuções.`, 'aviso')
       else add(`fluxo:${a.name}`, true, `${pre}Fluxo`, `Roda aqui no painel · ${a.flow.nodes.length} nós`)
     }

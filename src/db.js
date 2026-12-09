@@ -386,6 +386,12 @@ const migrations = [
   );
   CREATE INDEX IF NOT EXISTS aff_rodizio_eventos_idx ON aff_rodizio_eventos (automation, id DESC);
   ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS posted_by TEXT;
+  `,
+  // 20: número bloqueado pelo WhatsApp (403) espera algumas horas antes de tentar de novo, mesmo se o servidor reiniciar
+  `
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueado_ate TIMESTAMPTZ;
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueado_em TIMESTAMPTZ;
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueios INTEGER NOT NULL DEFAULT 0;
   `
 ]
 
