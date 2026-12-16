@@ -167,9 +167,13 @@ Toda rota em `/api` pede o cabeçalho `apikey: <API_KEY>` (ou `Authorization: Be
 | GET | `/api/instances/:name/messages` | `?number=`, `?limit=` |
 | GET | `/api/instances/:name/groups` | grupos do número, com `id`, `subject`, `isAdmin`, `canSend` e `watched` |
 | PUT / DELETE | `/api/instances/:name/groups/watched/:jid` | liga / desliga **Acompanhar** num grupo |
+| GET / POST | `/api/instances/:name/groups/:jid/requests` | pedidos para entrar no grupo (admin) / responde `{ "participants": [...] ou "all", "action": "approve" \| "reject" }` |
+| PUT | `/api/instances/:name/groups/:jid/approval` | `{ "on": true }` liga "aprovar novos participantes" no grupo |
+| GET | `/api/instances/:name/channels/info?link=` | canal do WhatsApp pelo link (ou JID): `id`, `nome`, `seguidores`, `link`, `papel` e `podePostar` |
+| POST | `/api/instances/:name/channels` | cria um canal `{ "name", "description"? }` com o número como dono |
 | POST | `/api/instances/:name/status` | posta um status (texto, foto, vídeo ou áudio) |
 
-`number` aceita máscara (`+55 (11) 99999-0000`) ou um grupo (`...@g.us`). `mediaMessageId` reenvia a mídia de uma mensagem já gravada, sem baixar o arquivo de novo; é assim que a foto da oferta chega ao seu grupo. Cada envio entra na fila do número e imita uma pessoa, então a resposta leva de 3 a 15 segundos. Códigos que importam: `409` número desconectado, `429` fila cheia ou limite de contatos novos do dia, `404` número sem WhatsApp.
+`number` aceita máscara (`+55 (11) 99999-0000`), um grupo (`...@g.us`) ou um canal (`...@newsletter`, foto/vídeo/texto, sem "digitando"). `mediaMessageId` reenvia a mídia de uma mensagem já gravada, sem baixar o arquivo de novo; é assim que a foto da oferta chega ao seu grupo. Cada envio entra na fila do número e imita uma pessoa, então a resposta leva de 3 a 15 segundos. Códigos que importam: `409` número desconectado, `429` fila cheia ou limite de contatos novos do dia, `404` número sem WhatsApp.
 
 O Ballys também responde às rotas da Evolution API v2 (`/instance`, `/message`, `/chat`, `/group`, `/webhook`), então integrações feitas para a Evolution funcionam trocando só a URL.
 
@@ -194,6 +198,7 @@ As stacks já trazem tudo preenchido. As principais:
 | `AFILIADOS_RETENTION_DAYS` | `7` | apaga ofertas com mais de N dias (eventos de grupo: 3x) |
 | `SYNC_FULL_HISTORY` | `true` | pede o histórico completo ao conectar |
 | `QR_MAX_ATTEMPTS` | `6` | QR gerados antes de pausar a conexão |
+| `STARTUP_CONNECT_GAP` | `10` | Depois de reiniciar, segundos entre religar um número e o próximo (±30%), para não conectar todos juntos do mesmo IP; `0` = todos de uma vez |
 | `BLOQUEIO_ESPERA_HORAS` | `3` | Número bloqueado pelo WhatsApp (403): horas até tentar conectar de novo sozinho (dobra a cada bloqueio seguido, até 24 h) |
 | `HUMANIZE` … `NEW_CONTACTS_PER_DAY` | veja o doc | ritmo humano e limites de envio: [docs/anti-banimento.md](docs/anti-banimento.md) |
 | `STATUS_MAX_RECIPIENTS` | `2000` | máximo de contatos que recebem cada status |

@@ -30,6 +30,7 @@ export const EVENTS = {
   GROUPS_UPSERT: 'O número entrou ou criou um grupo.',
   GROUP_UPDATE: 'Um grupo mudou (nome, descrição, configurações).',
   GROUP_PARTICIPANTS_UPDATE: 'Alguém entrou, saiu, foi promovido ou rebaixado num grupo.',
+  GROUP_JOIN_REQUEST: 'Alguém pediu para entrar num grupo que pede aprovação (ou desistiu do pedido).',
   LABELS_EDIT: 'Etiqueta criada, editada ou apagada (WhatsApp Business).',
   LABELS_ASSOCIATION: 'Etiqueta colocada ou tirada de uma conversa (WhatsApp Business).',
   CALL: 'Chamada de voz ou vídeo recebida.'
@@ -46,6 +47,7 @@ export const toEventKey = e => String(e || '').trim().toUpperCase().replace(/[.-
 /** "MESSAGES_UPSERT" -> "messages.upsert" (nome que vai no corpo, igual à Evolution) */
 export function toEventName(key) {
   if (key === 'GROUP_PARTICIPANTS_UPDATE') return 'group-participants.update'
+  if (key === 'GROUP_JOIN_REQUEST') return 'group.join-request'
   return key.toLowerCase().replace(/_/g, '.')
 }
 

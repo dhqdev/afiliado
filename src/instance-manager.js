@@ -22,11 +22,12 @@ import { config } from './config.js'
 import { query } from './db.js'
 import { DailyCounter, PACE_PRESETS, RateLimiter, SerialQueue, effectiveTiming, normalizeTiming, rand, readingDuration, typingDuration, typingPlan } from './humanizer.js'
 import { baileysLogger, logger } from './logger.js'
-import { fromPlain, messageText, messageType, sleep, summarizeMessage, toDate, toJid, toPlain } from './utils.js'
+import { fromPlain, messageText, messageType, pedidoDeEntrada, sleep, summarizeMessage, toDate, toJid, toPlain } from './utils.js'
 import { emitEvent, normalizeEvents } from './events.js'
 import { proxyAgent } from './proxy.js'
 import { mediaSource } from './messages.js'
-import { BLOQUEIO_SEGUIDO_MS, WA_TIMINGS, backoffDelay, esperaBloqueio, isConnectionError, pingSocket, wsOpen } from './connection.js'
+import { alvoDoCanal, canalInfo } from './canais.js'
+import { BLOQUEIO_SEGUIDO_MS, WA_TIMINGS, backoffDelay, escalonamento, esperaBloqueio, isConnectionError, pingSocket, wsOpen } from './connection.js'
 
 /**
  * Aparelho "macOS" (desktop): o WhatsApp só sincroniza as conversas com aparelhos desktop.
@@ -188,6 +189,9 @@ export class Instance {
     // último tráfego recebido do servidor (inclusive a resposta do ping): o vigia usa para achar socket mudo
     this.lastRecvAt = 0
     this.openTimer = null
+    // fila de religar depois de um reinício (um número de cada vez): hora marcada da vez deste; null = fora da fila
+    this.religaEm = null
+    this.religaTimer = null
     // envio: uma mensagem por vez, no ritmo do limitador
     this.sendQueue = new SerialQueue(config.rateLimit.maxQueue)
     this.limiter = new RateLimiter(config.rateLimit)
@@ -230,6 +234,7 @@ export class Instance {
       pairingCode: this.pairingCode,
       lastError: this.lastError,
       bloqueadoAte: this.bloqueado ? new Date(this.bloqueadoAte).toISOString() : null,
+      religaEm: this.religaEm ? new Date(this.religaEm).toISOString() : null,
       counts: this.counts,
       createdAt: this.createdAt
     }
@@ -346,12 +351,44 @@ export class Instance {
   /** Abre (ou reabre) o socket. pairingPhone: pede código de pareamento em vez de QR. */
   async connect(opts = {}) {
     this.wanted = true
+    this.saiDaFila()
     // evita abrir dois sockets se "Conectar" for chamado duas vezes ao mesmo tempo
     if (this.opening) return this.opening
     this.opening = this.openSocket(opts).finally(() => {
       this.opening = null
     })
     return this.opening
+  }
+
+  /**
+   * Fila do boot: conecta sozinho daqui a `atrasoMs`. Enquanto espera fica "connecting" (o rodízio não troca por
+   * isso) e o vigia não mexe nele. Conectar, Pausar ou Deslogar antes da hora tira o número da fila.
+   */
+  religarDepois(atrasoMs) {
+    this.wanted = true
+    this.paired = true
+    this.lastError = null
+    this.saiDaFila()
+    if (!(atrasoMs > 0)) {
+      // não espera abrir: o boot (e o /health) seguem enquanto o primeiro conecta
+      this.connect().catch(err => logger.error({ err, instance: this.name }, 'falha ao restaurar conexão'))
+      return
+    }
+    this.religaEm = Date.now() + atrasoMs
+    this.religaTimer = setTimeout(() => {
+      this.religaTimer = null
+      if (!this.religaEm || !this.wanted) return
+      // se falhar, o vigia religa (já saiu da fila)
+      this.connect().catch(err => logger.error({ err, instance: this.name }, 'falha ao restaurar conexão'))
+    }, atrasoMs)
+    this.religaTimer.unref?.()
+    return this.setStatus('connecting', { reason: 'na fila para religar depois do reinício' }).catch(() => {})
+  }
+
+  saiDaFila() {
+    clearTimeout(this.religaTimer)
+    this.religaTimer = null
+    this.religaEm = null
   }
 
   async openSocket({ pairingPhone } = {}) {
@@ -441,6 +478,7 @@ export class Instance {
           this.emit('GROUP_PARTICIPANTS_UPDATE', toPlain(events['group-participants.update']))
           this.groupList = null
         }
+        if (events['group.join-request']) this.emit('GROUP_JOIN_REQUEST', toPlain(events['group.join-request']))
         if (events['labels.edit']) this.emit('LABELS_EDIT', toPlain(events['labels.edit']))
         if (events['labels.association']) this.emit('LABELS_ASSOCIATION', toPlain(events['labels.association']))
         if (events.call) await this.onCall(events.call)
@@ -599,7 +637,7 @@ export class Instance {
    * aberto que não recebe nada há 90s (meio-aberto, sem aviso de queda) é derrubado e religado.
    */
   watchdog() {
-    if (!this.wanted || !this.paired || this.reconnectTimer || this.opening) return
+    if (!this.wanted || !this.paired || this.reconnectTimer || this.opening || this.religaEm) return
     // bloqueado pelo WhatsApp: quem religa é o agendaDesbloqueio, na hora marcada
     if (!this.sock && this.bloqueado) return
     if (!this.sock) return this.scheduleReconnect('nenhum socket aberto (a conexão sumiu sem aviso)', { immediate: true })
@@ -629,7 +667,8 @@ export class Instance {
         this.reportBroken(sock, new Error('sem resposta ao ping antes do envio'))
       }
       if (!this.wanted || !this.paired) return this.requireOpen()
-      if (!this.sock && !this.reconnectTimer && !this.opening) this.scheduleReconnect('envio pedido com a conexão caída', { immediate: true })
+      // na fila do boot: espera a vez dele (furar a fila juntaria as conexões de novo)
+      if (!this.sock && !this.reconnectTimer && !this.opening && !this.religaEm) this.scheduleReconnect('envio pedido com a conexão caída', { immediate: true })
       const left = deadline - Date.now()
       if (left <= 0) throw httpError(409, `a conexão "${this.name}" está reconectando; não deu para enviar em ${Math.round(timeoutMs / 1000)}s. Tente de novo em instantes.`)
       await sleep(Math.min(1000, left))
@@ -922,6 +961,40 @@ export class Instance {
     return result.jid
   }
 
+  /** Canal do WhatsApp pelo link (ou código do convite, ou JID): nome, seguidores e se este número posta nele. */
+  async canal(link) {
+    const alvo = alvoDoCanal(link)
+    if (!alvo) throw httpError(400, 'cole o link do canal (https://whatsapp.com/channel/...)')
+    const sock = this.requireOpen()
+    let info
+    try {
+      info = canalInfo(await sock.newsletterMetadata(alvo.tipo, alvo.chave))
+    } catch (err) {
+      throw httpError(404, `não achei o canal no WhatsApp (${err.message})`)
+    }
+    if (!info) throw httpError(404, 'não achei esse canal no WhatsApp')
+    return info
+  }
+
+  /** Cria um canal do WhatsApp com este número como dono. */
+  async criarCanal(nome, descricao = '') {
+    nome = String(nome || '').trim().slice(0, 100)
+    if (!nome) throw httpError(400, 'informe o nome do canal')
+    const sock = this.requireOpen()
+    let info
+    try {
+      info = canalInfo(await sock.newsletterCreate(nome, String(descricao || '').trim().slice(0, 2048) || undefined))
+    } catch (err) {
+      throw httpError(
+        502,
+        `o WhatsApp não criou o canal (${err.message}). Se este número nunca teve canal, crie o primeiro pelo celular (Atualizações › Canais › Criar canal) e cole o link aqui.`
+      )
+    }
+    if (!info) throw httpError(502, 'o WhatsApp não devolveu o canal criado')
+    logger.info({ instance: this.name, canal: info.id }, 'canal criado')
+    return { ...info, papel: info.papel || 'OWNER', podePostar: true }
+  }
+
   /**
    * Metadados do grupo (participantes), guardados no cache que o Baileys usa ao enviar.
    * Sem isso o Baileys consulta o WhatsApp a cada mensagem enviada ao grupo.
@@ -962,11 +1035,70 @@ export class Instance {
           isAdmin: !!self?.admin,
           canSend: !g.announce || !!self?.admin,
           isCommunity: !!g.isCommunity,
+          // quem quer entrar pede e um admin aprova
+          joinApproval: !!g.joinApprovalMode,
           watched: this.watchedGroups.has(g.id),
           creation: g.creation ? new Date(g.creation * 1000).toISOString() : null
         }
       })
       .sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
+  }
+
+  /**
+   * Quem pediu para entrar no grupo (só admin vê): jid, número (quando dá para saber), nome que o número conhece,
+   * quando pediu e por onde. Mais antigos primeiro.
+   */
+  async pedidosDeEntrada(jid) {
+    if (!/^[\d-]+@g\.us$/.test(jid || '')) throw httpError(400, 'grupo inválido')
+    const sock = this.requireOpen()
+    let lista
+    try {
+      lista = (await sock.groupRequestParticipantsList(jid)).map(pedidoDeEntrada)
+    } catch (err) {
+      throw httpError(err?.output?.statusCode === 403 || /forbidden|not-authorized/i.test(err.message) ? 403 : 502, `não deu para ver os pedidos (${err.message}). Só admin do grupo vê quem pediu para entrar.`)
+    }
+    for (const p of lista) {
+      if (p.numero || !p.jid.endsWith('@lid')) continue
+      try {
+        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(p.jid)
+        if (pn) p.numero = String(pn).split('@')[0].split(':')[0]
+      } catch {}
+    }
+    if (lista.length) {
+      const { rows } = await query(
+        'SELECT jid, phone, COALESCE(name, push_name, verified_name) AS nome FROM contacts WHERE instance_name = $1 AND (jid = ANY($2) OR phone = ANY($3))',
+        [this.name, lista.map(p => p.jid), lista.map(p => p.numero).filter(Boolean)]
+      ).catch(() => ({ rows: [] }))
+      const nomes = new Map()
+      for (const r of rows) {
+        if (!r.nome) continue
+        nomes.set(r.jid, r.nome)
+        if (r.phone) nomes.set(r.phone, r.nome)
+      }
+      for (const p of lista) p.nome = nomes.get(p.jid) || (p.numero && nomes.get(p.numero)) || null
+    }
+    return lista.sort((a, b) => String(a.pedidoEm || '').localeCompare(String(b.pedidoEm || '')))
+  }
+
+  /** Aprova (approve) ou recusa (reject) pedidos para entrar no grupo. */
+  async responderPedidos(jid, participantes, acao) {
+    if (!['approve', 'reject'].includes(acao)) throw httpError(400, 'acao deve ser approve ou reject')
+    const lista = [...new Set((Array.isArray(participantes) ? participantes : []).map(x => String(x || '').trim()).filter(Boolean))].slice(0, 100)
+    if (!lista.length) throw httpError(400, 'escolha ao menos um pedido')
+    const sock = this.requireOpen()
+    const r = await sock.groupRequestParticipantsUpdate(jid, lista, acao)
+    groupCache.del(jid)
+    this.groupList = null
+    return (r || []).map(x => ({ jid: x.jid, ok: String(x.status) === '200', status: String(x.status) }))
+  }
+
+  /** Liga ou desliga "aprovar novos participantes" no grupo (precisa ser admin). */
+  async aprovacaoDeEntrada(jid, ligar) {
+    const sock = this.requireOpen()
+    await sock.groupJoinApprovalMode(jid, ligar ? 'on' : 'off')
+    groupCache.del(jid)
+    this.groupList = null
+    return { joinApproval: !!ligar }
   }
 
   /** Passa a acompanhar um grupo (ex.: fonte de ofertas). */
@@ -1025,7 +1157,9 @@ export class Instance {
         if (meta.announce && self && !self.admin) throw httpError(403, `só admins podem mandar mensagem no grupo "${meta.subject}"`)
       }
       const h = this.timing
-      const humanize = opts.presence ?? h.enabled
+      // canal do WhatsApp: ninguém vê "digitando" nem "online" lá; quem administra só publica
+      const canal = jid.endsWith('@newsletter')
+      const humanize = !canal && (opts.presence ?? h.enabled)
       if (humanize) {
         try {
           if (!this.subscribed.has(jid) && !jid.endsWith('@g.us')) {
@@ -1290,6 +1424,7 @@ export class Instance {
   /** Fecha o socket sem deslogar (as credenciais continuam salvas). */
   async stop() {
     this.wanted = false
+    this.saiDaFila()
     clearTimeout(this.reconnectTimer)
     clearTimeout(this.bloqueioTimer)
     clearTimeout(this.openTimer)
@@ -1306,6 +1441,7 @@ export class Instance {
   async logout() {
     this.wanted = false
     this.paired = false
+    this.saiDaFila()
     clearTimeout(this.reconnectTimer)
     clearTimeout(this.bloqueioTimer)
     clearTimeout(this.openTimer)
@@ -1362,6 +1498,7 @@ export class InstanceManager {
     )
     const withSession = new Set(logged.map(r => r.instance_name))
     const { rows: watched } = await query('SELECT instance_name, group_jid, subject FROM watched_groups')
+    const fila = []
     for (const row of rows) {
       const inst = new Instance(this, row)
       for (const w of watched) if (w.instance_name === inst.name) inst.watchedGroups.set(w.group_jid, w.subject)
@@ -1375,13 +1512,19 @@ export class InstanceManager {
         if (inst.status !== 'close') await inst.setStatus('close')
         inst.agendaDesbloqueio()
       } else if (withSession.has(inst.name)) {
-        // religa sozinho as conexões que já estavam autenticadas antes do restart
-        inst.connect().catch(err => logger.error({ err, instance: inst.name }, 'falha ao restaurar conexão'))
+        // religa sozinho as conexões que já estavam autenticadas antes do restart (em fila, logo abaixo)
+        fila.push(inst)
       } else if (inst.status !== 'logged_out' && inst.status !== 'close') {
         await inst.setStatus('close')
       }
     }
-    logger.info({ total: rows.length, restoring: withSession.size }, 'conexões carregadas')
+    // um de cada vez: todos os números conectando no mesmo segundo, do mesmo IP, chamam a atenção do WhatsApp
+    const atrasos = escalonamento(fila.length, config.startupConnectGapSec * 1000)
+    await Promise.all(fila.map((inst, i) => inst.religarDepois(atrasos[i])))
+    logger.info(
+      { total: rows.length, restoring: fila.length, gapSec: config.startupConnectGapSec, ultimoEmSec: Math.round((atrasos.at(-1) || 0) / 1000) },
+      'conexões carregadas; religando uma de cada vez'
+    )
     // vigia: religa o que sumiu sem aviso e derruba socket meio-aberto (igual ao Planejai)
     clearInterval(this.watchdogTimer)
     this.watchdogTimer = setInterval(() => {
@@ -1495,6 +1638,7 @@ export class InstanceManager {
     clearInterval(this.watchdogTimer)
     for (const inst of this.instances.values()) {
       inst.wanted = false
+      inst.saiDaFila()
       clearTimeout(inst.openTimer)
       clearTimeout(inst.reconnectTimer)
       clearTimeout(inst.bloqueioTimer)

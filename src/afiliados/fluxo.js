@@ -140,7 +140,8 @@ export const NODE_TYPES = {
       { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
       { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'botoes', l: 'Foto com botões Abrir e Copiar (só no WhatsApp Web; fora do padrão, mais risco de bloqueio)' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
       { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'original', l: 'A que veio no grupo (igual a reencaminhar)' }, { v: 'loja', l: 'Da loja (Mercado Livre, Shopee, Amazon)' }] },
-      { key: 'marcaTexto', kind: 'text', label: 'Sua marca na foto', bind: true, hint: 'Escrita por cima do @ do grupo de onde a oferta veio (ex.: @achadostekvo). Vazio = a foto vai como veio.', when: { fotoOrigem: 'original' } }
+      { key: 'marcaTexto', kind: 'text', label: 'Sua marca na foto', bind: true, hint: 'Escrita por cima do @ do grupo de onde a oferta veio (ex.: @achadostekvo). Vazio = a foto vai como veio.', when: { fotoOrigem: 'original' } },
+      { key: 'canalAtivo', kind: 'bool', label: 'Repetir no canal do WhatsApp', bind: true, hint: 'Só vale se o número tiver um canal ligado em Automação › Envio.' }
     ]
   },
   'whatsapp.status': {

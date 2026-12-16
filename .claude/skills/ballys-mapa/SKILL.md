@@ -26,6 +26,8 @@ O Ballys é um servidor Node.js (ESM, Node >= 20) que mantém conexões WhatsApp
 | `public/` | painel em HTML + JS puro, sem build, abas iguais às da Evolution, PWA | `ballys-painel` |
 | `Dockerfile`, `deploy/` (compose, stack Swarm, `install.sh`), `.github/workflows/ci.yml` | imagem multi-arch, stack completa com Traefik, CI/CD no GHCR | `ballys-deploy-ci` |
 | `src/afiliados/`, `public/afiliados.js` | plataforma de afiliados: ofertas, métricas por número, ritmo de postagem, telas Início/Ofertas/Automação/Métricas (guia em `docs/plataforma.md`) | — |
+| `src/canais.js` | canais do WhatsApp (`...@newsletter`): link/JID -> consulta (`alvoDoCanal`), dados do canal (`canalInfo`); `Instance.canal()`/`criarCanal()`; a oferta que sai no grupo repete no canal (`postCanal` em `src/afiliados/service.js`, `aff_offers.canal_sent_at`/`canal_error`) | — |
+| `src/afiliados/entrada.js` | pedidos para entrar no grupo de destino: com `aprovarEntrada` o número aprova sozinho (2 a 6 min depois, lotes de 20, só no horário); `Instance.pedidosDeEntrada()`/`responderPedidos()`/`aprovacaoDeEntrada()`, rotas `/api/instances/:name/groups/:jid/requests` e `/approval`, tela Grupos › Pedidos | — |
 | `src/afiliados/rodizio.js`, `public/rodizio.js` | rodízio de números por grupo: fila de números no mesmo grupo de destino, troca automática quando o da vez cai, é bloqueado ou para de responder, histórico (tela Rodízio) | — |
 | `docs/pontos-criticos.md` | riscos conhecidos e o que falta fazer; atualize ao resolver um item | — |
 | `docs/como-funciona.md` | explicação do Baileys e das decisões do projeto (leia junto) | — |

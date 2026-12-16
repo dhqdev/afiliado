@@ -396,6 +396,11 @@ const migrations = [
   // 21: quando o número foi pareado (QR ou código): número novo posta menos nos primeiros dias (aquecimento)
   `
   ALTER TABLE instances ADD COLUMN IF NOT EXISTS pareado_em TIMESTAMPTZ;
+  `,
+  // 22: a oferta que saiu no grupo também vai para o canal do WhatsApp do número (quando ele tem um)
+  `
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS canal_sent_at TIMESTAMPTZ;
+  ALTER TABLE aff_offers ADD COLUMN IF NOT EXISTS canal_error TEXT;
   `
 ]
 

@@ -1247,5 +1247,19 @@ select { scroll-margin-top: calc(72px + var(--safe-top)); }
 .create input[name=phone] { font-size: 18px; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .field-msg { font-size: 12px; color: var(--muted); min-height: 16px; }
 .field-msg:empty { display: none; }
+.field-msg.bad { color: var(--danger); }
+
+/* ---------- canal do WhatsApp (Automação › Envio) ---------- */
+.canal-info { display: flex; flex-direction: column; gap: 2px; }
+.canal-info small a { color: inherit; text-decoration: underline; }
+.canal-link { display: flex; gap: 8px; align-items: stretch; }
+.canal-link input { flex: 1; min-width: 0; }
+.pair .canal-link { margin-top: 10px; }
 .create .hint { margin: -4px 0 0; }
 .create button[type=submit] { width: 100%; }
+
+/* ---------- pedidos para entrar no grupo (Grupos › Pedidos) ---------- */
+.rq-approval { margin-bottom: 12px; }
+.rq-list { margin-bottom: 12px; }
+.rq-list .group { flex-wrap: nowrap; }
+.rq-list .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DisconnectReason } from 'baileys'
-import { WA_TIMINGS, backoffDelay, esperaBloqueio, isConnectionError } from '../src/connection.js'
+import { WA_TIMINGS, backoffDelay, escalonamento, esperaBloqueio, isConnectionError } from '../src/connection.js'
 import { Instance } from '../src/instance-manager.js'
 
 // número ligado e pareado, sem banco: status em memória e religação só registrada
@@ -143,4 +143,45 @@ test('caiu (rede) religa na hora; bloqueado (403) espera horas e ninguém insist
   await new Promise(r => setTimeout(r, 1100))
   assert.equal(inst.reconnects, 1)
   clearTimeout(inst.bloqueioTimer)
+})
+
+test('reinício: religa um número de cada vez, com variação no intervalo', () => {
+  assert.deepEqual(escalonamento(0, 10_000), [])
+  assert.deepEqual(escalonamento(3, 0), [0, 0, 0])
+  assert.deepEqual(escalonamento(3, 10_000, () => 0.5), [0, 10_000, 20_000])
+  const d = escalonamento(20, 10_000)
+  assert.equal(d[0], 0)
+  for (let i = 1; i < d.length; i++) {
+    const gap = d[i] - d[i - 1]
+    assert.ok(gap >= 7_000 && gap <= 13_000, `intervalo ${gap}`)
+  }
+})
+
+test('reinício: na fila o vigia não religa antes da hora; Pausar e Conectar tiram da fila', async () => {
+  const inst = liveInstance(null)
+  inst.sock = null
+  inst.status = 'close'
+  inst.wanted = false
+  await inst.religarDepois(60_000)
+  assert.equal(inst.status, 'connecting')
+  assert.ok(inst.religaEm > Date.now())
+  assert.ok(inst.view().religaEm)
+  inst.watchdog()
+  assert.equal(inst.reconnectTimer, null)
+  assert.equal(inst.reconnects, 0)
+  // Pausar no meio: sai da fila e não conecta mais sozinho
+  await inst.stop()
+  assert.equal(inst.religaEm, null)
+  assert.equal(inst.religaTimer, null)
+  // de novo na fila; Conectar fura a fila (é pedido de quem está no painel)
+  await inst.religarDepois(60_000)
+  await Instance.prototype.connect.call(Object.assign(inst, { openSocket: async () => { inst.reconnects++ } }))
+  assert.equal(inst.religaEm, null)
+  assert.equal(inst.reconnects, 1)
+  // sem atraso: conecta na hora, sem passar pela fila
+  const outro = liveInstance(null)
+  outro.status = 'close'
+  outro.religarDepois(0)
+  assert.equal(outro.reconnects, 1)
+  assert.equal(outro.religaEm, null)
 })

@@ -2,7 +2,7 @@
 // barra de baixo no celular). Cada campo com a explicação do que faz. A chave e as preferências ficam só no navegador (localStorage).
 // As telas da plataforma de afiliados (Início, Ofertas, Automação, Métricas) ficam em afiliados.js.
 /* global AF_ICONS, AUTO_SECTIONS, renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, bolinho, renderFlow, renderRodizio, updateRodizio,
-   renderCupons, openParticipantes */
+   renderCupons, openParticipantes, fmtPhone, relTime, aficon */
 /* exported statusDe, workspace, currentNum, noNumber, saveBadge, tabComportamento, tabEvents, tabGroups, tabStatus, numFilter, refreshAutos, autos, numRole, paintNumPicker */
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
@@ -19,6 +19,9 @@ const STATUS = {
 }
 /** Status para mostrar: o bloqueado pelo WhatsApp aparece como tal, com a hora em que tenta de novo sozinho. */
 function statusDe(i) {
+  if (i?.religaEm) {
+    return { label: 'Na fila para religar', desc: 'O servidor reiniciou e religa um número de cada vez, com alguns segundos entre um e outro, para o WhatsApp não ver todos conectando juntos. Este volta sozinho em instantes.' }
+  }
   if (i?.bloqueadoAte) {
     const hora = new Date(i.bloqueadoAte).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
     return { label: `Bloqueado · volta às ${hora}`, desc: `O WhatsApp bloqueou este número. A sessão continua salva e ele tenta conectar de novo sozinho às ${hora}; no rodízio, o próximo da fila posta enquanto isso.` }
@@ -126,7 +129,10 @@ const momoBox = (mood, html) => `<div class="momo-say">${bolinho(mood, 46)}<p>${
 function momoSays() {
   const by = st => instances.filter(i => st.includes(i.status))
   const down = by(['close', 'logged_out'])
-  const waiting = by(['qr', 'connecting'])
+  // esperando QR: só quem ainda não foi pareado (pareado e "Conectando" está voltando sozinho)
+  const waiting = instances.filter(i => i.status === 'qr' || (i.status === 'connecting' && !i.phone && !i.religaEm))
+  const fila = instances.filter(i => i.religaEm)
+  const voltando = instances.filter(i => i.status === 'connecting' && i.phone && !i.religaEm)
   const names = list => list.slice(0, 2).map(i => `<b>${esc(i.name)}</b>`).join(' e ') + (list.length > 2 ? ` e mais ${list.length - 2}` : '')
   if (!instances.length) return null
   if (down.some(i => i.status === 'logged_out')) {
@@ -135,6 +141,8 @@ function momoSays() {
   }
   if (down.length) return ['alerta', `${names(down)} ${down.length > 1 ? 'estão' : 'está'} fora do ar. Abra e use <b>Conectar</b>: a sessão continua salva, não precisa de QR.`]
   if (waiting.length) return ['pensando', `${names(waiting)} ${waiting.length > 1 ? 'estão' : 'está'} esperando o QR. Abra o WhatsApp no celular › Aparelhos conectados e aponte para a tela.`]
+  if (fila.length) return ['pensando', `O servidor reiniciou: ${names(fila)} ${fila.length > 1 ? 'voltam sozinhos' : 'volta sozinho'} em instantes, um número de cada vez, para o WhatsApp não ver todos conectando juntos.`]
+  if (voltando.length) return ['pensando', `${names(voltando)} ${voltando.length > 1 ? 'estão reconectando sozinhos' : 'está reconectando sozinho'}. A sessão está salva, não precisa de QR.`]
   return ['feliz', instances.length === 1
     ? 'Tudo certo: o número está conectado e recebendo mensagens.'
     : `Tudo certo: os ${instances.length} números estão conectados e recebendo mensagens.`]
@@ -972,7 +980,7 @@ function card(i) {
   const err = i.lastError && i.status !== 'open'
   const busy = i.status === 'qr' || i.status === 'connecting'
   const sub = i.phone ? `+${i.phone}${i.profileName ? ` · ${i.profileName}` : ''}` : 'Ainda não pareado'
-  const primary = i.status === 'open' ? ''
+  const primary = i.status === 'open' || i.religaEm ? ''
     : busy ? `<a class="btn small" href="${href(i.name)}">${icon('qr')}Ver QR</a>`
       : `<button class="small" data-act="connect">${icon('zap')}Conectar</button>`
   return `<div class="nrow" data-name="${esc(i.name)}">
@@ -1262,14 +1270,14 @@ function updateDashboard(inst) {
   const connected = inst.status === 'open'
   const busy = inst.status === 'qr' || inst.status === 'connecting'
   const acts = [!connected && !busy && 'connect', (connected || busy) && 'restart', (connected || busy) && 'disconnect', (inst.phone || connected) && 'logout'].filter(Boolean)
-  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.lastError}|${inst.profilePicUrl}|${inst.bloqueadoAte}`
+  const key = `${inst.status}|${inst.phone}|${inst.profileName}|${inst.lastError}|${inst.profilePicUrl}|${inst.bloqueadoAte}|${inst.religaEm}`
   if (box.dataset.key === key) return
   box.dataset.key = key
   box.innerHTML = `
     <div class="card-title">${icon('plug')}<b>Conexão</b><span class="status st-${esc(inst.status)}">${esc(st.label)}</span></div>
     ${hint(esc(st.desc))}
     ${inst.lastError && !connected ? `<p class="warn-box">${icon('alert')}${esc(inst.lastError)}</p>` : ''}
-    ${busy ? '<div class="qr-box" id="qr-box"><p class="muted">Gerando QR code…</p></div>' : ''}
+    ${busy && !inst.religaEm ? '<div class="qr-box" id="qr-box"><p class="muted">Gerando QR code…</p></div>' : ''}
     <div class="row-end wrap">${acts.map(a => `<button class="${a === 'connect' ? '' : a === 'logout' ? 'danger' : 'ghost'} small" data-act="${a}" title="${DASH_ACTIONS[a][2]}">${icon(DASH_ACTIONS[a][0])}${DASH_ACTIONS[a][1]}</button>`).join('')}</div>
     ${!connected && !busy ? `<details class="pair"><summary class="hint">Sem como ler QR? Conectar com código</summary>
       <form id="pair-form" class="row"><input name="phone" placeholder="5511999990000" inputmode="tel" required aria-label="Número"><button type="submit" class="ghost">Gerar código</button></form>
@@ -1543,10 +1551,11 @@ async function tabGroups(inst, pane) {
     box.innerHTML = list.length
       ? list.map(g => `<div class="group">
           <div class="group-info">
-            <div class="group-name">${esc(g.subject || '(sem nome)')}${g.isAdmin ? '<span class="tag">admin</span>' : ''}${g.canSend === false ? '<span class="tag">só admins postam</span>' : ''}</div>
+            <div class="group-name">${esc(g.subject || '(sem nome)')}${g.isAdmin ? '<span class="tag">admin</span>' : ''}${g.canSend === false ? '<span class="tag">só admins postam</span>' : ''}${g.joinApproval ? '<span class="tag">pede aprovação</span>' : ''}</div>
             <button type="button" class="group-id" data-copy="${esc(g.id)}" title="Copiar ID">${icon('copy')}<code>${esc(g.id)}</code></button>
             ${g.size ? `<div class="hint">${g.size} participantes</div>` : ''}
           </div>
+          ${g.isAdmin && !g.gone ? `<button type="button" class="ghost small" data-requests="${esc(g.id)}" title="Quem pediu para entrar no grupo">${icon('check')}<span class="hide-sm">Pedidos</span></button>` : ''}
           ${isGlobal() && !g.gone ? `<button type="button" class="ghost small" data-people="${esc(g.id)}" title="Ver quem está no grupo e salvar na captação">${icon('users')}<span class="hide-sm">Participantes</span></button>` : ''}
           <label class="group-watch" title="Acompanhar"><input type="checkbox" class="switch" data-watch="${esc(g.id)}" ${g.watched ? 'checked' : ''}><small>Acompanhar</small></label>
         </div>`).join('')
@@ -1584,6 +1593,8 @@ async function tabGroups(inst, pane) {
   $('#gr-list').addEventListener('click', async e => {
     const pp = e.target.closest('[data-people]')
     if (pp) return openParticipantes(name, pp.dataset.people, groups.find(g => g.id === pp.dataset.people)?.subject)
+    const rq = e.target.closest('[data-requests]')
+    if (rq) return openPedidos(name, groups.find(g => g.id === rq.dataset.requests), render)
     const b = e.target.closest('[data-copy]')
     if (!b) return
     try {
@@ -1608,6 +1619,73 @@ async function tabGroups(inst, pane) {
     }
   })
   load(false)
+}
+
+/**
+ * Pedidos para entrar num grupo em que o número é admin: ligar "pedir aprovação" e aprovar ou recusar quem pediu,
+ * um a um ou todos. onChange repinta a lista de grupos (a etiqueta "pede aprovação").
+ */
+async function openPedidos(name, g, onChange) {
+  if (!g) return
+  const base = `/instances/${enc(name)}/groups/${enc(g.id)}`
+  const body = $('#modal-body')
+  openModal(g.subject || 'Pedidos para entrar', '<p class="muted">Carregando pedidos…</p>', () => { body.onclick = null; body.onchange = null })
+  let pedidos = []
+  const quem = p => (p.nome ? esc(p.nome) : p.numero ? esc(fmtPhone(p.numero)) : 'Número escondido pelo WhatsApp')
+  const paint = () => {
+    $('#modal-body').innerHTML = `
+      <div class="rq-approval">${toggleRow('_approval', 'Pedir aprovação para entrar', 'Ligado, quem entra pelo link de convite fica esperando um admin aprovar. Bom para barrar robôs e quem só entra para copiar as ofertas.', g.joinApproval)}</div>
+      <div class="groups rq-list" id="rq-list">${pedidos.length ? pedidos.map(p => `<div class="group">
+          <div class="group-info"><div class="group-name">${quem(p)}</div>
+            <div class="hint">${[p.nome && p.numero ? esc(fmtPhone(p.numero)) : '', p.pedidoEm ? `pediu ${esc(relTime(p.pedidoEm))}` : ''].filter(Boolean).join(' · ')}</div></div>
+          <button type="button" class="ghost small danger" data-rq="reject" data-jid="${esc(p.jid)}" aria-label="Recusar">${aficon('x')}<span class="hide-sm">Recusar</span></button>
+          <button type="button" class="small" data-rq="approve" data-jid="${esc(p.jid)}" aria-label="Aprovar">${icon('check')}<span class="hide-sm">Aprovar</span></button>
+        </div>`).join('') : `<p class="muted">${g.joinApproval ? 'Ninguém esperando para entrar.' : 'Com a aprovação desligada, quem tem o link entra direto.'}</p>`}</div>
+      ${pedidos.length > 1 ? `<div class="row-end"><span class="muted">${fmtNum(pedidos.length)} pedidos</span>
+        <button type="button" class="ghost small danger" data-rq="reject" data-all>Recusar todos</button>
+        <button type="button" class="small" data-rq="approve" data-all>${icon('check')}Aprovar todos</button></div>` : ''}
+      ${hint('Para aprovar sozinho, ligue em Automação › Envio do número que posta neste grupo: ele aprova aos poucos e só no horário dele.')}`
+  }
+  const load = async () => {
+    try {
+      pedidos = g.joinApproval ? await api(`${base}/requests`) : []
+      paint()
+    } catch (err) {
+      $('#modal-body').innerHTML = `<p class="error">${esc(err.message)}</p>`
+    }
+  }
+  body.onclick = async e => {
+    const b = e.target.closest('button[data-rq]')
+    if (!b) return
+    const all = b.hasAttribute('data-all')
+    const action = b.dataset.rq
+    if (all && action === 'reject' && !confirm(`Recusar os ${pedidos.length} pedidos?`)) return
+    b.disabled = true
+    try {
+      const r = await api(`${base}/requests`, { method: 'POST', body: { participants: all ? 'all' : [b.dataset.jid], action } })
+      const ok = r.filter(x => x.ok).length
+      toast(`${fmtNum(ok)} ${action === 'approve' ? (ok === 1 ? 'aprovado' : 'aprovados') : (ok === 1 ? 'recusado' : 'recusados')}${ok < r.length ? ` · ${r.length - ok} não deu` : ''}`)
+      await load()
+    } catch (err) {
+      b.disabled = false
+      toast(err.message)
+    }
+  }
+  body.onchange = async e => {
+    if (e.target.name !== '_approval') return
+    const on = e.target.checked
+    try {
+      await api(`${base}/approval`, { method: 'PUT', body: { on } })
+      g.joinApproval = on
+      onChange?.()
+      toast(on ? 'Agora quem entra pede aprovação' : 'Quem tem o link entra direto')
+      await load()
+    } catch (err) {
+      e.target.checked = !on
+      toast(err.message)
+    }
+  }
+  await load()
 }
 
 // --- WhatsApp › Status (stories) ---

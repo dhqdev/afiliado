@@ -2,7 +2,7 @@
 // organizados por grupo, para copiar ou baixar em planilha. Não manda mensagem para ninguém.
 // Usa os ajudantes do app.js e do afiliados.js (api, esc, icon, relTime...).
 /* global $, api, esc, hint, icon, aficon, toast, openModal, closeModal, enc, fmtNum, relTime, paneHead, momoBox, copy, apiKey */
-/* exported secCaptacao, openParticipantes */
+/* exported secCaptacao, openParticipantes, fmtPhone */
 
 const capState = { grupo: '', q: '', inst: null, pane: null }
 

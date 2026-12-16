@@ -454,6 +454,7 @@ function openOffer(o) {
         ${o.grupoDestino ? `<div class="kv"><small>Grupo de destino</small><span><code>${esc(o.grupoDestino)}</code></span></div>` : ''}
         ${o.enviadaEm ? `<div class="kv"><small>Postada</small><span>${new Date(o.enviadaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} por ${esc(o.instanciaEnvio || '')}</span></div>` : ''}
         <div class="kv"><small>Apagada sozinha</small><span>${apagaEm(o)}</span></div>
+        ${o.canalEm || o.canalErro ? `<div class="kv"><small>Canal do WhatsApp</small><span>${o.canalErro ? `não saiu: ${esc(o.canalErro)}` : `postada às ${clock(o.canalEm)}`}</span></div>` : ''}
         ${o.statusEm ? `<div class="kv"><small>Status do WhatsApp</small><span>${o.statusErro ? `não saiu: ${esc(o.statusErro)}` : `no status desde ${new Date(o.statusEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}</span></div>` : ''}
       </div>
       <div class="row-end">
@@ -714,6 +715,96 @@ async function fillGroups(sel, name, cur) {
   }
 }
 
+/**
+ * Canal do WhatsApp do número: ligado (nome, seguidores, repetir ou não) ou o jeito de ligar (link ou criar um).
+ * Os campos com "_" no nome não entram no salvamento automático do formulário.
+ */
+function canalCard(inst, c) {
+  if (c.canalDestino) {
+    return `<div class="card-head"><div class="card-title">${icon('globe')}<b>Canal do WhatsApp</b></div>${canalBadge(c.canalAtivo !== false)}</div>
+      <div class="canal-info"><b>${esc(c.canalNome || 'Canal')}</b><small class="muted" id="au-canal-info">Carregando…</small></div>
+      ${toggleRow('canalAtivo', 'Repetir as ofertas no canal', 'Cada oferta que sai no grupo sai também no canal, de 15 a 45 s depois, pelo mesmo número, com a foto e a legenda.', c.canalAtivo !== false)}
+      <p class="field-msg" id="au-canal-msg" hidden></p>
+      <div class="row-end"><button type="button" class="ghost small danger" data-canal="tirar">${icon('trash')}Tirar o canal</button></div>`
+  }
+  return `<div class="card-title">${icon('globe')}<b>Canal do WhatsApp</b><span class="opt">(opcional)</span></div>
+    <p class="muted">Canal não tem limite de seguidores (o grupo para em 1024 pessoas) e ninguém vê o número de ninguém. Ligando um canal, cada oferta que sai no grupo sai também nele.</p>
+    <div class="field"><span>Link do canal</span>
+      <div class="row canal-link"><input name="_canalLink" placeholder="https://whatsapp.com/channel/…" inputmode="url" autocomplete="off" autocapitalize="off" aria-label="Link do canal"><button type="button" class="ghost" data-canal="ligar">Ligar</button></div>
+      ${hint(`No celular: Atualizações › o canal › nome do canal › Compartilhar link. O <b>${esc(inst.name)}</b> precisa ser dono ou administrador do canal (no rodízio, todos os números da fila).`)}</div>
+    <details class="pair"><summary class="hint">Ainda não tem canal? Criar um com este número</summary>
+      <div class="row canal-link"><input name="_canalNome" placeholder="Nome do canal" maxlength="100" aria-label="Nome do canal"><button type="button" class="ghost" data-canal="criar">Criar canal</button></div>
+    </details>
+    <p class="field-msg" id="au-canal-msg" hidden></p>`
+}
+
+const canalBadge = on => `<span class="badge ${on ? 'b-ok' : 'b-muted'}" id="au-canal-badge">${on ? 'Repetindo' : 'Parado'}</span>`
+
+/** Liga os botões do cartão do canal e, com canal ligado, mostra seguidores e se o número posta nele. */
+function bindCanal(inst) {
+  const box = $('#au-canal')
+  if (!box) return
+  const msg = (text, bad = true) => {
+    const el = $('#au-canal-msg')
+    if (!el) return
+    el.hidden = !text
+    el.textContent = text || ''
+    el.classList.toggle('bad', bad)
+  }
+  const repaint = () => {
+    box.innerHTML = canalCard(inst, afState.auto.config)
+    loadInfo()
+  }
+  const loadInfo = async () => {
+    const c = afState.auto.config
+    const el = $('#au-canal-info')
+    if (!c.canalDestino || !el) return
+    try {
+      const info = await api(`/instances/${enc(inst.name)}/channels/info?link=${enc(c.canalDestino)}`)
+      const seg = info.seguidores == null ? '' : `${fmtNum(info.seguidores)} ${info.seguidores === 1 ? 'seguidor' : 'seguidores'}`
+      el.innerHTML = [seg, info.link ? `<a href="${esc(info.link)}" target="_blank" rel="noopener noreferrer">abrir o canal</a>` : ''].filter(Boolean).join(' · ')
+      if (!info.podePostar) msg(`O ${inst.name} não é dono nem administrador deste canal: as ofertas não vão sair lá. No celular, o dono adiciona o número como administrador.`)
+    } catch {
+      el.textContent = inst.status === 'open' ? 'Não deu para ler o canal agora.' : 'Conecte o número para ver os seguidores.'
+    }
+  }
+  box.addEventListener('change', e => {
+    const bd = $('#au-canal-badge')
+    if (e.target.name !== 'canalAtivo' || !bd) return
+    bd.className = `badge ${e.target.checked ? 'b-ok' : 'b-muted'}`
+    bd.textContent = e.target.checked ? 'Repetindo' : 'Parado'
+  })
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-canal]')
+    if (!b) return
+    const act = b.dataset.canal
+    const form = $('#au-form')
+    if (act === 'tirar' && !confirm('Tirar o canal? As ofertas param de sair nele; o canal continua existindo no WhatsApp.')) return
+    b.disabled = true
+    msg('')
+    try {
+      let info = null
+      if (act === 'ligar') {
+        const link = form._canalLink.value.trim()
+        if (!link) throw new Error('Cole o link do canal.')
+        info = await api(`/instances/${enc(inst.name)}/channels/info?link=${enc(link)}`)
+        if (!info.podePostar) throw new Error(`O ${inst.name} não é dono nem administrador do canal "${info.nome}". No celular, o dono adiciona o número como administrador; depois é só ligar de novo.`)
+      } else if (act === 'criar') {
+        const nome = form._canalNome.value.trim()
+        if (!nome) throw new Error('Escreva o nome do canal.')
+        info = await api(`/instances/${enc(inst.name)}/channels`, { method: 'POST', body: { name: nome } })
+      }
+      await saveAuto(inst.name, { config: info ? { canalDestino: info.id, canalNome: info.nome, canalAtivo: true } : { canalDestino: '', canalNome: '' } })
+      repaint()
+      if (act === 'criar') msg('Canal criado. Compartilhe o link com o seu público.', false)
+    } catch (err) {
+      b.disabled = false
+      msg(err.message)
+    }
+  })
+  loadInfo()
+}
+
 /** Seção de um número que ainda não posta: o atalho para ligar. */
 const notPosting = (inst, what) => `<div class="card"><p class="muted">O <b>${esc(inst.name)}</b> ainda não posta ofertas, então ${what}. <a href="#/automacao/envio">Ligar em Envio</a>.</p></div>`
 
@@ -744,9 +835,11 @@ function secEnvio(inst, pane) {
             ${hint('A que veio no grupo: a mesma foto da oferta capturada, e o @ do outro grupo na foto vira a sua marca (abaixo). Da loja: a foto do produto na loja, sem marca nenhuma.')}</label>
           <label class="field"><span>Sua marca na foto</span><input name="marcaTexto" maxlength="40" placeholder="@achadostekvo" value="${esc(c.marcaTexto || '')}">
             ${hint('Escrita por cima da tarja com o @ do grupo de onde a oferta veio, do mesmo tamanho e no mesmo lugar. Se a foto não tiver tarja, vai como veio. Vazio = não mexe na foto.')}</label>
+          ${toggleRow('aprovarEntrada', 'Aprovar sozinho quem pede para entrar', 'Se o grupo pede aprovação para entrar, o número aprova os pedidos aos poucos (alguns minutos depois, até 20 por vez) e só no horário de funcionamento. Precisa ser admin. Os pedidos ficam em Grupos › Pedidos.', c.aprovarEntrada)}
           ${toggleRow('envioPausado', 'Pausar o envio deste número', 'A captura continua; nada é postado até você retomar.', c.envioPausado)}
           ${toggleRow('ativo', 'Capturar ofertas para este número', 'Desligado, nada novo entra na fila dele.', c.ativo)}
         </div>
+        <div class="card" id="au-canal">${canalCard(inst, c)}</div>
         <div class="card">
           <div class="card-title">${icon('users')}<b>De onde vêm as ofertas</b></div>
           <div class="field"><span>Ler os grupos acompanhados de</span>
@@ -762,6 +855,7 @@ function secEnvio(inst, pane) {
     </form>`
   const form = $('#au-form')
   if (posts) fillGroups($('#au-group'), inst.name, c.grupoDestino)
+  bindCanal(inst)
   autoSave(form, async names => {
     if (names.includes('_posta')) {
       const on = form._posta.checked

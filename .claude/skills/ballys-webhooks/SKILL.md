@@ -1,11 +1,11 @@
 ---
 name: ballys-webhooks
-description: Eventos do Ballys no formato da Evolution (25 eventos, MESSAGES_UPSERT etc.) e seus destinos: webhook global e por instância (por eventos, base64, cabeçalhos), WebSocket em /ws e RabbitMQ. Use ao mexer em src/events.js, src/webhook.js, src/transports/, criar um evento ou integrar com outro sistema.
+description: Eventos do Ballys no formato da Evolution (26 eventos, MESSAGES_UPSERT etc.) e seus destinos: webhook global e por instância (por eventos, base64, cabeçalhos), WebSocket em /ws e RabbitMQ. Use ao mexer em src/events.js, src/webhook.js, src/transports/, criar um evento ou integrar com outro sistema.
 ---
 
 # Eventos: webhook, WebSocket e RabbitMQ
 
-- `src/events.js`: catálogo `EVENTS` (chave em MAIÚSCULAS → explicação que o painel mostra), `DEFAULT_EVENTS`, `toEventKey` (`messages.upsert`/`messages-upsert` → `MESSAGES_UPSERT`), `toEventName` (`MESSAGES_UPSERT` → `messages.upsert`; `GROUP_PARTICIPANTS_UPDATE` → `group-participants.update`, igual à Evolution) e `emitEvent(instance, KEY, data)`.
+- `src/events.js`: catálogo `EVENTS` (chave em MAIÚSCULAS → explicação que o painel mostra), `DEFAULT_EVENTS`, `toEventKey` (`messages.upsert`/`messages-upsert` → `MESSAGES_UPSERT`), `toEventName` (`MESSAGES_UPSERT` → `messages.upsert`; `GROUP_PARTICIPANTS_UPDATE` → `group-participants.update`, igual à Evolution; `GROUP_JOIN_REQUEST` → `group.join-request`, pedido para entrar num grupo que pede aprovação) e `emitEvent(instance, KEY, data)`.
 - `src/webhook.js`: `deliverWebhook` (POST, 10 s, 3 tentativas), `webhookUrlFor` (por eventos: URL + `/messages-upsert`), `webhookHeaders` (`x-ballys-event`; com `WEBHOOK_TOKEN`, `x-webhook-token` e `x-ballys-signature: sha256=<HMAC do corpo>`), `testWebhook`.
 - `src/transports/websocket.js`: `/ws?apikey=&instance=`; a API key global sem `instance` ouve todas. `src/transports/rabbitmq.js`: exchange topic `RABBITMQ_EXCHANGE` (padrão `ballys`), routing key `<instância>.<evento>`.
 - Disparo: `inst.emit('KEY', data)` em `src/instance-manager.js` (nunca lança; falha vira log).

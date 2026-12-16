@@ -54,6 +54,7 @@ Se a API ganhar opções para isso (ex.: `delay`, `presence`, `markRead` no corp
 
 - Uma conexão, um processo (ver `ballys-mapa`). Sessão aberta em dois lugares gera 440 e instabilidade.
 - Não fique fazendo logout/QR repetidamente; deixe a sessão salva no Postgres.
+- No boot os números religam em fila (`escalonamento()` em `src/connection.js`, `STARTUP_CONNECT_GAP` = 10 s ±30% entre um e o próximo), nunca todos no mesmo segundo do mesmo IP. Não volte para `connect()` em todos de uma vez.
 - O aparelho aparece como "macOS" em "Aparelhos conectados" (fixo, igual ao WhatsApp Desktop).
 - `SYNC_FULL_HISTORY` vem ligado (o david quer o histórico): gera carga logo após parear.
 

@@ -42,6 +42,8 @@ Os posts da plataforma passam pela mesma fila, limite e "digitando..." de qualqu
 - **Aquecimento do número novo** (Automação › Ritmo e horário, ligado por padrão). Nos 7 dias depois de ler o QR ou digitar o código, o número posta no máximo 15, 25, 35, 50, 65, 80 e 100 posts (do 1º ao 7º dia, sem passar do ritmo escolhido), com os intervalos esticados para o dia inteiro, e não posta status nos 3 primeiros dias. Vale para números pareados a partir desta versão.
 - **Respiro no rodízio.** Quando o número da vez é bloqueado ou deslogado pelo WhatsApp, o próximo da fila assume, mas só faz o primeiro post depois de 25 a 45 min. Se o bloqueio veio de denúncias no grupo, seguir no mesmo compasso com o reserva derruba os dois. O alerta e o histórico do rodízio mostram o respiro.
 - **Formato do post.** O **Cartão do link** (padrão) é uma mensagem comum. **Foto com botões** usa uma mensagem interativa que conta comum não manda pelo WhatsApp oficial: funciona, mas é fora do padrão e aumenta o risco. Use com moderação.
+- **Aprovar entradas.** Com **Aprovar sozinho** ligado, os pedidos para entrar no grupo são aprovados de 2 a 6 min depois, em lotes de até 20 e só no horário do número, nunca no segundo em que chegam.
+- **Canal do WhatsApp.** A oferta repetida no canal sai de 15 a 45 s depois da do grupo, nunca no mesmo segundo, e conta na mesma fila e limite do número. Em canal não existe "digitando" nem "online", então o Ballys não simula presença lá.
 - **Status.** Prefira o status do grupo (padrão). O status pessoal vai para a lista de contatos (até `STATUS_MAX_RECIPIENTS`): mantenha poucos por dia.
 
 ## Contatos novos
@@ -57,6 +59,7 @@ Para chegar como **áudio gravado na hora** (o balão com a onda, e não um arqu
 ## Outras proteções
 
 - **Consulta de número com cache.** Cada envio confere se o número tem WhatsApp, mas o resultado fica guardado por 24 h (1 h se não tiver), em vez de consultar o WhatsApp a cada mensagem. `/check-numbers` aceita no máximo `CHECK_NUMBERS_MAX` (50) números por chamada: checagem em massa é sinal de lista comprada.
+- **Religa um de cada vez depois de reiniciar.** Quando o servidor reinicia (uma atualização, por exemplo), os números não conectam todos no mesmo segundo: o primeiro vai na hora e cada um dos outros uns 10 s depois do anterior, com variação (`STARTUP_CONNECT_GAP`). Muitos números conectando juntos do mesmo IP é um padrão de robô.
 - **Reconexão com variação.** Depois de uma queda, a espera cresce de 2 s até 60 s, com até 3 s aleatórios, para não reconectar sempre no mesmo compasso.
 - **Nome do aparelho comum.** A conexão aparece como "macOS" em Aparelhos conectados, igual ao WhatsApp Desktop, que é o que recebe o histórico. Só vale para pareamentos novos.
 - **Não insiste em 403.** Bloqueado: o Ballys para, espera algumas horas (3 h, dobrando a cada bloqueio seguido) e só então tenta de novo, uma vez. Sessão aberta em outro lugar (440): espera 20 s antes de religar, para as duas não ficarem se derrubando.
@@ -86,6 +89,7 @@ Para chegar como **áudio gravado na hora** (o balão com a onda, e não um arqu
 | `SEND_MAX_QUEUE` | `100` | mensagens na fila antes de responder `429` |
 | `NEW_CONTACTS_PER_DAY` | `30` | primeiras mensagens por dia para contatos novos (`0` = sem limite) |
 | `CHECK_NUMBERS_MAX` | `50` | números por chamada em `/check-numbers` |
+| `STARTUP_CONNECT_GAP` | `10` | segundos (±30%) entre religar um número e o próximo depois de reiniciar (`0` = todos juntos) |
 
 ## O que nenhum código resolve
 

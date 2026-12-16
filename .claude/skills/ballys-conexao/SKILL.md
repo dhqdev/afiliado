@@ -55,7 +55,7 @@ Toda troca passa por `setStatus()`, que grava em `instances.status` e dispara o 
 
 ## Boot
 
-`InstanceManager.init()` carrega todas as linhas de `instances` e religa sozinho as que têm `creds.me` salvo em `auth_state`. As demais ficam `close` (ou `logged_out`).
+`InstanceManager.init()` carrega todas as linhas de `instances` e religa sozinho as que têm `creds.me` salvo em `auth_state`, **uma de cada vez**: `escalonamento()` (`src/connection.js`) dá o atraso de cada uma (`STARTUP_CONNECT_GAP`, padrão 10 s ±30% entre o início de uma e o da próxima) e `inst.religarDepois(ms)` agenda. Na fila o número fica `connecting` com `religaEm` (aparece na API e no painel como "Na fila para religar"); o vigia, o `ready()` e o rodízio não furam a fila; `connect()`, `stop()` e `logout()` tiram da fila (`saiDaFila()`). As demais ficam `close` (ou `logged_out`).
 
 ## Ao alterar este arquivo
 

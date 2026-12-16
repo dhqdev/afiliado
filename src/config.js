@@ -38,6 +38,8 @@ export const config = {
   qrMaxAttempts: int(env.QR_MAX_ATTEMPTS, 6),
   // número bloqueado pelo WhatsApp (403): horas de espera antes de tentar de novo; dobra a cada bloqueio seguido (até 24 h)
   bloqueioEsperaHoras: int(env.BLOQUEIO_ESPERA_HORAS, 3),
+  // depois de reiniciar, religa os números um de cada vez com esses segundos (±30%) entre um e outro; 0 = todos juntos
+  startupConnectGapSec: Math.max(0, int(env.STARTUP_CONNECT_GAP, 10) || 0),
   tz: env.TZ || 'America/Sao_Paulo',
 
   // --- plataforma de afiliados ---

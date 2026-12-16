@@ -26,6 +26,21 @@ export function backoffDelay(attempt, t = WA_TIMINGS) {
 }
 
 /**
+ * Atrasos (ms, contados de agora) para religar `total` conexões uma de cada vez depois de um reinício: a primeira na
+ * hora, cada uma das outras `gapMs` (±30%, para não virar um compasso fixo) depois do início da anterior.
+ * gapMs 0 = todas juntas.
+ */
+export function escalonamento(total, gapMs, rand = Math.random) {
+  const out = []
+  let t = 0
+  for (let i = 0; i < total; i++) {
+    if (i > 0 && gapMs > 0) t += Math.round(gapMs * (0.7 + rand() * 0.6))
+    out.push(t)
+  }
+  return out
+}
+
+/**
  * Espera antes de tentar de novo um número bloqueado (403). O primeiro bloqueio espera `horas`; cada bloqueio
  * seguido (o anterior foi há menos de 48 h) dobra a espera, até 24 h. Insistir logo num número bloqueado só
  * prolonga o bloqueio.

@@ -3,6 +3,22 @@ import { BufferJSON, getContentType, normalizeMessageContent } from 'baileys'
 export const INSTANCE_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/
 
 /** "55 (11) 99999-0000" -> "5511999990000@s.whatsapp.net"; JIDs completos passam direto */
+/**
+ * Pedido para entrar num grupo, do jeito que o Baileys devolve (atributos do nó): jid (LID ou número), às vezes o
+ * número à parte, a hora do pedido em segundos e por onde pediu (link de convite, comunidade...).
+ */
+export function pedidoDeEntrada(a = {}) {
+  const jid = String(a.jid || '')
+  const pn = [a.phone_number, a.pn, jid].find(x => String(x || '').endsWith('@s.whatsapp.net'))
+  const t = Number(a.request_time)
+  return {
+    jid,
+    numero: pn ? String(pn).split('@')[0].split(':')[0] : null,
+    pedidoEm: t > 0 ? new Date(t * 1000).toISOString() : null,
+    via: a.request_method || null
+  }
+}
+
 export function toJid(number) {
   const value = String(number || '').trim()
   if (!value) return ''

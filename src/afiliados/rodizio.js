@@ -48,6 +48,7 @@ export const EVENTOS = {
 export function saudeDoNumero(inst, falha = null) {
   if (!inst) return { ok: false, imediato: true, motivo: 'a conexão foi apagada' }
   if (inst.bloqueado) return { ok: false, imediato: true, motivo: `foi bloqueado pelo WhatsApp (tenta conectar de novo sozinho às ${horaCurta(inst.bloqueadoAte)})` }
+  if (inst.religaEm) return { ok: false, imediato: false, motivo: 'está na fila para religar depois do reinício' }
   if (inst.status === 'logged_out') return { ok: false, imediato: true, motivo: 'foi deslogado (precisa ler o QR de novo)' }
   if (inst.status === 'qr') return { ok: false, imediato: true, motivo: 'está esperando ler o QR' }
   if (inst.status === 'close' && !inst.wanted) return { ok: false, imediato: true, motivo: 'foi desligado no painel' }
@@ -345,6 +346,8 @@ export class Rodizio {
       return
     }
     v.foraDesde ??= now
+    // na fila para religar depois de um reinício: não caiu, só está esperando a vez
+    if (inst.religaEm) return
     if (inst.bloqueado) {
       // bloqueio: registra uma vez por bloqueio e não tenta religar (o instance-manager religa na hora marcada)
       if (v.bloqueioLogado !== inst.bloqueadoAte) {

@@ -35,7 +35,7 @@ webhooks ◄───────────┘                    └─► po
 ```
 
 - `src/auth-state.js` — o key store do Baileys gravando no Postgres (tabela `auth_state`), no lugar do `useMultiFileAuthState` de exemplo, que o próprio Baileys diz não ser para produção.
-- `src/instance-manager.js` — ciclo de vida de cada conexão: abrir socket, QR/código, reconexão, logout, gravação de mensagens e webhooks. No boot, religa sozinho tudo que já estava logado.
+- `src/instance-manager.js` — ciclo de vida de cada conexão: abrir socket, QR/código, reconexão, logout, gravação de mensagens e webhooks. No boot, religa sozinho tudo que já estava logado, um número de cada vez (`STARTUP_CONNECT_GAP`).
 - `src/routes/api.js` — API REST protegida por `API_KEY`.
 - `public/` — painel (HTML + JS puro, sem build).
 

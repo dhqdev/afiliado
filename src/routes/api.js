@@ -277,6 +277,33 @@ export function apiRouter(manager) {
     res.json({ presence, to: jid })
   })
 
+  // pedidos para entrar no grupo (grupo que pede aprovação; só admin vê e responde)
+  r.get('/instances/:name/groups/:jid/requests', async (req, res) => {
+    res.json(await load(req).pedidosDeEntrada(req.params.jid))
+  })
+
+  // { "participants": ["...@lid", ...] ou "all", "action": "approve" | "reject" }
+  r.post('/instances/:name/groups/:jid/requests', async (req, res) => {
+    const inst = load(req)
+    let { participants, action } = req.body || {}
+    if (participants === 'all') participants = (await inst.pedidosDeEntrada(req.params.jid)).map(p => p.jid)
+    res.json(await inst.responderPedidos(req.params.jid, participants, action))
+  })
+
+  // { "on": true } liga "aprovar novos participantes" no grupo
+  r.put('/instances/:name/groups/:jid/approval', async (req, res) => {
+    res.json(await load(req).aprovacaoDeEntrada(req.params.jid, req.body?.on === true || req.body?.on === 'true'))
+  })
+
+  // canal do WhatsApp: dados pelo link (?link=https://whatsapp.com/channel/...) e criar um novo
+  r.get('/instances/:name/channels/info', async (req, res) => {
+    res.json(await load(req).canal(req.query.link))
+  })
+
+  r.post('/instances/:name/channels', async (req, res) => {
+    res.status(201).json(await load(req).criarCanal(req.body?.name, req.body?.description))
+  })
+
   // grupos de que o número participa (id para usar em "number", nome, se é admin e se pode mandar)
   r.get('/instances/:name/groups', async (req, res) => {
     res.json(await load(req).listGroups({ refresh: req.query.refresh === 'true' }))

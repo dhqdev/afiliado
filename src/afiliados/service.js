@@ -10,11 +10,13 @@ import { fotoDoCartao } from '../instance-manager.js'
 import { comAvisos } from '../painel-eventos.js'
 import { trocaMarca } from './marca.js'
 import { linkCardThumb, toJid } from '../utils.js'
+import { CANAL_RE } from '../canais.js'
 import { confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
 import { Cupons } from './cupons.js'
 import { Captacao } from './captacao.js'
 import { Rodizio } from './rodizio.js'
+import { AprovaEntrada } from './entrada.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
 import { MODOS_RITMO, aquecimento, decide, decideStatus, localClock } from './ritmo.js'
@@ -37,6 +39,7 @@ export const METRICS = {
   enviadas_celular: 'Enviadas pelo celular',
   capturas: 'Ofertas capturadas',
   postadas: 'Ofertas postadas',
+  canal: 'Ofertas no canal',
   entradas: 'Entradas em grupos',
   saidas: 'Saídas de grupos',
   quedas: 'Quedas de conexão',
@@ -82,6 +85,12 @@ export const AUTO_DEFAULT = {
   ativo: true,
   envioPausado: false,
   grupoDestino: '',
+  // canal do WhatsApp do número: cada oferta que sai no grupo sai também lá (foto com a legenda)
+  canalDestino: '',
+  canalNome: '',
+  canalAtivo: true,
+  // grupo de destino que pede aprovação para entrar: o número aprova sozinho, aos poucos e só no horário dele
+  aprovarEntrada: false,
   leitores: [],
   ritmo: 'cauteloso',
   postsPorDia: 40,
@@ -118,7 +127,7 @@ export const AUTO_DEFAULT = {
 
 const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia', 'limpezaDias']
-const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo', 'aquecimento']
+const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo', 'aquecimento', 'canalAtivo', 'aprovarEntrada']
 
 /** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
 export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults = CONFIG_DEFAULT) {
@@ -138,6 +147,8 @@ export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults =
     } else out[key] = String(v ?? '').trim()
   }
   if (out.grupoDestino && !out.grupoDestino.includes('@')) out.grupoDestino = `${out.grupoDestino.replace(/[^\d-]/g, '')}@g.us`
+  if (out.canalDestino && !CANAL_RE.test(out.canalDestino)) out.canalDestino = ''
+  if ('canalNome' in out) out.canalNome = out.canalDestino ? out.canalNome.slice(0, 100) : ''
   if ('numeroAlerta' in out) out.numeroAlerta = out.numeroAlerta.replace(/\D/g, '')
   if ('ritmo' in out && !MODOS_RITMO.includes(out.ritmo)) out.ritmo = 'cauteloso'
   if ('statusPorDia' in out) out.statusPorDia = Math.min(out.statusPorDia, 30)
@@ -187,6 +198,8 @@ export function offerView(r) {
     grupoDestino: r.target_group,
     statusEm: r.status_posted_at || null,
     statusErro: r.status_error || null,
+    canalEm: r.canal_sent_at || null,
+    canalErro: r.canal_error || null,
     numero: r.automation || null,
     // escolhida no painel para sair antes das outras ("Postar em seguida")
     proxima: !!r.queue_next,
@@ -302,6 +315,8 @@ export class Afiliados {
     this.captacao = new Captacao(this)
     // rodízio: vários números no mesmo grupo, um posta de cada vez (rodizio.js)
     this.rodizio = new Rodizio(this)
+    // aprova sozinho quem pede para entrar no grupo de destino (entrada.js)
+    this.entrada = new AprovaEntrada(this)
     this.counters = new Map()
     this.lastStatus = new Map()
     this.lastCaptureAt = null
@@ -320,6 +335,7 @@ export class Afiliados {
     await this.loadAutomations()
     await this.busca.load()
     await this.rodizio.init()
+    this.entrada.start()
     this.manager.listeners.push((inst, key, data) => this.onEvent(inst, key, data))
     this.timers.push(setInterval(() => this.flush().catch(err => logger.warn({ err: err.message }, 'falha ao gravar métricas')), 15_000))
     const cleanup = () => this.cleanup().catch(err => logger.warn({ err: err.message }, 'falha na limpeza das ofertas'))
@@ -335,6 +351,7 @@ export class Afiliados {
   async stop() {
     for (const t of this.timers) clearInterval(t)
     this.rodizio.stop()
+    this.entrada.stop()
     this.cupons.stop()
     await this.flush().catch(() => {})
   }
@@ -652,6 +669,8 @@ export class Afiliados {
       this.count(inst.name, 'enviadas')
     } else if (key === 'GROUP_PARTICIPANTS_UPDATE') {
       this.onParticipants(inst, data).catch(err => logger.debug({ err: err.message }, 'falha ao gravar evento de grupo'))
+    } else if (key === 'GROUP_JOIN_REQUEST') {
+      this.entrada.onPedido(data)
     } else if (key === 'CONNECTION_UPDATE') {
       const prev = this.lastStatus.get(inst.name)
       if (prev === 'open' && data?.state === 'close') this.count(inst.name, 'quedas')
@@ -1119,6 +1138,7 @@ export class Afiliados {
         this.rodizio?.envioOk(inst.name)
         await this.markOffer(row.id, 'enviada', { sent_message_id: sent?.key?.id || null, error: erros.length ? erros.join(' | ') : null, posted_by: inst.name })
         this.count(inst.name, 'postadas')
+        if (a.cfg.canalDestino && a.cfg.canalAtivo !== false) this.agendaCanal(row, a, inst, caption)
         return { ok: true, via: notaCartao && via === 'cartão do link' ? `${via}, ${notaCartao}` : via, oferta: offerView(await this.getOffer(row.id)) }
       } catch (err) {
         erros.push(`${via}: ${err.message}`)
@@ -1128,6 +1148,53 @@ export class Afiliados {
     }
     await this.markOffer(row.id, 'erro_envio', { error: erros.join(' | ').slice(0, 2000) })
     return { ok: false, erro: erros.join(' | '), oferta: offerView(await this.getOffer(row.id)) }
+  }
+
+  /**
+   * Repete no canal do WhatsApp a oferta que acabou de sair no grupo, pelo mesmo número, de 15 a 45 s depois (os dois
+   * no mesmo segundo parece disparo). Não segura o fluxo: o resultado fica na oferta (canal_sent_at / canal_error).
+   */
+  agendaCanal(row, a, inst, caption) {
+    const espera = this.canalEsperaMs ?? Math.round(15_000 + Math.random() * 30_000)
+    const t = setTimeout(() => {
+      this.postCanal(row, a, inst, caption).catch(err => logger.warn({ err: err.message, oferta: row.id }, 'canal: falhou'))
+    }, espera)
+    t.unref?.()
+  }
+
+  /**
+   * Posta a oferta no canal: foto com a legenda (no canal o cartão do link com foto grande não é garantido) ou,
+   * sem foto, só o texto. Falha no canal não conta para o rodízio: o grupo é o que manda.
+   */
+  async postCanal(row, a, inst, caption) {
+    const canal = a.cfg.canalDestino
+    if (!canal) return { ok: false, erro: 'sem canal' }
+    try {
+      let content = { text: caption }
+      try {
+        const foto = await this.fotoDaOferta(row, a)
+        if (foto) content = mediaContent({ mediatype: 'image', media: await fotoPadrao(foto), caption })
+      } catch (err) {
+        logger.debug({ err: err.message, oferta: row.id }, 'canal: sem foto, vai só o texto')
+      }
+      await inst.send(canal, content)
+      await this.marcaCanal(row.id)
+      this.count(inst.name, 'canal')
+      return { ok: true }
+    } catch (err) {
+      const erro = /not.?authori[sz]ed|forbidden|401|403/i.test(err.message)
+        ? `o ${inst.name} não é administrador do canal ${a.cfg.canalNome || canal}`
+        : err.message
+      await this.marcaCanal(row.id, erro).catch(() => {})
+      logger.warn({ oferta: row.id, canal, instance: inst.name, err: err.message }, 'não deu para postar no canal')
+      return { ok: false, erro }
+    }
+  }
+
+  /** Guarda na oferta se ela saiu no canal (ou o erro). */
+  async marcaCanal(id, erro = null) {
+    if (erro) await query('UPDATE aff_offers SET canal_error = $2 WHERE id = $1', [id, String(erro).slice(0, 500)])
+    else await query('UPDATE aff_offers SET canal_sent_at = now(), canal_error = NULL WHERE id = $1', [id])
   }
 
   /**
