@@ -10,7 +10,7 @@ import { fotoDoCartao } from '../instance-manager.js'
 import { comAvisos } from '../painel-eventos.js'
 import { trocaMarca } from './marca.js'
 import { linkCardThumb, toJid } from '../utils.js'
-import { LOJAS, confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
+import { confereCookie, lojaKey, validadeMercadoLivre } from './cookies.js'
 import { BuscaPropria } from './busca.js'
 import { Cupons } from './cupons.js'
 import { Captacao } from './captacao.js'
@@ -1286,7 +1286,7 @@ export class Afiliados {
     const sp = ['', '']
     const f = numero ? 'AND o.automation = $3' : `AND ${this.scopeSql(dono, sp)}`
     const p = (...args) => [...args, numero || sp[2]]
-    const [{ rows: hoje }, { rows: serie }, { rows: lojas }, { rows: fontes }] = await Promise.all([
+    const [{ rows: hoje }, { rows: serie }, { rows: horas }, { rows: estados }] = await Promise.all([
       query(
         `SELECT count(*)::int AS capturadas,
                 count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
@@ -1303,22 +1303,21 @@ export class Afiliados {
          FROM generate_series((now() AT TIME ZONE $1)::date - ($2::int - 1), (now() AT TIME ZONE $1)::date, interval '1 day') d
          LEFT JOIN aff_offers o ON (o.created_at AT TIME ZONE $1)::date = d::date ${f}
          GROUP BY d ORDER BY d`,
+        // o gráfico do Início mostra pelo menos 7 dias, mesmo com o período "Hoje"
+        p(tz, Math.max(dias, 7))
+      ),
+      // postagens por hora do dia no período (mostra se o ritmo está espalhado como o de uma pessoa)
+      query(
+        `SELECT extract(hour FROM o.sent_at AT TIME ZONE $1)::int AS hora, count(*)::int AS n
+         FROM aff_offers o WHERE o.status = 'enviada' AND (o.sent_at AT TIME ZONE $1)::date > (now() AT TIME ZONE $1)::date - $2::int ${f}
+         GROUP BY hora`,
         p(tz, dias)
       ),
+      // o que aconteceu com as ofertas capturadas no período
       query(
-        `SELECT store AS loja, count(*)::int AS capturadas,
-                count(*) FILTER (WHERE status = 'enviada')::int AS enviadas,
-                count(*) FILTER (WHERE status IN ('erro_afiliado', 'erro_envio'))::int AS erros
-         FROM aff_offers o WHERE created_at >= now() - make_interval(days => $2::int) AND $1::text IS NOT NULL ${f}
-         GROUP BY store ORDER BY capturadas DESC`,
-        p(tz, dias)
-      ),
-      query(
-        `SELECT o.source_group AS grupo, max(w.subject) AS nome, count(*)::int AS capturadas,
-                count(*) FILTER (WHERE o.status = 'enviada')::int AS enviadas
-         FROM aff_offers o LEFT JOIN watched_groups w ON w.instance_name = o.source_instance AND w.group_jid = o.source_group
-         WHERE o.created_at >= now() - make_interval(days => $2::int) AND o.source_group IS NOT NULL AND $1::text IS NOT NULL ${f}
-         GROUP BY o.source_group ORDER BY capturadas DESC LIMIT 8`,
+        `SELECT o.status, count(*)::int AS n
+         FROM aff_offers o WHERE (o.created_at AT TIME ZONE $1)::date > (now() AT TIME ZONE $1)::date - $2::int ${f}
+         GROUP BY o.status`,
         p(tz, dias)
       )
     ])
@@ -1329,8 +1328,8 @@ export class Afiliados {
       numero: numero || null,
       hoje: { ...hoje[0], fila: a ? await this.readyCount(a) : await this.readyCountDe(dono) },
       serie: serie.map(r => ({ ...r, dia: localDay(r.dia) })),
-      lojas: lojas.map(r => ({ ...r, nome: LOJAS[r.loja] || r.loja })),
-      fontes,
+      horas: Array.from({ length: 24 }, (_, h) => horas.find(r => r.hora === h)?.n || 0),
+      estados: Object.fromEntries(estados.map(r => [r.status, r.n])),
       ritmo: await this.preview(ritmoDe),
       envioPausado: ritmoDe ? ritmoDe.cfg.envioPausado : meus.every(x => x.cfg.envioPausado) && meus.length > 0,
       ativo: this.cfgDe(dono).ativo && (!a || a.cfg.ativo),

@@ -3,7 +3,7 @@
 /* global $, $$, api, esc, hint, icon, momo, momoBox, toast, fmtNum, openModal, closeModal, copy, enc, avatar,
    STATUS, onSubmit, paneHead, toggleRow, apiKey, refreshInstances, route, isAdmin, workspace,
    paintNumPicker, currentNum, noNumber, autoSave, saveBadge, flushSaves, tabGroups, tabStatus, tabComportamento, tabEvents,
-   instances, numFilter, refreshAutos, autos, secCaptacao */
+   instances, numFilter, refreshAutos, autos, secCaptacao, paintVersion */
 /* exported renderOverview, updateOverview, renderOffers, paintOfferKpis, loadOffers, afState, renderAutomation, tabMetricas, AF_ICONS, AUTO_SECTIONS, fillGroups, relTime, aficon, barChart, pct, formValues, waFormat */
 
 const AF_ICONS = {
@@ -85,8 +85,11 @@ const weekday = d => new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR', { wee
 
 // --- gráficos (SVG simples, sem biblioteca) ---
 
-/** Barras agrupadas por dia. series: [{ name, values, cls }] */
-function barChart(labels, series, { height = 168 } = {}) {
+/** Rótulos padrão: dia da semana (até 7 barras) ou dia/mês; na dica, sempre dia/mês. */
+const DAY_FMT = { axis: (lab, n) => (n <= 7 ? weekday(lab) : dayLabel(lab)), tip: lab => dayLabel(lab) }
+
+/** Barras agrupadas por dia (ou por hora, com fmt). series: [{ name, values, cls }] */
+function barChart(labels, series, { height = 168, fmt = DAY_FMT, every: each } = {}) {
   // barras num SVG que estica na largura; eixos em HTML, para o texto não deformar
   const n = labels.length
   const max = Math.max(1, ...series.flatMap(s => s.values))
@@ -102,11 +105,11 @@ function barChart(labels, series, { height = 168 } = {}) {
     return series.map((s, j) => {
       const v = s.values[i] || 0
       const h = v ? Math.max(1.2, 100 - y(v)) : 0
-      return `<rect x="${x0 + j * barW + barW * 0.08}" y="${100 - h}" width="${barW * 0.84}" height="${h}" class="${s.cls}"><title>${esc(s.name)} · ${esc(dayLabel(lab))}: ${fmtNum(v)}</title></rect>`
+      return `<rect x="${x0 + j * barW + barW * 0.08}" y="${100 - h}" width="${barW * 0.84}" height="${h}" class="${s.cls}"><title>${esc(s.name)} · ${esc(fmt.tip(lab))}: ${fmtNum(v)}</title></rect>`
     }).join('')
   }).join('')
-  const every = n > 10 ? Math.ceil(n / 7) : 1
-  const xs = labels.map((lab, i) => `<span>${i % every === 0 || i === n - 1 ? esc(n <= 7 ? weekday(lab) : dayLabel(lab)) : ''}</span>`).join('')
+  const every = each || (n > 10 ? Math.ceil(n / 7) : 1)
+  const xs = labels.map((lab, i) => `<span>${i % every === 0 || (!each && i === n - 1) ? esc(fmt.axis(lab, n)) : ''}</span>`).join('')
   const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i class="${s.cls}"></i>${esc(s.name)}</span>`).join('')}</div>` : ''
   return `${legend}<div class="chart-wrap" style="--h:${height}px">
     <div class="y-axis">${ticks.map(t => `<span style="top:${y(t)}%">${fmtNum(t)}</span>`).join('')}</div>
@@ -181,7 +184,7 @@ async function loadOverview() {
 
 /** Atualização periódica (chamada pelo tick do app.js): no máximo a cada 15 s. */
 function updateOverview() {
-  // não repinta enquanto você digita em algum campo do Início (ex.: o webhook de atualização)
+  // não repinta enquanto você mexe em algum campo ou botão do Início
   if (Date.now() - afState.loadedAt < 15_000 || !$('#ov-body') || $('#ov-body').contains(document.activeElement)) return
   loadOverview().catch(() => {})
 }
@@ -189,7 +192,7 @@ function updateOverview() {
 function overviewMomo(d) {
   const bad = d.saude.filter(s => s.nivel === 'erro')
   if (d.envioPausado) return ['dormindo', 'O envio está <b>pausado</b>. As ofertas continuam sendo capturadas e esperam na fila.']
-  if (bad.length) return ['alerta', `${esc(bad[0].titulo)}: ${esc(bad[0].detalhe)}${bad.length > 1 ? ` E mais ${bad.length - 1} ponto${bad.length > 2 ? 's' : ''} em <b>Saúde</b>.` : ''} <a href="${healthLink(bad[0].chave) || '#/automacao'}">Resolver</a>`]
+  if (bad.length) return ['alerta', `${esc(bad[0].titulo)}: ${esc(bad[0].detalhe)} <a href="${healthLink(bad[0].chave) || '#/automacao'}">Resolver</a>`]
   const r = d.ritmo
   if (r.proximoEm) return ['feliz', `Tudo certo. Próximo post <b>${relTime(r.proximoEm, { future: true })}</b> (${r.enviadosHoje} de ${r.postsPorDia} hoje).`]
   return ['oi', `Tudo certo. ${esc(r.motivo === 'fila vazia' ? 'A fila está vazia: o próximo post sai assim que chegar uma oferta.' : `Agora: ${r.motivo}.`)}`]
@@ -202,60 +205,88 @@ function ritmoLine(r, paused) {
   return `<span class="badge b-ok">Ativo</span><span class="muted">${next}</span>`
 }
 
+// o que aconteceu com as ofertas do período, na ordem do caminho de uma oferta
+const ESTADOS = [['enviada', 'Postadas'], ['pronta', 'Na fila'], ['postando', 'Postando agora'], ['sem_imagem', 'Sem imagem'],
+  ['descartada', 'Descartadas'], ['erro_afiliado', 'Erro no link'], ['erro_envio', 'Erro no envio']]
+const HORA_FMT = { axis: h => `${h}h`, tip: h => `${h}h às ${h}h59` }
+
 function paintOverview(d, ultimas) {
   const btn = $('#ov-pause')
   if (btn) btn.innerHTML = d.envioPausado ? `${aficon('play2')}Retomar envio` : `${icon('pause')}Pausar envio`
   const say = overviewMomo(d)
   const periodo = afState.dias === 1 ? 'hoje' : `${afState.dias} dias`
-  const sum = k => d.serie.reduce((a, s) => a + (s[k] || 0), 0)
+  const doPeriodo = d.serie.slice(-afState.dias)
+  const sum = k => doPeriodo.reduce((a, s) => a + (s[k] || 0), 0)
   const r = d.ritmo
   const kpi = (label, value, sub, cls = '') => `<div class="kpi ${cls}"><small>${label}</small><b>${value}</b><span>${sub}</span></div>`
   const totalCap = sum('capturadas')
   const totalEnv = sum('enviadas')
+  const nums = numFilter() ? instances.filter(i => i.name === numFilter()) : instances
+  const on = nums.filter(i => i.status === 'open').length
+  const semana = d.serie.slice(-7)
+  const sum7 = k => semana.reduce((a, s) => a + (s[k] || 0), 0)
+
+  // horário das postagens: o pico e se o ritmo está espalhado
+  const horas = d.horas || []
+  const totalHoras = horas.reduce((a, b) => a + b, 0)
+  const pico = totalHoras ? horas.indexOf(Math.max(...horas)) : -1
+  const horasComPost = horas.filter(Boolean).length
+
+  // o que aconteceu com as capturadas do período
+  const est = d.estados || {}
+  const totalEst = Object.values(est).reduce((a, b) => a + b, 0)
+  const linhasEst = ESTADOS.filter(([k]) => est[k]).map(([k, label]) => {
+    const n = est[k]
+    const link = k === 'pronta' ? '#/ofertas?status=pronta' : k.startsWith('erro') ? '#/ofertas?status=erro_afiliado,erro_envio' : `#/ofertas?status=${k}`
+    return `<a class="rank-row" href="${link}"><span class="grow"><b>${label}</b><small class="muted">${pct(n, totalEst)}%</small></span><span class="rank-bar"><i style="width:${Math.max(2, pct(n, totalEst))}%"></i></span><b class="num">${fmtNum(n)}</b></a>`
+  }).join('')
 
   $('#ov-body').innerHTML = `
     ${momoBox(say[0], say[1])}
-    <div class="kpis">
+    ${isAdmin() ? '<div id="ov-upd"></div>' : ''}
+    <div class="kpis k6">
       ${kpi('Capturadas hoje', fmtNum(d.hoje.capturadas), `${fmtNum(totalCap)} em ${periodo}`)}
-      ${kpi('Postadas hoje', `${fmtNum(r.enviadosHoje)}<em>/${r.postsPorDia}</em>`, `<span class="meter"><i style="width:${Math.min(100, pct(r.enviadosHoje, r.postsPorDia))}%"></i></span>`)}
+      ${kpi('Postadas hoje', `${fmtNum(r.enviadosHoje)}<em>/${r.postsPorDia}</em>`, `<span class="meter" role="img" aria-label="${pct(r.enviadosHoje, r.postsPorDia)}% da meta do dia"><i style="width:${Math.min(100, pct(r.enviadosHoje, r.postsPorDia))}%"></i></span>`)}
       ${kpi('Na fila', fmtNum(d.hoje.fila), 'prontas para postar')}
+      ${kpi('Aproveitamento', totalCap ? `${pct(totalEnv, totalCap)}<em>%</em>` : '–', totalCap ? `${fmtNum(totalEnv)} postadas em ${periodo}` : 'sem capturas no período')}
+      ${kpi('Números', `${on}<em>/${nums.length}</em>`, nums.length ? (on < nums.length ? `<a href="#/numeros">${nums.length - on} desconectado${nums.length - on > 1 ? 's' : ''}</a>` : 'todos conectados') : '<a href="#/numeros">conectar</a>', nums.length && on < nums.length ? 'warn' : '')}
       ${kpi('Erros hoje', fmtNum(d.hoje.erros), d.hoje.erros ? '<a href="#/ofertas?status=erro_afiliado,erro_envio">ver ofertas</a>' : 'nenhum', d.hoje.erros ? 'warn' : '')}
     </div>
     <div class="ov-cols">
       <div class="ov-main">
         <div class="card">
           <div class="card-head"><div class="card-title">${aficon('chart')}<b>Ofertas por dia</b></div><div class="ritmo-line">${ritmoLine(r, d.envioPausado)}</div></div>
-          ${barChart(d.serie.map(s => s.dia), [
-            { name: 'Capturadas', values: d.serie.map(s => s.capturadas), cls: 'c-b' },
-            { name: 'Postadas', values: d.serie.map(s => s.enviadas), cls: 'c-a' }
-          ], { height: 140 })}
-          <p class="hint">${totalCap ? `${pct(totalEnv, totalCap)}% das capturadas foram postadas em ${periodo}. ` : ''}Ritmo <b>${esc(RITMO_TXT[r.modo]?.[0] || r.modo)}</b>, das ${esc(r.horaInicio)} às ${esc(r.horaFim)}.</p>
+          ${barChart(semana.map(s => s.dia), [
+            { name: 'Capturadas', values: semana.map(s => s.capturadas), cls: 'c-b' },
+            { name: 'Postadas', values: semana.map(s => s.enviadas), cls: 'c-a' }
+          ], { height: 150 })}
+          <p class="hint">${sum7('capturadas') ? `${fmtNum(sum7('enviadas'))} de ${fmtNum(sum7('capturadas'))} capturadas foram postadas nos últimos 7 dias. ` : ''}Ritmo <b>${esc(RITMO_TXT[r.modo]?.[0] || r.modo)}</b>, das ${esc(r.horaInicio)} às ${esc(r.horaFim)}.</p>
+        </div>
+        <div class="ov-pair">
+          <div class="card">
+            <div class="card-head"><div class="card-title">${icon('clock')}<b>Horário das postagens</b></div><span class="muted ov-meta">${periodo}</span></div>
+            ${totalHoras ? barChart(horas.map((_, h) => h), [{ name: 'Postadas', values: horas, cls: 'c-a' }], { height: 110, fmt: HORA_FMT, every: 6 }) : ''}
+            <p class="hint">${totalHoras ? `Mais postagens às <b>${pico}h</b>. Postou em ${horasComPost} hora${horasComPost > 1 ? 's' : ''} diferente${horasComPost > 1 ? 's' : ''} do dia: espalhar os posts deixa o número com cara de pessoa.` : `Nenhuma oferta postada ${afState.dias === 1 ? 'hoje' : `em ${periodo}`}.`}</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">${aficon('tag')}<b>Situação das ofertas</b></div><span class="muted ov-meta">${periodo}</span></div>
+            ${totalEst ? `<div class="rank">${linhasEst}</div><p class="hint">${fmtNum(totalEst)} oferta${totalEst > 1 ? 's' : ''} capturada${totalEst > 1 ? 's' : ''} ${afState.dias === 1 ? 'hoje' : `em ${periodo}`}.</p>` : `<p class="muted">Nenhuma oferta capturada ${afState.dias === 1 ? 'hoje' : `em ${periodo}`}.</p>`}
+          </div>
         </div>
         <div class="card">
           <div class="card-head"><div class="card-title">${icon('clock')}<b>O que está acontecendo</b></div><a href="#/ofertas" class="muted small-link">Todas as ofertas ${icon('chevron')}</a></div>
           <div class="feed" id="ov-feed">${activityFeed(ultimas)}</div>
         </div>
-        <div class="ov-pair">
-          <div class="card">
-            <div class="card-title">${aficon('tag')}<b>Por loja</b></div>
-            ${d.lojas.length ? `<table class="tbl"><thead><tr><th></th><th>Capturadas</th><th>Postadas</th><th>Erros</th></tr></thead><tbody>
-              ${d.lojas.map(l => `<tr><td>${storeBadge(l.loja)}</td><td>${fmtNum(l.capturadas)}</td><td>${fmtNum(l.enviadas)}</td><td class="${l.erros ? 'bad-t' : ''}">${fmtNum(l.erros)}</td></tr>`).join('')}
-            </tbody></table>` : '<p class="muted">Sem ofertas no período.</p>'}
-          </div>
-          <div class="card">
-            <div class="card-title">${icon('users')}<b>Grupos que mais rendem</b></div>
-            ${d.fontes.length ? `<div class="rank">${d.fontes.map(f => `<div class="rank-row"><span class="grow"><b>${esc(f.nome || f.grupo)}</b><small class="muted">${fmtNum(f.enviadas)} postadas</small></span><span class="rank-bar"><i style="width:${pct(f.capturadas, d.fontes[0].capturadas)}%"></i></span><b class="num">${fmtNum(f.capturadas)}</b></div>`).join('')}</div>` : '<p class="muted">Nenhuma captura no período.</p>'}
-          </div>
-        </div>
         <div class="section-title"><h2>Números</h2><a href="#/numeros" class="muted small-link">Conexões ${icon('chevron')}</a></div>
         <div class="num-grid">${d.numeros.length ? d.numeros.map(numberCard).join('') : `<div class="empty">${momo('pensando', 56)}<p><b>Nenhum número ainda.</b></p><a class="btn" href="#/numeros">Conectar um número</a></div>`}</div>
       </div>
       <div class="ov-side">
-        ${healthCard(d.saude)}
+        ${isAdmin() ? '<div class="card" id="ov-ver"></div>' : ''}
         ${groupCard(d.grupo)}
       </div>
     </div>`
   $('#ov-feed').addEventListener('click', onOfferClick)
+  if (typeof paintVersion === 'function') paintVersion()
 }
 
 /** As últimas coisas que aconteceram com as ofertas, da mais nova para a mais velha. */
@@ -299,24 +330,6 @@ function healthLink(chave) {
 /** ?numero=... das telas que filtram pelo número do topo (vazio = todos). */
 const numQs = () => (numFilter() ? `&numero=${enc(numFilter())}` : '')
 
-/** Saúde: o que precisa de atenção aparece inteiro; o que está em dia vira uma linha só. */
-function healthCard(list) {
-  const bad = list.filter(h => !h.ok)
-  const ok = list.filter(h => h.ok)
-  return `<div class="card">
-    <div class="card-head"><div class="card-title">${aficon('pulse')}<b>Saúde</b></div>${bad.length ? `<span class="badge b-warn">${bad.length} para ver</span>` : '<span class="badge b-ok">Tudo certo</span>'}</div>
-    <div class="health">${bad.map(healthRow).join('')}</div>
-    ${ok.length ? `<details class="health-ok"><summary>${ok.length} ${ok.length > 1 ? 'pontos em dia' : 'ponto em dia'}</summary><div class="health">${ok.map(healthRow).join('')}</div></details>` : ''}
-  </div>`
-}
-
-function healthRow(h) {
-  let det = h.detalhe
-  if (h.chave === 'captura' && h.ok) det = `capturada ${relTime(det)}`
-  const fix = !h.ok && healthLink(h.chave) ? ` <a href="${healthLink(h.chave)}">ajustar</a>` : ''
-  return `<div class="h-row h-${h.nivel}"><i></i><span><b>${esc(h.titulo)}</b><small>${esc(det)}${fix}</small></span></div>`
-}
-
 function numberCard(n) {
   const roles = n.papeis.map(p => `<span class="role r-${p}">${ROLES[p] || p}</span>`).join('')
   const m = (k, label) => `<div><b>${fmtNum(n.hoje[k])}</b><small>${label}</small></div>`
@@ -329,11 +342,7 @@ function numberCard(n) {
 }
 
 function groupCard(g) {
-  if (!g) {
-    const varios = !numFilter() && autos.length > 1
-    return `<div class="card"><div class="card-title">${icon('users')}<b>Seu grupo</b></div>
-      <p class="muted">${varios ? 'Cada número posta num grupo: escolha um número no topo para ver o dele.' : 'Escolha o grupo de destino em <a href="#/automacao/envio">Automação › Envio</a> para acompanhar entradas e saídas.'}</p></div>`
-  }
+  if (!g) return ''
   const ent = g.entradas.reduce((a, b) => a + b, 0)
   const sai = g.saidas.reduce((a, b) => a + b, 0)
   const saldo = ent - sai
@@ -345,7 +354,7 @@ function groupCard(g) {
       <div><b class="bad-t">−${fmtNum(sai)}</b><small>saídas</small></div>
       <div><b>${saldo >= 0 ? '+' : '−'}${fmtNum(Math.abs(saldo))}</b><small>saldo</small></div>
     </div>
-    ${g.dias?.length > 1 ? barChart(g.dias, [{ name: 'Entradas', values: g.entradas, cls: 'c-ok' }, { name: 'Saídas', values: g.saidas, cls: 'c-bad' }], { height: 120 }) : ''}
+    ${g.dias?.length > 1 && ent + sai ? barChart(g.dias, [{ name: 'Entradas', values: g.entradas, cls: 'c-ok' }, { name: 'Saídas', values: g.saidas, cls: 'c-bad' }], { height: 120 }) : `<p class="hint">Sem entradas nem saídas ${afState.dias === 1 ? 'hoje' : `em ${afState.dias} dias`}.</p>`}
     ${g.erro ? `<p class="hint">${esc(g.erro)}</p>` : ''}
   </div>`
 }
@@ -567,7 +576,7 @@ async function renderOffers() {
 async function paintOfferKpis() {
   try {
     const d = await api(`/afiliados/visao?dias=${retencao()}${numQs()}`)
-    const sum = k => d.serie.reduce((a, s) => a + (s[k] || 0), 0)
+    const sum = k => d.serie.slice(-retencao()).reduce((a, s) => a + (s[k] || 0), 0)
     const kpi = (label, value, sub, cls = '') => `<div class="kpi ${cls}"><small>${label}</small><b>${value}</b><span>${sub}</span></div>`
     const el = $('#of-kpis')
     if (el) {

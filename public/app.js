@@ -290,7 +290,7 @@ async function showPanel() {
   loadSystem()
 }
 
-// --- versão e botão "Atualizar" (só com a API key global) ---
+// --- versão e botão "Atualizar" (no Início; só com o acesso completo) ---
 
 let sys = null
 let sysTimer = null
@@ -304,8 +304,7 @@ async function loadSystem(force = false) {
     return
   }
   paintFrameLinks()
-  paintUpdate()
-  if (route.view === 'more') renderMore()
+  paintVersion()
 }
 
 const shortRev = r => (r ? r.slice(0, 7) : '')
@@ -313,110 +312,124 @@ const fmtWhen = d => {
   const t = Date.parse(d)
   return Number.isNaN(t) ? '' : new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
+/** "v1.4.2" (ou o começo do commit, nas imagens antigas sem versão) */
+const verLabel = v => (v?.version ? `v${v.version}` : v?.revision ? shortRev(v.revision) : '')
+const UPD_ETAPA = { baixando: 'Baixando a versão nova…', trocando: 'Trocando a versão…', reiniciando: 'Reiniciando o painel…' }
 
-/** Cartão "Atualizações" (em Ajustes): sempre o mesmo elemento, para não perder o que você digitou quando a tela repinta. */
-let updEl = null
-function updateCard() {
-  if (!updEl) {
-    updEl = document.createElement('div')
-    updEl.className = 'card'
-    updEl.id = 'atualizar'
-    updEl.innerHTML = `<div class="card-head"><div class="card-title">${icon('download')}<b>Atualizações</b></div><span id="upd-chip"></span></div><div id="upd-body"></div>`
-  }
-  return updEl
-}
-
-/** Versão instalada x publicada, o botão e (no Avançado) o webhook do Portainer. */
-function paintUpdate() {
-  const box = $('#upd-body')
-  if (!box) return
-  if (!sys) {
-    box.innerHTML = '<p class="muted">Conferindo a versão…</p>'
+/**
+ * Início: a faixa "Versão nova" no alto (só quando sai uma) e o cartão "Versão" (instalada x publicada no GHCR).
+ * O botão troca a imagem pelo Docker; quando não dá (socket não montado, imagem feita na VPS), o cartão diz o porquê.
+ */
+let scrollToUpd = false
+function paintVersion() {
+  const card = $('#ov-ver')
+  const strip = $('#ov-upd')
+  if (!card && !strip) return
+  if (!isAdmin() || !sys) {
+    if (card) card.innerHTML = `<div class="card-title">${icon('download')}<b>Versão</b></div><p class="muted">Conferindo a versão…</p>`
     return
   }
   const cur = sys.current
   const lat = sys.latest
-  $('#upd-chip').innerHTML = sys.updateAvailable ? '<span class="status st-qr">Versão nova</span>' : sys.updateAvailable === false ? '<span class="status st-open">Em dia</span>' : ''
-  box.innerHTML = `
-    <div class="mini-kv"><span>Instalada</span><b>${cur.revision ? `<code>${esc(shortRev(cur.revision))}</code> ${esc(fmtWhen(cur.created))}` : 'sem a informação'}</b></div>
-    <div class="mini-kv"><span>Publicada</span><b>${lat?.revision ? `<code>${esc(shortRev(lat.revision))}</code> ${esc(fmtWhen(lat.created))}` : `<span class="warn">${esc(sys.latestError || 'não consegui ler')}</span>`}</b></div>
-    <div class="row-end wrap">
-      <button type="button" class="ghost small" id="upd-check">${icon('restart')}Procurar</button>
-      <button type="button" class="small" id="upd-go" ${sys.update.configured ? '' : 'disabled'}>${icon('download')}Atualizar agora</button>
-    </div>
-    <details class="adv" ${sys.update.configured ? '' : 'open'}><summary><b>Webhook do Portainer</b><span class="hint"> · ${sys.update.configured ? `${esc(sys.update.url)}${sys.update.fromEnv ? ' (da stack)' : ''}` : 'não configurado'}</span></summary>
-      <form id="upd-form" class="row">
-        <input name="url" type="url" placeholder="https://portainer…/api/webhooks/…" autocomplete="off" aria-label="Webhook do Portainer">
-        <button type="submit" class="ghost small">Salvar</button>
-      </form>
-      ${hint('No Portainer: <b>Services</b> › serviço <code>…_ballys</code> › ligue <b>Service webhook</b> e copie o endereço. Quem tem o endereço consegue reiniciar o serviço, então não compartilhe.')}
-    </details>`
-  onSubmit($('#upd-form'), async () => {
-    sys = await api('/system', { method: 'PUT', body: { updateWebhookUrl: $('#upd-form').url.value } })
-    toast('Webhook salvo')
-    paintUpdate()
-  })
-  $('#upd-check').addEventListener('click', async e => {
-    e.currentTarget.disabled = true
-    await loadSystem(true)
-    paintUpdate()
-    toast(sys?.updateAvailable ? 'Tem versão nova' : sys?.updateAvailable === false ? 'Já está na versão mais nova' : 'Não deu para comparar as versões')
-  })
-  $('#upd-go').addEventListener('click', quickUpdate)
+  const up = sys.update || {}
+  const job = up.job
+  const novo = sys.updateAvailable === true
+  const pode = novo && up.pronto
+  if (strip) {
+    strip.innerHTML = novo ? `<div class="upd-strip">
+        <span class="upd-ico">${icon('download')}</span>
+        <span class="grow"><b>Versão nova: ${esc(verLabel(lat))}</b><small>${pode ? `Você está na ${esc(verLabel(cur) || 'versão antiga')}. Os números voltam sozinhos em uns 30 segundos, sem ler QR.` : esc(up.motivo || 'Não dá para atualizar pelo painel agora.')}</small></span>
+        ${pode ? '<button type="button" class="small" data-upd-go>Atualizar agora</button>' : ''}
+      </div>` : ''
+  }
+  if (card) {
+    const chip = novo ? '<span class="badge b-info">Versão nova</span>' : sys.updateAvailable === false ? '<span class="badge b-ok">Em dia</span>' : ''
+    const linha = (label, v, extra) => `<div class="mini-kv"><span>${label}</span><b>${v}${extra ? ` <small class="muted">${extra}</small>` : ''}</b></div>`
+    card.innerHTML = `<div class="card-head"><div class="card-title">${icon('download')}<b>Versão</b></div>${chip}</div>
+      ${linha('Instalada', esc(verLabel(cur) || 'sem a informação'), esc(fmtWhen(cur.created)))}
+      ${linha('Publicada', lat ? esc(verLabel(lat) || '–') : `<span class="warn">${esc(sys.latestError || 'não consegui ler')}</span>`, lat ? esc(fmtWhen(lat.created)) : '')}
+      ${job?.etapa === 'erro' ? `<p class="hint warn">A última tentativa falhou: ${esc(job.erro)}</p>` : ''}
+      ${!up.pronto && up.motivo ? hint(esc(up.motivo)) : ''}
+      <div class="row-end wrap">
+        <button type="button" class="ghost small" data-upd-check>${icon('restart')}Procurar</button>
+        ${pode ? `<button type="button" class="small" data-upd-go>${icon('download')}Atualizar agora</button>` : ''}
+      </div>`
+  }
+  const alvo = strip?.firstElementChild || card
+  if (scrollToUpd && alvo) {
+    scrollToUpd = false
+    alvo.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
 }
 
-/**
- * Botão "Atualizar" da barra de cima: um toque e já atualiza. Com versão nova, vai direto; já em dia, confere de
- * novo e só pergunta se quer reiniciar mesmo assim. Sem o webhook do Portainer, abre o cartão para configurar.
- */
+// os botões do Início (a tela repinta, então o clique é tratado na raiz)
+document.addEventListener('click', async e => {
+  if (e.target.closest('[data-upd-go]')) startUpdate()
+  const chk = e.target.closest('[data-upd-check]')
+  if (chk) {
+    chk.disabled = true
+    await loadSystem(true)
+    toast(sys?.updateAvailable ? 'Tem versão nova' : sys?.updateAvailable === false ? 'Já está na versão mais nova' : 'Não deu para comparar as versões')
+  }
+})
+
+/** Atalho "Versão nova" da barra de cima: leva ao Início, onde fica o botão. */
+function goToUpdate() {
+  scrollToUpd = true
+  if (route.view !== 'overview') location.hash = '#/'
+  else paintVersion()
+}
+
+/** Pede a atualização e acompanha: baixando -> trocando -> reiniciando; recarrega quando o servidor volta. */
 let updating = false
-async function quickUpdate() {
+async function startUpdate() {
   if (updating) return
   updating = true
   try {
-    if (!sys?.updateAvailable) await loadSystem(true)
-    if (!sys) return toast('Não deu para conferir a versão agora. Tente de novo em instantes.')
-    if (!sys.update.configured) return openUpdateSetup()
-    if (!sys.updateAvailable && !confirm('Já está na versão mais nova. Reiniciar o painel mesmo assim? Os números voltam sozinhos em uns 30 segundos, sem ler QR.')) return
-    await runUpdate()
+    const before = await fetch('/health', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}))
+    let job
+    try {
+      job = await api('/system/update', { method: 'POST' })
+    } catch (err) {
+      toast(err.message)
+      loadSystem(true)
+      return
+    }
+    openModal('Atualizando', `<div class="empty">${bolinho('working', 88)}
+      <p><b id="upd-step">${esc(UPD_ETAPA[job?.etapa] || UPD_ETAPA.baixando)}</b></p>
+      <p class="muted" id="upd-msg">Os números voltam sozinhos em uns 30 segundos, sem ler QR. Pode deixar esta tela aberta.</p></div>`)
+    const t0 = Date.now()
+    clearInterval(modalTimer)
+    modalTimer = setInterval(async () => {
+      const h = await fetch('/health', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      const step = $('#upd-step')
+      const msg = $('#upd-msg')
+      if (h && before.started && h.started !== before.started) {
+        clearInterval(modalTimer)
+        toast(h.revision && h.revision !== before.revision ? 'Atualizado!' : 'Reiniciado')
+        setTimeout(() => location.reload(), 600)
+        return
+      }
+      if (h) {
+        // o painel ainda é o antigo: mostra em que passo está
+        const j = await api('/system/update').catch(() => null)
+        if (j?.etapa === 'erro') {
+          clearInterval(modalTimer)
+          if (step) step.textContent = 'Não deu para atualizar'
+          if (msg) msg.textContent = j.erro
+          loadSystem(true)
+          return
+        }
+        if (j?.etapa && step) step.textContent = UPD_ETAPA[j.etapa] || step.textContent
+      } else if (step) step.textContent = UPD_ETAPA.reiniciando
+      if (Date.now() - t0 > 12 * 60 * 1000) {
+        clearInterval(modalTimer)
+        if (msg) msg.textContent = 'Está demorando mais que o normal. Confira o serviço do painel no servidor (Portainer › Services ou ./install.sh status).'
+      }
+    }, 3000)
   } finally {
     updating = false
   }
-}
-
-/** Sem o webhook do Portainer não dá para atualizar pelo painel: mostra o cartão de atualização numa janela. */
-function openUpdateSetup() {
-  openModal('Atualizações', '<p class="muted">Para o botão Atualizar funcionar, cole o webhook do Portainer abaixo (uma vez só).</p><div id="upd-modal"></div>')
-  const card = updateCard()
-  $('#upd-modal').replaceWith(card)
-  paintUpdate()
-}
-
-/** Pede a atualização ao Portainer e espera o servidor voltar com a versão nova para recarregar a tela. */
-async function runUpdate() {
-  const before = await fetch('/health').then(r => r.json()).catch(() => ({}))
-  try {
-    await api('/system/update', { method: 'POST' })
-  } catch (err) {
-    toast(err.message)
-    return
-  }
-  openModal('Atualizando', `<div class="empty">${bolinho('working', 88)}
-    <p><b>Baixando a versão nova e reiniciando.</b></p><p class="muted" id="upd-msg">O painel volta sozinho em instantes. Pode deixar esta tela aberta.</p></div>`)
-  const t0 = Date.now()
-  clearInterval(modalTimer)
-  modalTimer = setInterval(async () => {
-    const h = await fetch('/health', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
-    if (h && before.started && h.started !== before.started) {
-      clearInterval(modalTimer)
-      toast(h.revision && h.revision !== before.revision ? 'Atualizado!' : 'Reiniciado')
-      setTimeout(() => location.reload(), 600)
-    } else if (Date.now() - t0 > 4 * 60 * 1000) {
-      clearInterval(modalTimer)
-      const m = $('#upd-msg')
-      if (m) m.textContent = 'O Portainer recebeu o pedido, mas o serviço ainda não reiniciou. Confira em Services › …_ballys no Portainer.'
-    }
-  }, 3000)
 }
 
 function startPolling() {
@@ -696,12 +709,12 @@ function paintFrameLinks() {
   const html = `<a class="frame-link${route.view === 'instances' ? ' active' : ''}" href="#/numeros" title="Números conectados">
       <span class="live${all && open < all ? ' off' : ''}"></span><span class="label">${all ? `${open} de ${all} conectado${all > 1 ? 's' : ''}` : 'Nenhum número'}</span></a>
     ${isGlobal() ? `<a class="frame-link" href="#/numeros?novo=1" id="frame-new">${icon('plus')}<span class="label">Novo número</span></a>` : ''}
-    ${isAdmin() ? `<button type="button" class="frame-link frame-upd${sys?.updateAvailable ? ' frame-update' : ''}" data-upd title="${esc(updTitle())}">${icon('download')}<span class="label">Atualizar</span>${sys?.updateAvailable ? '<i class="dot-new"></i>' : ''}</button>` : ''}`
+    ${isAdmin() && sys?.updateAvailable ? `<button type="button" class="frame-link frame-upd frame-update" data-upd title="Versão nova (${esc(verLabel(sys.latest))}): o botão Atualizar fica no Início">${icon('download')}<span class="label">Versão nova</span><i class="dot-new"></i></button>` : ''}`
   const top = $('#top-upd')
   if (top) {
-    top.hidden = !isAdmin()
+    top.hidden = !(isAdmin() && sys?.updateAvailable)
     top.classList.toggle('has-new', !!sys?.updateAvailable)
-    top.title = updTitle()
+    top.title = 'Versão nova: o botão Atualizar fica no Início'
   }
   if (box.dataset.html !== html) {
     box.innerHTML = html
@@ -709,17 +722,10 @@ function paintFrameLinks() {
   }
 }
 
-/** Dica do botão Atualizar: o que vai acontecer ao tocar. */
-function updTitle() {
-  if (!sys) return 'Atualizar o painel'
-  if (!sys.update?.configured) return 'Atualizar o painel (falta o webhook do Portainer)'
-  if (sys.updateAvailable) return `Tem versão nova (${shortRev(sys.latest?.revision)}): toque para atualizar agora`
-  return `Atualizar o painel (instalada: ${shortRev(sys.current?.revision) || 'sem a informação'})`
-}
 $('#frame-links').addEventListener('click', e => {
-  if (e.target.closest('[data-upd]')) quickUpdate()
+  if (e.target.closest('[data-upd]')) goToUpdate()
 })
-$('#top-upd')?.addEventListener('click', quickUpdate)
+$('#top-upd')?.addEventListener('click', goToUpdate)
 
 /** Acende o item da tela aberta, ajusta o título e a seta de voltar do celular. */
 function markNav() {
@@ -777,7 +783,6 @@ function renderMore() {
       ${tile('href="#/rodizio"', 'rotate', 'Rodízio')}
       ${tile('href="#/fluxo"', 'nodes', 'Fluxo')}
       ${tile('href="#/cupons"', 'ticket', 'Cupons')}
-      ${isAdmin() ? tile('data-more="update"', 'download', sys?.updateAvailable ? 'Atualizar <i class="dot-new"></i>' : 'Atualizar') : ''}
     </div></div>` : ''}
     <div><h4>Conta</h4><div class="more-grid">${tile('data-more="logout"', 'logout', 'Sair', 'quiet')}</div></div>
   </section>`
@@ -788,7 +793,6 @@ function renderMore() {
     if (act === 'theme') paintTheme(b, () => { savePrefs({ theme: darkNow() ? 'light' : 'dark' }); renderMore() })
     else if (act === 'new') openCreate()
     else if (act === 'logout') logoutPanel()
-    else if (act === 'update') quickUpdate()
     else if (act === 'install' && installEvent) {
       installEvent.prompt()
       await installEvent.userChoice.catch(() => {})
@@ -1077,38 +1081,86 @@ $('#modal').addEventListener('click', e => {
   }
 })
 
+/** "Ofertas 1" -> "ofertas-1" (o nome vai na URL da API: só letras, números, "-" e "_") */
+const slugName = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+  .replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, 64)
+
+/** Telefone com DDI: "(11) 99999-0000" -> "5511999990000" (sem DDI, entende que é do Brasil). */
+function phoneDigits(v) {
+  const d = String(v || '').replace(/\D/g, '').replace(/^0+/, '')
+  return d.length === 10 || d.length === 11 ? `55${d}` : d
+}
+const phoneOk = d => d.length >= 12 && d.length <= 15
+const phoneFmt = d => (d.startsWith('55') && d.length >= 12 ? `+55 ${d.slice(2, 4)} ${d.slice(4, -4)}-${d.slice(-4)}` : `+${d}`)
+
+/** Nome livre que ainda não existe: "numero-0000", "numero-0000-2"... */
+function freeName(base) {
+  const taken = new Set(instances.map(i => i.name))
+  let n = base
+  for (let i = 2; taken.has(n); i++) n = `${base}-${i}`
+  return n
+}
+
+/** Novo número: o telefone e, se quiser, um nome. Conecta por código (digitado no celular) ou por QR. */
 function openCreate() {
+  let modo = 'codigo'
   openModal('Novo número', `
-    <form id="create-form">
-      <label class="field"><span>Nome *</span>
-        <input name="name" placeholder="ex: vendas" pattern="[A-Za-z0-9_\\-]{1,64}" required autocapitalize="off" autocomplete="off">
-        ${hint('Só para você identificar. Letras, números, "-" ou "_". Vai na URL da API: <code>/message/sendText/<b>nome</b></code>.')}
+    <form id="create-form" class="create" novalidate>
+      <label class="field"><span>Número do WhatsApp</span>
+        <input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(11) 99999-0000">
+        <small class="field-msg" id="cf-phone"></small>
       </label>
-      <label class="field"><span>Canal</span>
-        <select disabled><option>Baileys (WhatsApp Web)</option></select>
-        ${hint('O número funciona como um "aparelho conectado", igual ao WhatsApp Web. O celular continua normal.')}
+      <label class="field"><span>Nome <span class="opt">(opcional)</span></span>
+        <input name="name" placeholder="ex.: ofertas" autocapitalize="off" autocomplete="off" maxlength="64">
+        <small class="field-msg" id="cf-name"></small>
       </label>
-      <label class="field" ${isAdmin() ? '' : 'hidden'}><span>Token <span class="opt">(opcional)</span></span>
-        <input name="token" placeholder="deixe vazio para gerar" autocomplete="off" autocapitalize="off">
-        ${hint('A senha só deste número (cabeçalho <code>apikey</code>). Quem tem o token envia e configura só este número; dá para entrar no painel com ele. Vazio = o painel gera um.')}
-      </label>
-      <label class="field"><span>Número <span class="opt">(opcional)</span></span>
-        <input name="pairingPhone" placeholder="5511999990000" inputmode="tel">
-        ${hint('Preencha só se não der para ler QR (ex.: o painel está no mesmo celular). Você recebe um código de 8 letras para digitar no WhatsApp.')}
-      </label>
-      <button type="submit">Criar e conectar</button>
+      <div class="seg seg-wide" id="cf-modo" role="group" aria-label="Como conectar">
+        <button type="button" data-val="codigo" class="on">Código no celular</button>
+        <button type="button" data-val="qr">QR code</button>
+      </div>
+      <p class="hint" id="cf-hint"></p>
+      <button type="submit">Conectar</button>
     </form>`)
-  $('#create-form').addEventListener('submit', async e => {
+  const form = $('#create-form')
+  const paint = () => {
+    const d = phoneDigits(form.phone.value)
+    const nome = slugName(form.name.value)
+    $('#cf-phone').textContent = !d ? (modo === 'qr' ? 'Opcional com QR code.' : '') : phoneOk(d) ? phoneFmt(d) : 'Coloque o DDD e o número (com DDI, se não for do Brasil).'
+    $('#cf-phone').classList.toggle('bad-t', !!d && !phoneOk(d))
+    $('#cf-name').textContent = form.name.value && nome !== form.name.value ? `Fica "${nome}"` : form.name.value ? '' : 'Vazio, o painel escolhe um.'
+    $('#cf-hint').innerHTML = modo === 'codigo'
+      ? 'No celular: WhatsApp › <b>Aparelhos conectados</b> › Conectar aparelho › <b>Conectar com número de telefone</b> e digite o código que vai aparecer.'
+      : 'No celular: WhatsApp › <b>Aparelhos conectados</b> › Conectar aparelho e aponte a câmera para o QR que vai aparecer.'
+  }
+  form.addEventListener('input', paint)
+  $('#cf-modo').addEventListener('click', e => {
+    const b = e.target.closest('button[data-val]')
+    if (!b) return
+    modo = b.dataset.val
+    $$('#cf-modo button').forEach(x => x.classList.toggle('on', x === b))
+    paint()
+  })
+  paint()
+  if (matchMedia('(pointer: fine)').matches) form.phone.focus()
+  form.addEventListener('submit', async e => {
     e.preventDefault()
-    const f = new FormData(e.target)
-    const body = { name: f.get('name').trim(), token: f.get('token').trim() || undefined, pairingPhone: f.get('pairingPhone').trim() || undefined }
-    const btn = e.target.querySelector('button[type=submit]')
+    const d = phoneDigits(form.phone.value)
+    if (modo === 'codigo' && !phoneOk(d)) {
+      $('#cf-phone').textContent = 'Escreva o número para receber o código (ou use o QR code).'
+      $('#cf-phone').classList.add('bad-t')
+      form.phone.focus()
+      return
+    }
+    if (d && !phoneOk(d)) return form.phone.focus()
+    const name = slugName(form.name.value) || freeName(d ? `numero-${d.slice(-4)}` : `numero-${instances.length + 1}`)
+    const body = { name, pairingPhone: modo === 'codigo' ? d : undefined }
+    const btn = form.querySelector('button[type=submit]')
     btn.disabled = true
     try {
       await api('/instances', { method: 'POST', body })
       await refreshInstances()
       closeModal()
-      location.hash = href(body.name)
+      location.hash = href(name)
     } catch (err) {
       toast(err.message)
     } finally {
@@ -1904,7 +1956,7 @@ function renderGuide() {
       </ol>`],
     ['O que significa cada status', `<table>${Object.entries(STATUS).map(([k, s]) => `<tr><td><span class="status st-${k}">${s.label}</span></td><td>${s.desc}</td></tr>`).join('')}</table>`],
     ['O menu', `<table>
-        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: gráficos, a atividade mais recente, a saúde da automação e um cartão por número (toque para ver as métricas dele). O botão <b>Atualizar</b> da barra de cima instala a versão nova do painel num toque (a versão e o webhook do Portainer ficam em Ajustes).</td></tr>
+        <tr><td><b>Início</b></td><td>Tudo o que está acontecendo: números do dia, gráficos (ofertas por dia, horário das postagens e o que aconteceu com as ofertas), a atividade mais recente e um cartão por número (toque para ver as métricas dele). O cartão <b>Versão</b> mostra a versão instalada e a publicada; quando sai uma nova, <b>Atualizar agora</b> instala num toque.</td></tr>
         <tr><td><b>Ofertas</b></td><td>Tudo o que foi capturado, com loja, grupo, número, links e status. Postar agora, descartar e voltar para a fila. Em <b>Fila</b>, cada número tem a sua: sai na ordem em que as ofertas chegaram dos grupos, você escolhe a próxima, exclui e define se ela zera todo dia ou a cada tantos dias.</td></tr>
         <tr><td><b>Números</b></td><td>Só a conexão: QR code, conectado ou não, pausar, deslogar e excluir.</td></tr>
         <tr><td><b>Automação</b></td><td>Tudo do número escolhido no topo: envio, ritmo e horário, grupos acompanhados, status do WhatsApp e comportamento. Valem para todos: contas de afiliado (Shopee, Amazon e Mercado Livre, com os cookies), textos por IA e alertas. Tudo salva sozinho.</td></tr>
@@ -2008,7 +2060,6 @@ function renderSettings() {
       </tbody></table>
       ${i.humanize ? antiBanTable(i) : ''}
       ${hint('Estes valores vêm das variáveis de ambiente da stack; mude lá e reinicie o serviço.')}</div>` : ''}
-    ${isAdmin() ? '<div id="set-upd"></div>' : ''}
     <div class="set"><div class="set-head"><b>Sessão</b><button type="button" class="danger small" id="btn-logout-panel">Sair do painel</button></div>
       ${hint('Sai deste aparelho. Os números e a automação continuam funcionando no servidor.')}</div>
     <button type="button" class="ghost" id="prefs-reset">Voltar ao padrão</button>
@@ -2031,10 +2082,6 @@ function renderSettings() {
   $('#hints-toggle').addEventListener('change', e => savePrefs({ hints: e.target.checked }))
   $('#hat-toggle').addEventListener('change', e => { savePrefs({ hat: e.target.checked }); paintNav(); markNav() })
   $('#btn-logout-panel').addEventListener('click', logoutPanel)
-  if ($('#set-upd')) {
-    $('#set-upd').replaceWith(updateCard())
-    paintUpdate()
-  }
   $('#prefs-reset').addEventListener('click', () => { savePrefs({ ...DEFAULT_PREFS }); renderSettings() })
 }
 

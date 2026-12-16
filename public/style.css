@@ -55,7 +55,7 @@ html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; overscroll-behavior-y: none; }
 a { color: inherit; text-decoration: none; }
-.hint a, .momo-say a, .note a, .warn-box a, .muted a, .h-row small a, .kpi span a { color: var(--accent); font-weight: 550; }
+.hint a, .momo-say a, .note a, .warn-box a, .muted a, .upd-strip small a, .kpi span a { color: var(--accent); font-weight: 550; }
 code { font: .86em var(--mono); background: var(--surface-2); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
 pre { font: 12px/1.55 var(--mono); background: var(--surface-2); padding: 12px 14px; border-radius: 12px; overflow: auto; margin: 6px 0 0; }
 h1, h2, h3 { margin: 0; line-height: 1.25; font-weight: 650; letter-spacing: -.02em; } h1 { font-size: 26px; } h2 { font-size: 18px; } h3 { font-size: 15px; }
@@ -656,14 +656,6 @@ details.adv[open] > summary { margin-bottom: 14px; }
 .role { font-size: 10.5px; font-weight: 650; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
 .role.r-postador { background: var(--violet-soft); color: var(--violet); }
 .role.r-leitor { background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; }
-.health { display: flex; flex-direction: column; gap: 12px; }
-.h-row { display: flex; gap: 10px; align-items: flex-start; }
-.h-row > i { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 15%, transparent); }
-.h-aviso > i { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 15%, transparent); }
-.h-erro > i { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent); }
-.h-row span { display: flex; flex-direction: column; min-width: 0; }
-.h-row b { font-size: 13px; font-weight: 550; }
-.h-row small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .num-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--gap); }
 .ncard { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; transition: border-color .15s; }
 .ncard:hover { border-color: var(--border-2); }
@@ -689,6 +681,8 @@ details.adv[open] > summary { margin-bottom: 14px; }
 .rank-row b { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-row small { font-size: 11.5px; }
 .rank-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+a.rank-row { color: inherit; border-radius: 10px; margin: -4px -6px; padding: 4px 6px; }
+a.rank-row:hover { background: var(--surface-2); }
 .rank-bar { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
 .rank-bar i { display: block; height: 100%; background: var(--violet); border-radius: inherit; }
 .offers { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -764,9 +758,6 @@ details.adv[open] > summary { margin-bottom: 14px; }
 .top-upd.has-new { color: var(--violet); }
 .top-upd.has-new::after { content: ''; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--violet); }
 .dot-new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--violet); margin-left: 4px; vertical-align: middle; }
-#atualizar { scroll-margin-top: 16px; }
-#upd-body { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
-#upd-form input { flex: 1 1 260px; }
 #login-pass { display: flex; flex-direction: column; gap: 10px; }
 #login-pass[hidden] { display: none; }
 .login form button.link { min-height: 0; background: none; border: 0; color: var(--muted); font-size: 12.5px; padding: 4px; text-decoration: underline; text-underline-offset: 3px; box-shadow: none; }
@@ -928,20 +919,50 @@ a.link-card-big { gap: 10px; transition: border-color .15s; }
 /* ---------- Início: duas colunas que crescem cada uma no seu ritmo (sem buracos entre os cartões) ---------- */
 .ov-cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .ov-main, .ov-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.ov-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.ov-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .ov-cols .card { gap: 12px; padding: 18px 20px; }
 .ov-cols .num-grid { gap: 12px; }
 .ov-cols .section-title { margin-top: 2px; }
-.health-ok summary { font-size: 12.5px; color: var(--muted); cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
-.health-ok summary::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.health-ok[open] summary { margin-bottom: 10px; }
-.health:empty { display: none; }
+.kpis.k6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.kpis.k6 .kpi { padding: 16px 18px 14px; }
+.kpis.k6 .kpi b { font-size: 24px; }
+#ov-upd:empty, .ov-side:empty { display: none; }
+.upd-strip { display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 12px; border-radius: var(--radius); background: var(--violet-soft); border: 1px solid color-mix(in srgb, var(--violet) 22%, transparent); }
+.upd-strip .upd-ico { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--surface); color: var(--violet); }
+.upd-strip .upd-ico svg { width: 18px; height: 18px; }
+.upd-strip .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.upd-strip b { font-size: 14px; font-weight: 650; }
+.upd-strip small { font-size: 12.5px; color: var(--muted); }
+.upd-strip button { flex: none; }
+#ov-ver .mini-kv small { font-weight: 400; margin-left: 4px; }
+#ov-ver .row-end { margin-top: 2px; }
+.ov-meta { font-size: 12.5px; }
+@media (max-width: 1280px) {
+  .kpis.k6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpis.k6 .kpi:nth-child(4) { border-left: 0; }
+  .kpis.k6 .kpi:nth-child(n+4) { border-top: 1px solid var(--border); }
+}
 @media (max-width: 1100px) {
   .ov-cols { grid-template-columns: minmax(0, 1fr); }
+  .ov-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+}
+@media (max-width: 900px) {
+  .kpis.k6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpis.k6 .kpi:nth-child(3) { border-left: 1px solid var(--border); border-top: 0; }
+  .kpis.k6 .kpi:nth-child(4) { border-left: 0; }
+  .kpis.k6 .kpi:nth-child(n+4) { border-top: 1px solid var(--border); }
 }
 @media (max-width: 767px) {
   .ov-pair { grid-template-columns: minmax(0, 1fr); }
   .ov-cols, .ov-main, .ov-side, .ov-pair { gap: 12px; }
+  .kpis.k6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis.k6 .kpi { padding: 13px 14px 12px; }
+  .kpis.k6 .kpi b { font-size: 21px; }
+  .kpis.k6 .kpi:nth-child(odd) { border-left: 0; }
+  .kpis.k6 .kpi:nth-child(even) { border-left: 1px solid var(--border); }
+  .kpis.k6 .kpi:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .upd-strip { flex-wrap: wrap; }
+  .upd-strip button { width: 100%; }
 }
 
 /* ---------- Número no topo: cartão que troca o número de todas as telas ---------- */
@@ -1220,3 +1241,11 @@ select { scroll-margin-top: calc(72px + var(--safe-top)); }
   .rz-membro { flex-wrap: wrap; }
   .rz-acts { width: 100%; justify-content: flex-start; padding-left: 32px; }
 }
+
+/* ---------- Novo número: telefone, nome e como conectar ---------- */
+.create { display: flex; flex-direction: column; gap: 16px; }
+.create input[name=phone] { font-size: 18px; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.field-msg { font-size: 12px; color: var(--muted); min-height: 16px; }
+.field-msg:empty { display: none; }
+.create .hint { margin: -4px 0 0; }
+.create button[type=submit] { width: 100%; }
