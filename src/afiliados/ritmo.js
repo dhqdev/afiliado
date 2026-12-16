@@ -16,6 +16,20 @@ export const PICOS = [
   { nome: 'noite', de: '20:00', ate: '21:30' }
 ]
 
+// número recém-pareado: teto de posts por dia nos primeiros 7 dias (dia 1, dia 2...). Número novo postando no volume
+// cheio logo de cara é um dos sinais mais fortes de robô/spam; o teto sobe aos poucos e some no 8º dia.
+export const AQUECIMENTO = [15, 25, 35, 50, 65, 80, 100]
+
+/** Aquecimento do número pareado em pareadoEm (ms): { dia (1-7), teto } ou null (já aquecido ou sem a data). */
+export function aquecimento(pareadoEm, agora = Date.now(), tz = 'America/Sao_Paulo') {
+  if (!pareadoEm || pareadoEm > agora) return null
+  const d0 = localClock(pareadoEm, tz).dia
+  const d1 = localClock(agora, tz).dia
+  const dias = Math.round((Date.parse(`${d1}T12:00:00Z`) - Date.parse(`${d0}T12:00:00Z`)) / 86_400_000)
+  if (dias < 0 || dias >= AQUECIMENTO.length) return null
+  return { dia: dias + 1, teto: AQUECIMENTO[dias] }
+}
+
 // menor intervalo entre dois posts quando o número está atrás da meta do dia (minutos)
 export const INTERVALO_MINIMO = 2
 
@@ -120,8 +134,18 @@ export function decideStatus({ agora = Date.now(), cfg = {}, estado = {}, tz = '
  * estado: { enviadosHoje, ultimoMs } (do banco), temFila: há oferta pronta.
  * Devolve { postar, motivo, proximoEm (ms ou null), faixa, intervalo, R }.
  */
-export function decide({ agora = Date.now(), cfg = {}, estado = {}, temFila = true, tz = 'America/Sao_Paulo', random = Math.random }) {
+export function decide({ agora = Date.now(), cfg = {}, estado = {}, temFila = true, tz = 'America/Sao_Paulo', random = Math.random, teto = null }) {
   const R = resolveRitmo(cfg)
+  // aquecimento: menos posts no dia, espalhados pela janela inteira (os intervalos crescem na mesma proporção)
+  if (teto && teto < R.postsPorDia) {
+    const espaco = Math.max(1, (hm(R.horaFim) - hm(R.horaInicio)) / teto)
+    R.postsPorDia = teto
+    R.intervaloMin = Math.max(R.intervaloMin, Math.round(espaco * 0.75))
+    R.intervaloMax = Math.max(R.intervaloMax, Math.round(espaco * 1.25))
+    R.picoMin = Math.max(R.picoMin, Math.round(espaco * 0.5))
+    R.picoMax = Math.max(R.picoMax, Math.round(espaco * 0.9))
+    R.aquecendo = true
+  }
   const { minutos } = localClock(agora, tz)
   const enviadosHoje = Number(estado.enviadosHoje) || 0
   const ultimoMs = Number(estado.ultimoMs) || 0
@@ -141,7 +165,7 @@ export function decide({ agora = Date.now(), cfg = {}, estado = {}, temFila = tr
   const minutosRestantes = hm(R.horaFim) - Math.max(desde, hm(R.horaInicio))
   const necessario = restantes > 0 && minutosRestantes > 0 ? minutosRestantes / restantes : Infinity
   // só no personalizado: nos prontos o número do dia já cabe na janela, e o cauteloso tem que continuar cauteloso
-  const atrasado = R.modo === 'personalizado' && intervalo > necessario
+  const atrasado = R.modo === 'personalizado' && !R.aquecendo && intervalo > necessario
   if (atrasado) intervalo = Math.max(INTERVALO_MINIMO, sorteioEstavel(ultimoMs + 31_337, necessario * 0.7, necessario))
   const libera = ultimoMs ? ultimoMs + intervalo * 60_000 : 0
   if (agora < libera) return { ...base, postar: false, motivo: 'intervalo', proximoEm: libera, faixa: faixa.nome, intervalo, atrasado }

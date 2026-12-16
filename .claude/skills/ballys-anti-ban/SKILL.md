@@ -17,6 +17,12 @@ O Baileys não é oficial. O WhatsApp derruba ou bane números cujo comportament
 
 Antes de afirmar que algo já existe, confira o código atual: outra frente de trabalho pode ter adicionado presença e atrasos depois desta skill.
 
+## Plataforma de afiliados (posts nos grupos)
+
+- `src/afiliados/ritmo.js`: `decide()` (intervalos sorteados, picos, pulo de 10%) e `aquecimento(pareadoEm)`: número pareado há menos de 7 dias tem teto `AQUECIMENTO` (15, 25... 100) por dia, passado como `teto` ao `decide()`, que estica os intervalos. A data vem de `instances.pareado_em` (gravada no `isNewLogin` do `connection.update`). Desligável por número (`aquecimento: false`). Sem status nos 3 primeiros dias (`fluxo.js`, gatilho do status).
+- `src/afiliados/rodizio.js`: troca automática porque o da vez foi bloqueado ou deslogado deixa o grupo num respiro de 25 a 45 min (`respiroAte`) antes do primeiro post do reserva.
+- Formato `botoes` (mensagem interativa com nó `biz` em conta comum) é o mais arriscado; o padrão é `cartao`.
+
 ## Ritmo por instância (o que o código faz)
 
 - `src/humanizer.js`: `PACE_PRESETS` (`rapido`, `natural`, `calmo`), `TIMING_FIELDS`, `normalizeTiming` (corta valores absurdos), `effectiveTiming(config.humanize, settings)` (ambiente < ritmo < `settings.timing`), `readingDuration` (letras não lidas ÷ velocidade, até 8 s) e `typingPlan` (acima de 5 s, digitando/pausa/digitando).

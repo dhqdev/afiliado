@@ -737,7 +737,7 @@ function secEnvio(inst, pane) {
             <select name="grupoDestino" id="au-group"><option value="${esc(c.grupoDestino)}">${esc(c.grupoDestino || 'Escolha…')}</option></select>
             ${hint('Onde as ofertas deste número são postadas. Ele precisa estar no grupo (e ser admin, se só admins postam). Cada número tem o seu grupo.')}</label>
           <label class="field"><span>Como posta</span><select name="postFormato">
-            ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['botoes', 'Foto com botões Abrir e Copiar (só aparece no WhatsApp Web)'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            ${[['cartao', 'Cartão do link, igual aos grupos grandes'], ['botoes', 'Foto com botões Abrir e Copiar (só no WhatsApp Web; fora do padrão, mais risco de bloqueio)'], ['original', 'Foto com a legenda como veio']].map(([v, l]) => `<option value="${v}" ${(c.postFormato || 'cartao') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
             ${hint('Cartão: o texto 🛒 nome, ❌ ~De~, 💸 *Por* e o link, com a prévia do link (foto, nome e preço). Botões: a foto com os botões "Abrir Mercado Livre" e "Clique para Copiar", mas o WhatsApp do celular não mostra mensagem com botões mandada por número comum, só o WhatsApp Web. Foto com a legenda: o link vai sem prévia, porque o WhatsApp não mostra prévia em legenda de foto.')}</label>
           <label class="field"><span>Foto do post</span><select name="fotoOrigem">
             ${[['original', 'A que veio no grupo (igual a reencaminhar)'], ['loja', 'Da loja (Mercado Livre, Shopee, Amazon)']].map(([v, l]) => `<option value="${v}" ${(c.fotoOrigem || 'original') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -858,6 +858,9 @@ function secRitmo(inst, pane) {
         ${num('idadeMaximaHoras', 'Idade máxima da oferta (horas)', 'Ofertas mais velhas não são postadas (costumam ter acabado).')}
         <p class="note" id="au-next"></p>
       </div>
+      <div class="card">
+        ${toggleRow('aquecimento', 'Aquecer número novo', 'Nos 7 dias depois de ler o QR (ou digitar o código), o número posta menos (15 no 1º dia, 25 no 2º... até o ritmo escolhido) e não posta status nos 3 primeiros. Número novo postando no volume cheio é um dos sinais mais fortes de robô.', c.aquecimento !== false)}
+      </div>
     </form>`
   const form = $('#au-form')
   $('#au-ritmo').addEventListener('change', e => {
@@ -866,7 +869,7 @@ function secRitmo(inst, pane) {
   })
   const next = () => api(`/afiliados/ritmo?numero=${enc(inst.name)}`).then(r => {
     const el = $('#au-next')
-    if (el) el.innerHTML = `Hoje: <b>${fmtNum(r.enviadosHoje)}</b> de ${fmtNum(r.postsPorDia)} posts. ${r.proximoEm ? `Próximo ${relTime(r.proximoEm, { future: true })} (${clock(r.proximoEm)}).` : esc(r.motivo || '')}`
+    if (el) el.innerHTML = `Hoje: <b>${fmtNum(r.enviadosHoje)}</b> de ${fmtNum(r.postsPorDia)} posts${r.aquecimento ? ` (aquecendo: dia ${r.aquecimento.dia} de 7)` : ''}. ${r.proximoEm ? `Próximo ${relTime(r.proximoEm, { future: true })} (${clock(r.proximoEm)}).` : esc(r.motivo || '')}`
   }).catch(() => {})
   next()
   autoSave(form, async names => {

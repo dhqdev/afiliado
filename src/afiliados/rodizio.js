@@ -143,6 +143,16 @@ export class Rodizio {
     return st && st.ativo && st.numeros.length ? st : null
   }
 
+  /**
+   * Até quando o grupo respira depois de uma troca por bloqueio (ms) ou 0. O número que acabou de assumir não
+   * continua no mesmo compasso do que foi bloqueado: se o bloqueio veio de denúncias no grupo, postar na hora com
+   * o reserva é o jeito mais rápido de perder os dois.
+   */
+  respiroAte(automation, now = Date.now()) {
+    const st = this.grupos.get(automation)
+    return st?.respiroAte && st.respiroAte > now ? st.respiroAte : 0
+  }
+
   /** Em qual rodízio o número está (nome da automação) ou null. */
   grupoDoNumero(numero) {
     for (const st of this.grupos.values()) if (st.numeros.includes(numero)) return st.automation
@@ -310,10 +320,14 @@ export class Rodizio {
       const de = st.atual
       const espera = saude.imediato ? '' : ` há ${Math.round((now - st.problemaDesde) / 60_000)} min`
       const motivo = `${de} ${saude.motivo}${espera}`
+      const velho = this.manager.get(de)
+      // bloqueado ou deslogado pelo WhatsApp: o reserva espera de 25 a 45 min antes do primeiro post
+      const respiro = velho && (velho.bloqueado || velho.status === 'logged_out') ? Math.round(25 + Math.random() * 20) : 0
       await this.definir(st, d.para)
-      await this.log(st.automation, d.para, 'troca', `${de} → ${d.para}: ${motivo}`)
-      logger.warn({ grupo: st.automation, de, para: d.para, motivo }, 'rodízio: trocou o número que posta')
-      this.alerta(st, `🔁 *Rodízio · troca automática*\nSaiu: *${de}* (${saude.motivo}${espera})\nAgora posta: *${d.para}*`)
+      st.respiroAte = respiro ? now + respiro * 60_000 : 0
+      await this.log(st.automation, d.para, 'troca', `${de} → ${d.para}: ${motivo}${respiro ? ` · primeiro post daqui a ${respiro} min` : ''}`)
+      logger.warn({ grupo: st.automation, de, para: d.para, motivo, respiroMin: respiro }, 'rodízio: trocou o número que posta')
+      this.alerta(st, `🔁 *Rodízio · troca automática*\nSaiu: *${de}* (${saude.motivo}${espera})\nAgora posta: *${d.para}*${respiro ? `\nPrimeiro post daqui a ${respiro} min, para não seguir no mesmo compasso.` : ''}`)
     }
   }
 

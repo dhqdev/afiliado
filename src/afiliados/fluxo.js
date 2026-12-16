@@ -138,7 +138,7 @@ export const NODE_TYPES = {
     desc: 'Posta a oferta no grupo de destino.',
     params: [
       { key: 'grupoDestino', kind: 'grupo', label: 'Grupo de destino', bind: true },
-      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'botoes', l: 'Foto com botões Abrir e Copiar (só aparece no WhatsApp Web)' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
+      { key: 'postFormato', kind: 'select', label: 'Como posta', bind: true, options: [{ v: 'cartao', l: 'Cartão do link, igual aos grupos grandes' }, { v: 'botoes', l: 'Foto com botões Abrir e Copiar (só no WhatsApp Web; fora do padrão, mais risco de bloqueio)' }, { v: 'original', l: 'Foto com a legenda como veio' }] },
       { key: 'fotoOrigem', kind: 'select', label: 'Foto do post', bind: true, options: [{ v: 'original', l: 'A que veio no grupo (igual a reencaminhar)' }, { v: 'loja', l: 'Da loja (Mercado Livre, Shopee, Amazon)' }] },
       { key: 'marcaTexto', kind: 'text', label: 'Sua marca na foto', bind: true, hint: 'Escrita por cima do @ do grupo de onde a oferta veio (ex.: @achadostekvo). Vazio = a foto vai como veio.', when: { fotoOrigem: 'original' } }
     ]
@@ -632,7 +632,10 @@ export class FlowEngine {
         if (af.sendBlocker(a)) break
         // pulou a vez: espera os 2 min de verdade (sem isso, a sonda do minuto seguinte sorteia de novo e o pulo some)
         if (now < (a.puloAte || 0)) break
-        const d = decide({ agora: now, cfg: a.cfg, estado: await af.ritmoState(a), temFila: (await af.readyCount(a)) > 0, tz: af.tz })
+        // o rodízio acabou de trocar um número bloqueado: o próximo respira antes do primeiro post
+        if (af.rodizio?.respiroAte?.(a.name, now)) break
+        const { estado, aq } = await af.ritmoComAquecimento(a, now)
+        const d = decide({ agora: now, cfg: a.cfg, estado, temFila: (await af.readyCount(a)) > 0, tz: af.tz, teto: aq?.teto })
         a.lastDecision = { postar: d.postar, motivo: d.motivo, em: new Date(now) }
         if (d.motivo === 'pulou a vez') a.puloAte = d.proximoEm
         if (!d.postar) continue
@@ -645,6 +648,8 @@ export class FlowEngine {
     }
     for (const t of this.triggers(a, 'gatilho.status')) {
       if (a.statusBusy || af.sendBlocker(a)) break
+      // número novo: nada de status nos 3 primeiros dias (status para a lista de contatos pesa mais que post no grupo)
+      if ((af.aquecimentoDe(a, now)?.dia || 99) <= 3 || af.rodizio?.respiroAte?.(a.name, now)) break
       const d = decideStatus({ agora: now, cfg: a.cfg, estado: await af.statusState(a), tz: af.tz })
       if (!d.postar) continue
       a.statusBusy = true

@@ -34,6 +34,16 @@ Em **Ajustar os tempos à mão** (ou `timing` nas configurações) dá para troc
 - **Ver status dos contatos** (`readStatus`): marca como visto entre 4 e 45 s depois do status chegar, como quem passa pelos stories, nunca na hora.
 - **Postar status** (`statusEnabled`, desligado por padrão): cada status vai para a lista de contatos (até `STATUS_MAX_RECIPIENTS`), passa pela fila e pelo limite de ritmo como uma mensagem. Poste poucos por dia e varie o conteúdo.
 
+## Postagem de ofertas nos grupos
+
+Os posts da plataforma passam pela mesma fila, limite e "digitando..." de qualquer envio, e mais isto:
+
+- **Ritmo de pessoa.** Intervalos sorteados (mais curtos no almoço e à noite), 10% de chance de pular a vez e só dentro do horário do número. O padrão é **Cauteloso** (40 por dia); suba para Normal ou Acelerado só com o número já aquecido.
+- **Aquecimento do número novo** (Automação › Ritmo e horário, ligado por padrão). Nos 7 dias depois de ler o QR ou digitar o código, o número posta no máximo 15, 25, 35, 50, 65, 80 e 100 posts (do 1º ao 7º dia, sem passar do ritmo escolhido), com os intervalos esticados para o dia inteiro, e não posta status nos 3 primeiros dias. Vale para números pareados a partir desta versão.
+- **Respiro no rodízio.** Quando o número da vez é bloqueado ou deslogado pelo WhatsApp, o próximo da fila assume, mas só faz o primeiro post depois de 25 a 45 min. Se o bloqueio veio de denúncias no grupo, seguir no mesmo compasso com o reserva derruba os dois. O alerta e o histórico do rodízio mostram o respiro.
+- **Formato do post.** O **Cartão do link** (padrão) é uma mensagem comum. **Foto com botões** usa uma mensagem interativa que conta comum não manda pelo WhatsApp oficial: funciona, mas é fora do padrão e aumenta o risco. Use com moderação.
+- **Status.** Prefira o status do grupo (padrão). O status pessoal vai para a lista de contatos (até `STATUS_MAX_RECIPIENTS`): mantenha poucos por dia.
+
 ## Contatos novos
 
 Mandar a primeira mensagem para quem nunca falou com o número é o maior risco. Por isso há um teto diário por conexão: `NEW_CONTACTS_PER_DAY` (padrão 30). "Já conversou" = existe alguma mensagem com esse contato no banco (precisa de `STORE_MESSAGES=true`). Passou do teto, a API responde `429` até o dia seguinte. Use `0` para desligar, por sua conta.

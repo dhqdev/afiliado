@@ -17,7 +17,7 @@ import { Captacao } from './captacao.js'
 import { Rodizio } from './rodizio.js'
 import { FlowEngine, flowView, normalizeFlow, presetFlow } from './fluxo.js'
 import { MODELO_PADRAO } from './ia.js'
-import { MODOS_RITMO, decide, decideStatus, localClock } from './ritmo.js'
+import { MODOS_RITMO, aquecimento, decide, decideStatus, localClock } from './ritmo.js'
 import { STATUS_CORES, STATUS_FORMATOS, baixaImagem, descricaoDaLegenda, layoutOferta, linkDoStatus, proximaCor, textoDoStatus, tituloDaLegenda } from './status-link.js'
 
 // toda escrita nas ofertas e no histórico do fluxo avisa o painel na hora (Ofertas e Início se atualizam sozinhos)
@@ -111,12 +111,14 @@ export const AUTO_DEFAULT = {
   // ordem da fila: captura = na ordem em que chegaram dos grupos (a mais antiga sai primeiro); recentes = a mais nova primeiro
   ordemFila: 'captura',
   // de quantos em quantos dias as ofertas do número são apagadas; 1 = todo dia à meia-noite (a fila começa do zero a cada dia)
-  limpezaDias: 1
+  limpezaDias: 1,
+  // número recém-pareado posta menos nos primeiros 7 dias (15, 25, 35... posts) e não posta status nos 3 primeiros
+  aquecimento: true
 }
 
 const SECRET_KEYS = ['shopeeAppSecret', 'openrouterKey']
 const NUM_KEYS = ['postsPorDia', 'intervaloMin', 'intervaloMax', 'picoMin', 'picoMax', 'idadeMaximaHoras', 'statusPorDia', 'limpezaDias']
-const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo']
+const BOOL_KEYS = ['ativo', 'envioPausado', 'statusAtivo', 'aquecimento']
 
 /** Junta o que veio do painel com a configuração atual: só chaves conhecidas, tipos corrigidos. */
 export function normalizeConfig(input = {}, current = CONFIG_DEFAULT, defaults = CONFIG_DEFAULT) {
@@ -913,6 +915,29 @@ export class Afiliados {
     return { enviadosHoje: rows[0].hoje, ultimoMs: rows[0].ultimo ? new Date(rows[0].ultimo).getTime() : 0 }
   }
 
+  /** Aquecimento do número que posta agora: { dia, teto } nos 7 primeiros dias depois de pareado, ou null. */
+  aquecimentoDe(a, now = Date.now()) {
+    if (!a || a.cfg.aquecimento === false) return null
+    return aquecimento(this.manager.get(this.posterOf(a))?.pareadoEm, now, this.tz)
+  }
+
+  /**
+   * Estado do ritmo considerando o aquecimento: número novo conta só os posts dele no dia (no rodízio, o que o
+   * anterior postou não gasta a cota de quem acabou de chegar) e decide com o teto do dia.
+   */
+  async ritmoComAquecimento(a, now = Date.now()) {
+    const estado = await this.ritmoState(a)
+    const aq = this.aquecimentoDe(a, now)
+    if (!aq) return { estado, aq: null }
+    const { rows } = await query(
+      `SELECT count(*)::int AS n FROM aff_offers
+       WHERE claimed_at IS NOT NULL AND status IN ('postando', 'enviada', 'erro_envio') AND COALESCE(posted_by, sent_instance) = $2
+         AND (claimed_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date`,
+      [this.tz, this.posterOf(a)]
+    )
+    return { estado: { ...estado, enviadosHoje: rows[0].n }, aq: { ...aq, feitos: rows[0].n } }
+  }
+
   async readyCount(a) {
     const params = [a ? a.cfg.idadeMaximaHoras : 12]
     if (a) params.push(a.name)
@@ -948,12 +973,20 @@ export class Afiliados {
   /** Estado do ritmo sem efeito colateral (para o painel mostrar o próximo post). */
   async preview(a, now = Date.now()) {
     if (!a) return { modo: AUTO_DEFAULT.ritmo, motivo: this.sendBlocker(null), bloqueado: true, enviadosHoje: 0, postsPorDia: AUTO_DEFAULT.postsPorDia, horaInicio: AUTO_DEFAULT.horaInicio, horaFim: AUTO_DEFAULT.horaFim }
-    const estado = await this.ritmoState(a)
+    const { estado, aq } = await this.ritmoComAquecimento(a, now)
     const temFila = (await this.readyCount(a)) > 0
-    const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz, random: () => 1 })
+    const d = decide({ agora: now, cfg: a.cfg, estado, temFila, tz: this.tz, random: () => 1, teto: aq?.teto })
     const bloqueio = this.sendBlocker(a)
     const semGatilho = !a.flow.nodes.some(n => n.type === 'gatilho.ritmo' && !n.off)
+    // rodízio acabou de trocar um número bloqueado: o próximo espera um pouco antes do primeiro post
+    const respiro = this.rodizio?.respiroAte?.(a.name, now) || 0
+    if (respiro && !bloqueio && !semGatilho && (!d.proximoEm || d.proximoEm < respiro)) {
+      d.motivo = 'respiro depois da troca do rodízio'
+      d.proximoEm = respiro
+    }
+    if (aq && d.motivo === 'limite do dia') d.motivo = `número novo aquecendo (dia ${aq.dia} de 7: até ${aq.teto} posts)`
     return {
+      aquecimento: aq ? { dia: aq.dia, teto: aq.teto } : null,
       numero: a.name,
       motor: a.engine,
       modo: d.R.modo,

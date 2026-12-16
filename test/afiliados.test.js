@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { confereCookie, lojaKey, validadeMercadoLivre } from '../src/afiliados/cookies.js'
-import { decide, decideStatus, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
+import { AQUECIMENTO, aquecimento, decide, decideStatus, localClock, resolveRitmo, sorteioEstavel } from '../src/afiliados/ritmo.js'
 import { AUTO_DEFAULT, CONFIG_DEFAULT, filaOrderSql, normalizeConfig, offerInput, publicConfig } from '../src/afiliados/service.js'
 
 const TZ = 'America/Sao_Paulo'
@@ -68,6 +68,28 @@ test('ritmo personalizado: encurta o intervalo para chegar na meta do dia, sem p
   const emDia = decide({ agora: QUINZE_HORAS + 60_000, cfg, estado: { ultimoMs, enviadosHoje: 120 }, tz: TZ, random: nunca })
   assert.equal(emDia.atrasado, false)
   assert.ok(emDia.intervalo >= 5 && emDia.intervalo <= 9)
+})
+
+test('aquecimento: número recém-pareado tem teto que sobe por dia e some no 8º dia', () => {
+  assert.equal(aquecimento(null, QUINZE_HORAS, TZ), null)
+  assert.deepEqual(aquecimento(QUINZE_HORAS - 3600_000, QUINZE_HORAS, TZ), { dia: 1, teto: AQUECIMENTO[0] })
+  assert.deepEqual(aquecimento(QUINZE_HORAS - 2 * 86_400_000, QUINZE_HORAS, TZ), { dia: 3, teto: AQUECIMENTO[2] })
+  assert.equal(aquecimento(QUINZE_HORAS - 7 * 86_400_000, QUINZE_HORAS, TZ), null)
+  // pareado às 23:50 conta como dia 1; às 00:10 do dia seguinte já é o dia 2 (dia do calendário local)
+  const meiaNoite = Date.UTC(2026, 10, 6, 3, 0)
+  assert.equal(aquecimento(meiaNoite - 10 * 60_000, meiaNoite + 10 * 60_000, TZ).dia, 2)
+})
+
+test('ritmo com teto do aquecimento: limite do dia menor e intervalos mais longos', () => {
+  const cfg = { ritmo: 'normal' }
+  const d = decide({ agora: QUINZE_HORAS, cfg, estado: { enviadosHoje: 15, ultimoMs: QUINZE_HORAS - 3600_000 }, tz: TZ, random: nunca, teto: 15 })
+  assert.equal(d.motivo, 'limite do dia')
+  assert.equal(d.R.postsPorDia, 15)
+  const e = decide({ agora: QUINZE_HORAS, cfg, estado: { enviadosHoje: 3, ultimoMs: QUINZE_HORAS - 60_000 }, tz: TZ, random: nunca, teto: 15 })
+  // janela de 15h30 para 15 posts: ~62 min de espaço, bem acima dos 13 a 27 do normal
+  assert.ok(e.intervalo >= 46, `intervalo ${e.intervalo}`)
+  // teto acima da meta não muda nada
+  assert.equal(decide({ agora: QUINZE_HORAS, cfg, estado: {}, tz: TZ, teto: 500 }).R.postsPorDia, 60)
 })
 
 test('ritmo: horário de pico usa a faixa curta', () => {

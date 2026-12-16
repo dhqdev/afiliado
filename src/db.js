@@ -392,6 +392,10 @@ const migrations = [
   ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueado_ate TIMESTAMPTZ;
   ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueado_em TIMESTAMPTZ;
   ALTER TABLE instances ADD COLUMN IF NOT EXISTS bloqueios INTEGER NOT NULL DEFAULT 0;
+  `,
+  // 21: quando o número foi pareado (QR ou código): número novo posta menos nos primeiros dias (aquecimento)
+  `
+  ALTER TABLE instances ADD COLUMN IF NOT EXISTS pareado_em TIMESTAMPTZ;
   `
 ]
 

@@ -176,6 +176,8 @@ export class Instance {
     this.opening = null
     // bloqueio do WhatsApp (403): até quando esperar para tentar de novo, quando foi o último e quantos seguidos
     this.bloqueadoAte = row.bloqueado_ate ? new Date(row.bloqueado_ate).getTime() : null
+    // pareado agora (QR ou código): o ritmo de ofertas começa devagar nos primeiros dias (src/afiliados/ritmo.js)
+    this.pareadoEm = row.pareado_em ? new Date(row.pareado_em).getTime() : null
     this.bloqueadoEm = row.bloqueado_em ? new Date(row.bloqueado_em).getTime() : null
     this.bloqueios = row.bloqueios || 0
     this.bloqueioTimer = null
@@ -451,6 +453,10 @@ export class Instance {
   async onConnectionUpdate(sock, state, update, pairingPhone) {
     const { connection, lastDisconnect, qr } = update
     if (qr || connection === 'open' || connection === 'close') clearTimeout(this.openTimer)
+    if (update.isNewLogin) {
+      this.pareadoEm = Date.now()
+      this.save({ pareado_em: new Date(this.pareadoEm) }).catch(err => logger.warn({ err: err.message, instance: this.name }, 'falha ao gravar a data do pareamento'))
+    }
 
     if (qr) {
       this.qrAttempts++
