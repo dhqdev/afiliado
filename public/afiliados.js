@@ -637,9 +637,6 @@ const AUTO_SECTIONS = [
     ]
   }
 ]
-// cliente do white label: sem webhook e WebSocket (são da plataforma)
-const SO_DONO = ['webhook', 'websocket']
-const autoSections = () => (isAdmin() ? AUTO_SECTIONS : AUTO_SECTIONS.map(g => ({ ...g, items: g.items.filter(i => !SO_DONO.includes(i[0])) })).filter(g => g.items.length))
 const NUMBER_SECS = ['envio', 'fluxo', 'ritmo', 'grupos', 'captacao', 'status', 'busca', 'comportamento', 'webhook', 'websocket']
 const SAVED_MSG = 'Salvo'
 
@@ -654,14 +651,13 @@ async function renderAutomation(prev) {
     title: 'Automação',
     desc: 'Tudo do número escolhido no topo: cada número posta no grupo dele, no ritmo dele. Salva sozinho.',
     base: '#/automacao',
-    sections: autoSections(),
+    sections: AUTO_SECTIONS,
     sec: route.sec,
     prev
   })
   if (!ws) return
   if (ws.key === 'fluxo') return location.replace('#/fluxo')
   if (NUMBER_SECS.includes(ws.key) && !inst) return noNumber(ws.pane)
-  if (!isAdmin() && SO_DONO.includes(ws.key)) return location.replace('#/automacao/envio')
   await (AUTO_RENDER[ws.key] || AUTO_RENDER.envio)(inst, ws.pane, cfg)
 }
 

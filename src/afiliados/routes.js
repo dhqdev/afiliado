@@ -1,5 +1,5 @@
 // Rotas /api/afiliados: as do painel (inclusive o editor de fluxo de cada número).
-// O dono da plataforma (API_KEY ou login) vê os números dele; o cliente do white label, só os dele.
+// Só com o acesso completo (API_KEY ou login do painel).
 import { Router } from 'express'
 import { authMiddleware, donoDe, requireGlobal } from '../auth.js'
 import { config } from '../config.js'
@@ -17,7 +17,7 @@ export function afiliadosRouter(manager, af) {
   const r = Router()
   r.use(authMiddleware(manager))
   r.use((req, res, next) => {
-    if (!req.auth.cliente) requireGlobal(req)
+    requireGlobal(req)
     req.dono = donoDe(req)
     // número citado na rota, na busca ou no corpo: precisa ser de quem pede
     for (const n of [req.query.numero, req.body?.numero]) if (n) af.checkDono(String(n), req.dono)
@@ -66,13 +66,13 @@ export function afiliadosRouter(manager, af) {
     // ?numero=: tudo do número escolhido no topo do painel
     const numero = req.query.numero || null
     const d = req.dono
-    const [resumo, numeros, grupo, saude] = await Promise.all([af.summary(dias, numero, d), af.numbers(dias, null, d), af.targetGroup(dias, af.pick(numero, d)), af.health(numero, d)])
+    const [resumo, numeros, grupo, saude] = await Promise.all([af.summary(dias, numero, d), af.numbers(dias), af.targetGroup(dias, af.pick(numero, d)), af.health(numero, d)])
     res.json({ ...resumo, numeros, grupo, saude })
   })
 
   r.get('/saude', async (req, res) => res.json(await af.health(req.query.numero || null, req.dono)))
 
-  r.get('/numeros', async (req, res) => res.json(await af.numbers(req.query.dias, null, req.dono)))
+  r.get('/numeros', async (req, res) => res.json(await af.numbers(req.query.dias)))
   r.get('/numeros/:name', async (req, res) => {
     const [num] = await af.numbers(req.query.dias || 30, req.params.name)
     if (!num) throw Object.assign(new Error(`conexão "${req.params.name}" não encontrada`), { status: 404 })

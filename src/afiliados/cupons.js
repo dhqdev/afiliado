@@ -313,7 +313,6 @@ export class Cupons {
   /** Posta o alerta no grupo (o do número ou o escolhido aqui), com o cartão do link. */
   async postar(name, { auto = false } = {}) {
     const a = this.af.auto(name, { required: false })
-    if (!this.af.donoAtivo(name)) throw httpError(409, 'a assinatura venceu: pague em Assinatura para voltar a postar')
     // no rodízio do grupo, quem posta é o número da vez
     const quem = this.af.rodizio.postador(name)
     const inst = this.af.manager.get(quem)

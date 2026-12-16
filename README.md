@@ -14,7 +14,6 @@
   <a href="#configurar">Configurar</a> ·
   <a href="#api">API</a> ·
   <a href="docs/plataforma.md">Guia completo</a> ·
-  <a href="docs/white-label.md">White label</a> ·
   <a href="docs/anti-banimento.md">Anti-banimento</a>
 </p>
 
@@ -118,8 +117,6 @@ Instalou sem domínio e agora tem um? `sudo DOMAIN=painel.seudominio.com ./insta
 
 DNS, migração do servidor antigo, atualização automática e backup: [docs/plataforma.md](docs/plataforma.md).
 
-Para vender com a sua marca (clientes com login próprio, cobrança pelo Asaas liberando 30 dias, stack só com painel e Postgres em `deploy/white-label-stack.yml`): [docs/white-label.md](docs/white-label.md).
-
 ## Configurar
 
 1. **Números:** em **Números**, conecte o número que posta e os leitores (QR ou código). Nos leitores, abra **Grupos** e ligue **Acompanhar** nos grupos de ofertas. Se o seu grupo for "só admins postam", o postador precisa ser admin.
@@ -209,14 +206,15 @@ Cada push e pull request roda lint, testes no Node 20/22/24, auditoria, validaç
 
 - publica `ghcr.io/dhqdev/afiliado` (amd64 e arm64) com `latest`, `sha-<commit>` e a versão;
 - cria um GitHub Release (`v0.3.2`, ...). O padrão sobe o patch; `[minor]` ou `[major]` na mensagem do commit sobe mais;
-- atualiza o servidor por SSH (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`) ou pelo webhook do Portainer (`PORTAINER_WEBHOOK_URL`), se os secrets existirem.
+- atualiza o servidor por SSH (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`), se os secrets existirem.
+
+O painel acha a versão nova sozinho pelo pacote do GHCR (o repositório pode ficar privado; o pacote precisa ser público em *Package settings › Change visibility*) e o botão **Atualizar** do Início troca a imagem pelo Docker: a stack monta `/var/run/docker.sock` e o painel atualiza o próprio serviço (Swarm/Portainer) ou o container (Compose). Não precisa de webhook do Portainer.
 
 ## Documentação
 
 | Documento | Assunto |
 | --- | --- |
 | [docs/plataforma.md](docs/plataforma.md) | instalar, migrar, configurar, atualizar e fazer backup |
-| [docs/white-label.md](docs/white-label.md) | vender com a sua marca: clientes, Asaas e instalação na VPS do comprador |
 | [docs/grupo-de-ofertas.md](docs/grupo-de-ofertas.md) | captura, conversão e repost das ofertas |
 | [docs/anti-banimento.md](docs/anti-banimento.md) | o que o Ballys faz para o número não cair, e o que depende de você |
 | [docs/como-funciona.md](docs/como-funciona.md) | como o Baileys funciona e as decisões do projeto |

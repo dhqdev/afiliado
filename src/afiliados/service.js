@@ -288,10 +288,8 @@ const quemPosta = (af, a) => (a ? af.rodizio?.postador(a.name) ?? a.name : null)
 const autoOut = a => ({ numero: a.name, motor: a.engine, config: { ...a.cfg }, atualizadoEm: a.updatedAt || null })
 
 export class Afiliados {
-  constructor(manager, clientes = null) {
+  constructor(manager) {
     this.manager = manager
-    // white label: cada cliente tem as contas de afiliado, o alerta e a captura dele (aff_settings "c<id>:...")
-    this.clientes = clientes
     this.config = { ...CONFIG_DEFAULT }
     this.configs = new Map()
     // automações por número que posta: name -> { name, cfg, engine, flow }
@@ -377,17 +375,11 @@ export class Afiliados {
     return [...this.autos.values()]
   }
 
-  // --- dono de cada número (white label) ---
+  // --- dono de cada número: a plataforma tem um dono só (null); as funções abaixo ficam para as rotas e consultas ---
 
-  /** Dono do número: id do cliente ou null (dono da plataforma). */
-  dono(name) {
-    return this.manager.get(name)?.clienteId ?? null
-  }
-
-  /** O dono do número pode rodar automação? (cliente com assinatura em dia; o dono da plataforma, sempre) */
-  donoAtivo(name) {
-    const d = this.dono(name)
-    return d === null || !this.clientes || this.clientes.ativo(d)
+  /** Dono do número: sempre null (o dono da plataforma). */
+  dono() {
+    return null
   }
 
   /** Configuração de contas de afiliado/alerta do dono (cliente ou plataforma). */
@@ -401,20 +393,11 @@ export class Afiliados {
     return this.automations().filter(a => this.dono(a.name) === (dono ?? null))
   }
 
-  /** Nomes dos números de um dono. */
-  numerosDe(dono) {
-    return this.manager.list().filter(i => (i.clienteId ?? null) === (dono ?? null)).map(i => i.name)
-  }
-
   /** Filtro SQL das ofertas do dono (coluna o.automation); empurra o parâmetro em params. */
   scopeSql(dono, params, col = 'o.automation') {
-    if (dono === null || dono === undefined) {
-      // dono da plataforma: tudo menos o que é de cliente
-      params.push(this.manager.list().filter(i => i.clienteId != null).map(i => i.name))
-      return `(${col} IS NULL OR NOT (${col} = ANY($${params.length})))`
-    }
-    params.push(this.numerosDe(dono))
-    return `${col} = ANY($${params.length})`
+    // um dono só: todas as ofertas (o parâmetro continua para as consultas manterem a numeração do $n)
+    params.push([])
+    return `(${col} IS NULL OR NOT (${col} = ANY($${params.length})))`
   }
 
   /** Erro 404 se o número não é do dono (cliente não enxerga número de outro). */
@@ -696,9 +679,7 @@ export class Afiliados {
    * posta nunca chega aqui (sai como SEND_MESSAGE) e o grupo de destino é sempre ignorado.
    */
   maybeCapture(inst, data) {
-    if (!this.cfgDe(inst.clienteId ?? null).ativo || !data.isGroup || !data.watched) return
-    // cliente com a assinatura vencida: não captura
-    if (!this.donoAtivo(inst.name)) return
+    if (!this.cfgDe(null).ativo || !data.isGroup || !data.watched) return
     // grupo de destino de qualquer número nunca é capturado (pegaria de volta o que foi postado)
     if (this.automations().some(a => a.cfg.grupoDestino === data.chat)) return
     const autos = this.fedBy(inst.name).filter(a => a.cfg.ativo)
@@ -953,7 +934,6 @@ export class Afiliados {
   /** Problema que impede o número de postar agora (ou null). */
   sendBlocker(a) {
     if (!a) return 'escolha um número em Automação e defina o grupo de destino'
-    if (!this.donoAtivo(a.name)) return 'a assinatura venceu: pague em Assinatura para voltar a postar'
     if (!a.cfg.grupoDestino) return `informe o grupo de destino de "${a.name}" em Automação`
     const quem = this.posterOf(a)
     const inst = this.manager.get(quem)
@@ -1359,7 +1339,7 @@ export class Afiliados {
   }
 
   /** Métricas diárias de cada número nos últimos N dias. */
-  async numbers(dias = 7, only = null, dono = null) {
+  async numbers(dias = 7, only = null) {
     dias = Math.min(Math.max(Number(dias) || 7, 1), 90)
     await this.flush().catch(() => {})
     const params = [this.tz, dias]
@@ -1373,7 +1353,7 @@ export class Afiliados {
     const today = localClock(Date.now(), this.tz).dia
     const days = []
     for (let i = dias - 1; i >= 0; i--) days.push(localClock(Date.now() - i * 86_400_000, this.tz).dia)
-    return this.manager.list().filter(i => (only ? i.name === only : (i.clienteId ?? null) === dono)).map(inst => {
+    return this.manager.list().filter(i => (!only || i.name === only)).map(inst => {
       const mine = rows.filter(r => r.instance_name === inst.name)
       const per = metric => days.map(d => mine.find(r => r.metric === metric && localDay(r.day) === d)?.value || 0)
       const serie = Object.fromEntries(Object.keys(METRICS).map(m => [m, per(m)]))
@@ -1475,10 +1455,6 @@ export class Afiliados {
     const items = []
     const add = (chave, ok, titulo, detalhe, nivel) => items.push({ chave, ok, nivel: nivel || (ok ? 'ok' : 'erro'), titulo, detalhe })
     const list = numero ? [this.auto(numero, { required: false })].filter(Boolean) : this.automationsDe(dono)
-    if (dono !== null && this.clientes && !this.clientes.ativo(dono)) {
-      add('assinatura', false, 'Assinatura', 'Venceu. Pague em Assinatura para as automações voltarem a rodar.')
-    }
-
     if (!list.length) {
       add('postador', false, 'Número que posta', numero ? `"${numero}" ainda não posta. Em Automação, escolha o grupo de destino dele.` : 'Nenhum número posta ainda. Em Automação, escolha o grupo de destino.')
     }

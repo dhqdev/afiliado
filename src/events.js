@@ -75,8 +75,7 @@ export function emitEvent(instance, key, data) {
 
   // webhook global (variáveis de ambiente) e o da conexão
   const sent = new Set()
-  // números de clientes (white label) não vão para o webhook global da plataforma
-  if (config.webhookUrl && instance?.clienteId == null && globalEvents().includes(key)) {
+  if (config.webhookUrl && globalEvents().includes(key)) {
     sent.add(config.webhookUrl)
     deliverWebhook({ url: config.webhookUrl, byEvents: config.webhookByEvents }, key, { ...payload, destination: config.webhookUrl })
   }

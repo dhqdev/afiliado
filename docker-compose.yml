@@ -28,6 +28,9 @@ services:
       - HUMANIZE=true
       - TZ=${TZ:-America/Sao_Paulo}
       - WEBHOOK_URL=${WEBHOOK_URL:-}
+    # botão Atualizar do painel: troca a imagem pelo Docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "${PORTA:-3000}:3000"
     depends_on:

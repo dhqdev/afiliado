@@ -532,8 +532,6 @@ export class Run {
       case 'outros.http': {
         const url = String(p('url') || '')
         if (!/^https?:\/\//i.test(url)) return { stop: true, nota: 'URL inválida' }
-        // cliente do white label: o servidor não chama endereços em nome dele
-        if (af.dono(a.name)) return { stop: true, nota: 'só o dono da plataforma usa este nó' }
         if (this.teste) return { item, nota: `teste: chamaria ${url}` }
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero: a.name, ...item }), signal: AbortSignal.timeout(15_000) })
         if (!res.ok) throw new Error(`o endereço respondeu ${res.status}`)
@@ -618,8 +616,6 @@ export class FlowEngine {
   /** A cada minuto: ritmo, status, agenda e intervalos de cada número. */
   async tick(now = Date.now()) {
     for (const a of this.af.automations()) {
-      // assinatura do cliente vencida: o fluxo dele para até pagar
-      if (!this.af.donoAtivo(a.name)) continue
       try {
         await this.tickOne(a, now)
       } catch (err) {

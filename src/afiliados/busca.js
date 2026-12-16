@@ -432,7 +432,6 @@ export class BuscaPropria {
   async espera(name, b, now = Date.now()) {
     const a = this.af.auto(name, { required: false })
     if (!a) return 'o número não posta ofertas'
-    if (!this.af.donoAtivo(name)) return 'a assinatura do dono venceu'
     if (b.ultimaEm && now - new Date(b.ultimaEm).getTime() < b.cfg.intervaloMinutos * 60_000) return 'aguardando o intervalo'
     if (b.cfg.soNoHorario) {
       const { minutos } = localClock(now, this.af.tz)
