@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hasUpdate, maskUrl, pickPlatform, readAnnotations, splitImage } from '../src/system.js'
+import { parseRef, sameRepo } from '../src/docker.js'
+import { cleanVersion, hasUpdate, pickPlatform, readAnnotations, splitImage } from '../src/system.js'
 
 test('splitImage separa registro e repositório', () => {
   assert.deepEqual(splitImage('ghcr.io/dhqdev/afiliado'), { host: 'ghcr.io', repo: 'dhqdev/afiliado' })
@@ -27,9 +28,20 @@ test('hasUpdate só responde quando sabe as duas versões', () => {
   assert.equal(hasUpdate({ revision: 'abc' }, null), null)
 })
 
-test('maskUrl esconde o segredo do webhook', () => {
-  assert.equal(maskUrl('https://portainer.exemplo.com/api/webhooks/0f1e2d3c-aaaa-bbbb'), 'https://portainer.exemplo.com/api/webhooks/0f1e…')
-  assert.equal(maskUrl(''), '')
+test('cleanVersion só aceita versão semântica', () => {
+  assert.equal(cleanVersion('v1.4.2'), '1.4.2')
+  assert.equal(cleanVersion('1.10.0'), '1.10.0')
+  assert.equal(cleanVersion('latest'), '')
+  assert.equal(cleanVersion(''), '')
+  assert.equal(cleanVersion(undefined), '')
+})
+
+test('parseRef separa repositório, tag e digest', () => {
+  assert.deepEqual(parseRef('ghcr.io/dhqdev/afiliado:latest@sha256:abc'), { repo: 'ghcr.io/dhqdev/afiliado', tag: 'latest', digest: 'sha256:abc' })
+  assert.deepEqual(parseRef('ghcr.io/dhqdev/afiliado'), { repo: 'ghcr.io/dhqdev/afiliado', tag: '', digest: '' })
+  assert.deepEqual(parseRef('registro:5000/x/y:1.2.3'), { repo: 'registro:5000/x/y', tag: '1.2.3', digest: '' })
+  assert.ok(sameRepo('ghcr.io/DHQdev/afiliado:latest@sha256:abc', 'ghcr.io/dhqdev/afiliado'))
+  assert.ok(!sameRepo('afiliado-local:dev', 'ghcr.io/dhqdev/afiliado'))
 })
 
 test('readAnnotations lê a revisão gravada pelo CI no índice', () => {

@@ -1,13 +1,13 @@
 # Pipeline único da plataforma Afiliado:
 #   PR     -> lint, testes (Node 20/22/24), validação do Dockerfile/stacks/install.sh e smoke test da stack inteira
-#   main   -> tudo acima + publica a imagem multi-arch (amd64/arm64) no GHCR como :latest
-#             (ghcr.io/<repo>) e cria um GitHub Release com versão nova
+#   main   -> tudo acima + publica a imagem multi-arch (amd64/arm64) no GHCR como :latest, :1.2.3 e :1.2
+#             (ghcr.io/<repo>) e cria um GitHub Release com a versão nova
 #             (patch; [minor]/[major] no commit sobem mais)
 #   tag v* -> tudo acima + publica :1.2.3 e :1.2
-# Atualização do servidor depois de publicar na main (opcional, use um dos dois):
-#   - secrets DEPLOY_HOST, DEPLOY_USER (root ou do grupo docker) e DEPLOY_SSH_KEY (e DEPLOY_PATH, padrão /opt/afiliado/deploy):
-#     roda ./install.sh atualizar por SSH
-#   - secret PORTAINER_WEBHOOK_URL: avisa o Portainer
+# A versão vai dentro da imagem (APP_VERSION) e nas anotações do pacote: o painel compara as duas e o botão
+# Atualizar do Início troca a imagem pelo Docker. O pacote do GHCR precisa ser público (o repositório pode ser privado).
+# Opcional: secrets DEPLOY_HOST, DEPLOY_USER (root ou do grupo docker) e DEPLOY_SSH_KEY (e DEPLOY_PATH, padrão
+# /opt/afiliado/deploy) rodam ./install.sh atualizar por SSH logo depois de publicar.
 name: CI
 
 on:
@@ -164,8 +164,46 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # a versão é calculada antes do build para ir dentro da imagem (o painel mostra "v1.2.3" e compara com o GHCR).
+      # O "concurrency" do topo deixa uma execução da main por vez, então dois pushes não pegam o mesmo número.
+      - name: Calcula a versão
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+            if [ -z "$last" ]; then
+              # primeiro release: usa a versão do package.json
+              ver=$(jq -r .version package.json)
+            elif [ "$(git rev-list -n1 "$last")" = "$GITHUB_SHA" ]; then
+              # nova execução do mesmo commit: mesma versão
+              ver="${last#v}"
+            else
+              IFS=. read -r major minor patch <<< "${last#v}"
+              # [major] ou [minor] em alguma mensagem desde a última versão escolhe o salto; o padrão é patch
+              msgs=$(git log --format=%B "$last..$GITHUB_SHA")
+              if grep -qi '\[major\]' <<< "$msgs"; then
+                ver="$((major + 1)).0.0"
+              elif grep -qi '\[minor\]' <<< "$msgs"; then
+                ver="$major.$((minor + 1)).0"
+              else
+                ver="$major.$minor.$((patch + 1))"
+              fi
+            fi
+          else
+            ver=""
+          fi
+          echo "Versão: ${ver:-(sem versão)}"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
 
@@ -180,15 +218,15 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         env:
-          # revisão também nas anotações do índice: o botão "Atualizar" do painel lê sem baixar a imagem
+          # versão e revisão também nas anotações do índice: o painel lê sem baixar a imagem
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }},enable=${{ steps.version.outputs.version != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }},enable=${{ steps.version.outputs.version != '' }}
           labels: |
             org.opencontainers.image.title=Afiliado
             org.opencontainers.image.description=Plataforma de afiliados: conexões WhatsApp (Baileys), painel, métricas e ofertas
@@ -204,6 +242,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
             APP_REVISION=${{ github.sha }}
             APP_CREATED=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
           cache-from: type=gha
@@ -239,7 +278,6 @@ jobs:
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
       DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-      PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
     steps:
       - name: Por SSH (./install.sh atualizar)
         if: env.DEPLOY_HOST != '' && env.DEPLOY_SSH_KEY != ''
@@ -251,83 +289,29 @@ jobs:
           # atualiza os arquivos da stack (git pull) e puxa as imagens novas
           ssh -i ~/.ssh/deploy -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER:-root}@$DEPLOY_HOST" \
             "cd '$dir' && (git -C .. pull -q --ff-only || true) && ./install.sh atualizar"
-      - name: Pelo Portainer
-        if: env.PORTAINER_WEBHOOK_URL != ''
-        run: |
-          curl -fsS -X POST --retry 3 "$PORTAINER_WEBHOOK_URL" > /dev/null
-          echo "Portainer avisado: o serviço vai puxar a imagem nova."
       - name: Sem deploy automático configurado
-        if: env.PORTAINER_WEBHOOK_URL == '' && (env.DEPLOY_HOST == '' || env.DEPLOY_SSH_KEY == '')
-        run: echo "Sem os secrets DEPLOY_HOST/DEPLOY_SSH_KEY (ou PORTAINER_WEBHOOK_URL); no servidor rode ./install.sh atualizar (veja docs/plataforma.md)."
+        if: env.DEPLOY_HOST == '' || env.DEPLOY_SSH_KEY == ''
+        run: echo "Sem os secrets DEPLOY_HOST/DEPLOY_SSH_KEY; o painel mostra a versão nova no Início (botão Atualizar)."
 
   release:
     name: Cria release
     needs: publish
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.publish.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # um release por vez, na ordem dos pushes, para dois pushes seguidos não pegarem o mesmo número
-    concurrency:
-      group: release
-      cancel-in-progress: false
     permissions:
       contents: write
-      packages: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Calcula a próxima versão
-        id: version
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
-          if [ -z "$last" ]; then
-            # primeiro release: usa a versão do package.json
-            next="v$(jq -r .version package.json)"
-          else
-            IFS=. read -r major minor patch <<< "${last#v}"
-            # [major] ou [minor] em alguma mensagem de commit do push escolhe o tipo de salto; o padrão é patch
-            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              msgs=$(git log --format=%B "$BEFORE..$GITHUB_SHA")
-            else
-              msgs=$(git log --format=%B -1 "$GITHUB_SHA")
-            fi
-            if grep -qi '\[major\]' <<< "$msgs"; then
-              next="v$((major + 1)).0.0"
-            elif grep -qi '\[minor\]' <<< "$msgs"; then
-              next="v$major.$((minor + 1)).0"
-            else
-              next="v$major.$minor.$((patch + 1))"
-            fi
-          fi
-          echo "Versão: $last -> $next"
-          echo "tag=$next" >> "$GITHUB_OUTPUT"
-
+      # a imagem já saiu com as tags da versão no publish; aqui só a tag do git e as notas
       - name: Cria a tag e o release (notas geradas dos commits)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.publish.outputs.version }}
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "O release $TAG já existe."
+            exit 0
+          fi
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
             --notes "Imagem: \`$IMAGE:${TAG#v}\` (também \`latest\` e \`sha-${GITHUB_SHA::7}\`)"
-
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/setup-buildx-action@v4
-
-      # tags criadas com o GITHUB_TOKEN não disparam o CI de novo, então a imagem já publicada ganha as tags da versão aqui
-      - name: Marca a imagem com a versão
-        env:
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          ver=${TAG#v}
-          docker buildx imagetools create \
-            -t "$IMAGE:$ver" -t "$IMAGE:${ver%.*}" \
-            "$IMAGE:sha-${GITHUB_SHA::7}"

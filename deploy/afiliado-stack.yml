@@ -47,7 +47,7 @@ services:
       # o botão "Atualizar" do painel confere a versão no GHCR (pacote público) e troca a imagem pelo Docker (socket abaixo).
       # GHCR_TOKEN só se o pacote for privado (token com read:packages)
       - GHCR_TOKEN=${GHCR_TOKEN:-}
-    # o painel se atualiza sozinho pelo Docker (botão Atualizar no Início): sem isto, atualize pelo Portainer
+    # o painel se atualiza sozinho pelo Docker (botão Atualizar do Início); sem isto, atualize pelo install.sh ou pelo Portainer
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

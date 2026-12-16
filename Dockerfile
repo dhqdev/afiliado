@@ -21,14 +21,18 @@ COPY public ./public
 # fonte da marca escrita nas fotos (src/afiliados/marca.js)
 COPY assets ./assets
 # versão gravada pelo CI (o painel compara com a tag latest do GHCR para mostrar "versão nova")
+ARG APP_VERSION=""
 ARG APP_REVISION=""
 ARG APP_CREATED=""
-ENV APP_REVISION=$APP_REVISION \
-    APP_CREATED=$APP_CREATED
-USER node
+ENV APP_VERSION=$APP_VERSION \
+    APP_REVISION=$APP_REVISION \
+    APP_CREATED=$APP_CREATED \
+    HOME=/home/node
+# sem USER: o src/start.js começa como root só para entrar no grupo do docker.sock (botão Atualizar) e
+# na hora vira o usuário node (uid 1000); o painel nunca roda como root
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
 # o próprio Node trata SIGTERM (fecha as sessões sem deslogar), então não precisa de init
-CMD ["node", "src/index.js"]
+CMD ["node", "src/start.js"]

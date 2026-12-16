@@ -116,9 +116,27 @@ Em **Automação › Grupos**, o botão **Participantes** mostra quem está num 
 
 O painel **não manda mensagem** para esses contatos. Código em `src/afiliados/captacao.js` (tabela `cap_contatos`) e `public/captacao.js`.
 
-## Atualização automática pelo GitHub Actions
+## Atualizar
 
-Cada push na `main` que passa nos testes publica a imagem. Para o servidor atualizar sozinho, crie em *Settings › Secrets and variables › Actions*:
+Cada push na `main` que passa nos testes publica a imagem no GHCR com a versão (`1.2.3`, `latest` e `sha-…`). O painel lê a versão publicada direto no **pacote** do GHCR, então o repositório pode ficar **privado**; só o pacote precisa ser **público** (GitHub › Packages › afiliado › *Package settings* › *Change visibility* › Public). Com o pacote privado, defina `GHCR_TOKEN` (token com `read:packages`) na stack.
+
+No **Início**, o cartão **Versão** mostra a instalada e a publicada. Quando sai uma nova, aparece **Atualizar agora**: o painel baixa a imagem e troca a si mesmo pelo Docker, sem webhook do Portainer:
+
+- **Swarm / Portainer:** atualiza o próprio serviço para a imagem nova (como `docker service update --image`). Com `order: stop-first`, as sessões fecham sem deslogar e voltam sozinhas em uns 30 s.
+- **Compose (`install.sh`):** baixa a imagem e um container auxiliar (`docker:cli`) roda `docker compose up -d` só no serviço do painel.
+
+Para isso a stack monta o socket do Docker no serviço do painel (já vem em `afiliado-stack.yml` e `compose.yml`):
+
+```yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+Quem subiu a stack antes desta versão: no Portainer, em **Stacks › afiliado › Editor**, acrescente esse `volumes` no serviço `ballys` e clique em **Update the stack** (uma vez só). O container começa como root só para entrar no grupo do socket e na mesma hora vira o usuário `node`. O cartão diz o que falta quando o botão não pode funcionar (socket não montado, imagem buildada na VPS, pacote privado). Depois de cada atualização, o painel apaga as imagens antigas (fica a atual e a anterior).
+
+### Atualização pelo GitHub Actions (opcional)
+
+Para o servidor atualizar sozinho a cada push, sem clicar no botão, crie em *Settings › Secrets and variables › Actions*:
 
 | Secret | Valor |
 | --- | --- |
@@ -127,7 +145,7 @@ Cada push na `main` que passa nos testes publica a imagem. Para o servidor atual
 | `DEPLOY_SSH_KEY` | chave privada SSH desse usuário |
 | `DEPLOY_PATH` | opcional; padrão `/opt/afiliado/deploy` |
 
-O job **Atualiza o servidor** entra por SSH, faz `git pull` e roda `./install.sh atualizar`. Quem usa Portainer pode, em vez disso, salvar o webhook do serviço em `PORTAINER_WEBHOOK_URL`.
+O job **Atualiza o servidor** entra por SSH, faz `git pull` e roda `./install.sh atualizar`.
 
 ## Backup
 

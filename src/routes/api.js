@@ -9,7 +9,7 @@ import { PROXY_PROTOCOLS, publicProxy, testProxy } from '../proxy.js'
 import { wsClients } from '../transports/websocket.js'
 import { INSTANCE_NAME_RE, toJid } from '../utils.js'
 import { testWebhook } from '../webhook.js'
-import { saveUpdateWebhook, systemInfo, triggerUpdate } from '../system.js'
+import { systemInfo, triggerUpdate, updateJob } from '../system.js'
 import { PACE_PRESETS, TIMING_FIELDS, effectiveTiming } from '../humanizer.js'
 
 const httpError = (status, message) => Object.assign(new Error(message), { status })
@@ -60,14 +60,14 @@ export function apiRouter(manager) {
     requireGlobal(req)
     res.json(await systemInfo(req.query.refresh === '1'))
   })
-  r.put('/system', async (req, res) => {
-    requireGlobal(req)
-    await saveUpdateWebhook(req.body?.updateWebhookUrl)
-    res.json(await systemInfo())
-  })
+  // começa a atualização (baixa a imagem nova e troca pelo Docker) e responde na hora; o andamento fica no GET
   r.post('/system/update', async (req, res) => {
     requireGlobal(req)
-    res.json(await triggerUpdate())
+    res.status(202).json(await triggerUpdate())
+  })
+  r.get('/system/update', (req, res) => {
+    requireGlobal(req)
+    res.json(updateJob())
   })
 
   // --- conexões ---

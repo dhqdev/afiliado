@@ -41,6 +41,10 @@ O build arm64 via QEMU é a parte lenta. A VM de produção é Oracle Ampere (ar
 
 ## Atualizar produção
 
+Pelo painel: o cartão **Versão** do Início compara `APP_VERSION`/`APP_REVISION` da imagem (gravadas pelo CI) com as anotações da tag `latest` no pacote do GHCR (`src/system.js`; o pacote precisa ser público, o repositório pode ser privado). **Atualizar agora** troca a imagem pelo socket do Docker (`src/docker.js`): no Swarm atualiza o próprio serviço (`tag@digest` + `ForceUpdate`); no Compose um container auxiliar `docker:cli` roda `docker compose up -d --no-deps` no serviço. As stacks montam `/var/run/docker.sock`; o `src/start.js` começa como root só para entrar no grupo do socket e vira o usuário `node` (uid 1000). Sem webhook do Portainer.
+
+Pela VPS:
+
 ```bash
 cd /opt/afiliado/deploy && sudo ./install.sh atualizar
 ```

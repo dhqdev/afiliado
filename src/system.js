@@ -1,12 +1,14 @@
-// Versão instalada x versão publicada no GHCR, e o botão "Atualizar" do painel.
-// A versão instalada vem da imagem (APP_REVISION, gravada pelo CI no build). A publicada vem do
-// manifesto da tag latest no GHCR (label org.opencontainers.image.revision). Atualizar = chamar o
-// webhook do Portainer (do serviço no Swarm ou da stack), que puxa a imagem nova e reinicia.
-import { query } from './db.js'
+// Versão instalada x versão publicada no GHCR, e o botão "Atualizar" do Início.
+// A versão instalada vem da imagem (APP_VERSION e APP_REVISION, gravadas pelo CI no build). A publicada vem do
+// manifesto da tag latest no pacote do GHCR (anotações org.opencontainers.image.*): o pacote é público, então
+// funciona mesmo com o repositório privado. Atualizar = o próprio painel troca a imagem pelo Docker (src/docker.js),
+// sem webhook do Portainer.
 import { logger } from './logger.js'
+import { hasSocket, ownImageId, parseRef, pruneOldImages, pull, recreateCompose, registryAuth, sameRepo, updateService, whereAmI } from './docker.js'
 
 const env = process.env
 const IMAGE = (env.APP_IMAGE || 'ghcr.io/dhqdev/afiliado').replace(/^https?:\/\//, '')
+const TAG = env.APP_TAG || 'latest'
 const CACHE_MS = 10 * 60 * 1000
 const ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
@@ -16,9 +18,16 @@ const ACCEPT = [
 ].join(', ')
 
 export const current = {
+  version: cleanVersion(env.APP_VERSION),
   revision: env.APP_REVISION || '',
   created: env.APP_CREATED || '',
   image: IMAGE
+}
+
+/** "1.4.2" (sem o v); "latest", "main" e afins não são versão. */
+export function cleanVersion(v) {
+  const m = /^v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/.exec(String(v || '').trim())
+  return m ? m[1] : ''
 }
 
 /** Nome do registro e do repositório: ghcr.io/dono/nome -> { host: 'ghcr.io', repo: 'dono/nome' } */
@@ -47,18 +56,19 @@ export function readAnnotations(manifest) {
 }
 
 let cache = { at: 0, value: null, error: '' }
+const PRIVADO = 'o pacote no GHCR está privado: em GitHub › Packages › afiliado › Package settings, deixe-o público (ou defina GHCR_TOKEN)'
 
 async function registryFetch(url, token, accept) {
   const res = await fetch(url, {
     headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(accept ? { accept } : {}) },
     signal: AbortSignal.timeout(8000)
   })
-  if (res.status === 401 || res.status === 403) throw new Error('o pacote no GHCR está privado: deixe-o público ou defina GHCR_TOKEN')
+  if (res.status === 401 || res.status === 403) throw new Error(PRIVADO)
   if (!res.ok) throw new Error(`GHCR respondeu ${res.status}`)
   return res
 }
 
-/** Lê a revisão e a data da tag latest publicada. */
+/** Lê a versão, a revisão, a data e o digest da tag latest publicada no GHCR. */
 export async function fetchLatest(force = false) {
   if (!force && Date.now() - cache.at < CACHE_MS) {
     if (cache.error) throw new Error(cache.error)
@@ -68,13 +78,13 @@ export async function fetchLatest(force = false) {
     const { host, repo } = splitImage(IMAGE)
     const auth = env.GHCR_TOKEN ? { authorization: `Basic ${Buffer.from(`token:${env.GHCR_TOKEN}`).toString('base64')}` } : {}
     const t = await fetch(`https://${host}/token?scope=repository:${repo}:pull&service=${host}`, { headers: auth, signal: AbortSignal.timeout(8000) })
-    if (!t.ok) throw new Error(t.status === 401 || t.status === 403 ? 'o pacote no GHCR está privado: deixe-o público ou defina GHCR_TOKEN' : `GHCR respondeu ${t.status}`)
+    if (!t.ok) throw new Error(t.status === 401 || t.status === 403 ? PRIVADO : `GHCR respondeu ${t.status}`)
     const { token } = await t.json()
     const base = `https://${host}/v2/${repo}`
-    const top = await registryFetch(`${base}/manifests/latest`, token, ACCEPT)
+    const top = await registryFetch(`${base}/manifests/${TAG}`, token, ACCEPT)
     const digest = top.headers.get('docker-content-digest') || ''
     let manifest = await top.json()
-    // o CI grava a revisão nas anotações do índice e do manifesto; imagens antigas só têm nos labels (blob de config)
+    // o CI grava a versão e a revisão nas anotações do índice e do manifesto; imagens antigas só têm nos labels
     let labels = readAnnotations(manifest)
     if (!labels && manifest.manifests) {
       const pick = pickPlatform(manifest)
@@ -88,9 +98,9 @@ export async function fetchLatest(force = false) {
       labels['org.opencontainers.image.created'] ||= cfg.created || ''
     }
     const value = {
+      version: cleanVersion(labels['org.opencontainers.image.version']),
       revision: labels['org.opencontainers.image.revision'] || '',
       created: labels['org.opencontainers.image.created'] || '',
-      version: labels['org.opencontainers.image.version'] || '',
       digest
     }
     cache = { at: Date.now(), value, error: '' }
@@ -102,42 +112,35 @@ export async function fetchLatest(force = false) {
   }
 }
 
-// --- webhook de atualização: salvo pelo painel (tabela aff_settings) ou pela env UPDATE_WEBHOOK_URL ---
+// --- atualização pelo Docker ---
 
-async function savedSettings() {
-  const { rows } = await query("SELECT value FROM aff_settings WHERE key = 'system'")
-  return rows[0]?.value || {}
+let onde = null
+/** Onde o painel roda (Swarm, Compose ou container avulso); guardado depois da primeira resposta certa. */
+async function placement() {
+  if (onde) return onde
+  onde = await whereAmI(IMAGE)
+  return onde
 }
 
-export async function updateWebhookUrl() {
-  return (await savedSettings()).updateWebhookUrl || env.UPDATE_WEBHOOK_URL || ''
-}
-
-/** Mostra só o começo do endereço: o webhook do Portainer é uma senha (quem tem a URL reinicia o serviço). */
-export function maskUrl(url) {
-  if (!url) return ''
+/** Dá para atualizar pelo painel? { pronto, modo, motivo } */
+export async function updaterStatus() {
+  if (!(await hasSocket())) return { pronto: false, motivo: 'a stack não monta /var/run/docker.sock: acrescente o volume no serviço do painel (docs/plataforma.md › Atualizar)' }
   try {
-    const u = new URL(url)
-    const tail = u.pathname.split('/').filter(Boolean)
-    const last = tail.pop() || ''
-    return `${u.origin}/${[...tail, last.slice(0, 4) + '…'].join('/')}`
-  } catch {
-    return '…'
+    const p = await placement()
+    if (p.modo === 'container') return { pronto: false, modo: p.modo, motivo: 'o painel roda num container avulso (sem Swarm nem Compose): atualize com ./install.sh atualizar' }
+    if (!sameRepo(p.imagem, IMAGE)) return { pronto: false, modo: p.modo, motivo: `o painel roda a imagem ${p.imagem} (buildada na VPS): atualize com ./install.sh atualizar` }
+    return { pronto: true, modo: p.modo }
+  } catch (err) {
+    return { pronto: false, motivo: err.message }
   }
 }
 
-export async function saveUpdateWebhook(url) {
-  const value = String(url || '').trim()
-  if (value && !/^https?:\/\/[^\s]+$/i.test(value)) throw Object.assign(new Error('cole a URL completa do webhook (começa com https://)'), { status: 400 })
-  await query(
-    `INSERT INTO aff_settings (key, value) VALUES ('system', $1)
-     ON CONFLICT (key) DO UPDATE SET value = aff_settings.value || $1, updated_at = now()`,
-    [{ updateWebhookUrl: value }]
-  )
-}
+// andamento da atualização pedida pelo painel: baixando -> trocando -> reiniciando (ou erro)
+let job = null
+const jobView = () => (job ? { etapa: job.etapa, erro: job.erro || '', inicio: new Date(job.inicio).toISOString(), modo: job.modo, para: job.para } : null)
+const emAndamento = () => job && ['baixando', 'trocando'].includes(job.etapa) && Date.now() - job.inicio < 15 * 60_000
 
 export async function systemInfo(force = false) {
-  const hook = await updateWebhookUrl()
   let latest = null
   let latestError = ''
   try {
@@ -150,22 +153,65 @@ export async function systemInfo(force = false) {
     latest,
     latestError,
     updateAvailable: hasUpdate(current, latest),
-    update: { configured: !!hook, url: maskUrl(hook), fromEnv: !!env.UPDATE_WEBHOOK_URL && hook === env.UPDATE_WEBHOOK_URL }
+    update: { ...(await updaterStatus()), job: jobView() }
   }
 }
 
-/** Chama o webhook. O Portainer responde na hora e reinicia o serviço logo depois (o painel cai por alguns segundos). */
+export const updateJob = () => jobView()
+
+/**
+ * Começa a atualização e responde na hora; o painel acompanha em GET /api/system/update e depois pelo /health.
+ * Baixa a imagem antes de trocar, para o painel ficar fora do ar só o tempo de reiniciar (uns 30 s).
+ */
 export async function triggerUpdate() {
-  const url = await updateWebhookUrl()
-  if (!url) throw Object.assign(new Error('configure o webhook do Portainer no Início › Atualizações'), { status: 400 })
-  const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(20000) }).catch(err => {
-    throw Object.assign(new Error(`não consegui falar com o Portainer: ${err.name === 'TimeoutError' ? 'sem resposta' : err.message}`, { cause: err }), { status: 502 })
+  if (emAndamento()) return jobView()
+  const st = await updaterStatus()
+  if (!st.pronto) throw Object.assign(new Error(st.motivo), { status: 409 })
+  const latest = await fetchLatest(true).catch(err => {
+    throw Object.assign(new Error(`não consegui ler a versão no GHCR: ${err.message}`), { status: 502 })
   })
-  if (!res.ok) {
-    const body = (await res.text().catch(() => '')).slice(0, 200)
-    throw Object.assign(new Error(`o Portainer respondeu ${res.status}${body ? `: ${body}` : ''}`), { status: 502 })
+  const p = await placement()
+  job = { etapa: 'baixando', inicio: Date.now(), modo: p.modo, para: latest.version || latest.revision.slice(0, 7) }
+  runUpdate(p, latest).catch(() => {})
+  return jobView()
+}
+
+async function runUpdate(p, latest) {
+  try {
+    const { host } = splitImage(IMAGE)
+    const auth = registryAuth(host, env.GHCR_TOKEN)
+    const repo = parseRef(IMAGE).repo
+    const tag = parseRef(p.imagem).tag || TAG
+    if (p.modo === 'swarm') {
+      // como o "docker service update --image": a tag com o digest publicado, para o Swarm não usar uma cópia velha
+      const ref = latest.digest && tag === TAG ? `${repo}:${tag}@${latest.digest}` : `${repo}:${tag}`
+      await pull(latest.digest && tag === TAG ? `${repo}@${latest.digest}` : ref, auth)
+      job.etapa = 'trocando'
+      const r = await updateService(p.servico, ref, auth)
+      if (r.avisos.length) logger.warn({ avisos: r.avisos }, 'avisos do Swarm ao atualizar')
+    } else {
+      // compose: puxa a tag (ela passa a apontar para a imagem nova) e o auxiliar recria o container
+      await pull(`${repo}:${tag}`, auth)
+      job.etapa = 'trocando'
+      await recreateCompose(p, { forcar: hasUpdate(current, latest) !== true })
+    }
+    job.etapa = 'reiniciando'
+    logger.info({ de: current.version || current.revision, para: job.para, modo: p.modo }, 'atualização pedida pelo painel: trocando a imagem')
+    cache.at = 0
+  } catch (err) {
+    job.etapa = 'erro'
+    job.erro = err.message
+    logger.warn({ err: err.message }, 'falha ao atualizar pelo painel')
   }
-  logger.info({ revision: current.revision }, 'atualização pedida pelo painel')
-  cache.at = 0
-  return { ok: true }
+}
+
+/** No boot: apaga as imagens antigas do painel (fica a atual e a anterior), para não encher o disco da VPS. */
+export async function cleanupOldImages() {
+  try {
+    if (!(await hasSocket()) || !(await updaterStatus()).pronto) return
+    const n = await pruneOldImages(parseRef(IMAGE).repo, await ownImageId())
+    if (n) logger.info({ imagens: n }, 'imagens antigas do painel apagadas')
+  } catch (err) {
+    logger.debug({ err: err.message }, 'não deu para apagar as imagens antigas')
+  }
 }

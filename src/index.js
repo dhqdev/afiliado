@@ -11,6 +11,7 @@ import { emitEvent } from './events.js'
 import { InstanceManager } from './instance-manager.js'
 import { logger } from './logger.js'
 import { bodyParsers, gate, loginFails, securityHeaders } from './security.js'
+import { cleanupOldImages } from './system.js'
 import { apiRouter } from './routes/api.js'
 import { evolutionRouter } from './routes/evolution.js'
 import { attachWebSocket } from './transports/websocket.js'
@@ -49,6 +50,8 @@ if (config.messagesRetentionDays > 0) {
   pruneTimer = setInterval(prune, 6 * 3600_000)
   pruneTimer.unref()
 }
+// depois de uma atualização: tira as imagens velhas do painel do disco (fica a atual e a anterior)
+setTimeout(cleanupOldImages, 3 * 60_000).unref()
 
 const app = express()
 app.disable('x-powered-by')
